@@ -1,0 +1,46 @@
+# Built-in formal-style contracts in Rivet
+
+fn divide(a, b)
+    requires b != 0 "cannot divide by zero"
+    ensures result * b == a
+    return a / b
+end
+
+say "10 / 2 = {divide(10, 2)}"
+say "7 / 2  = {divide(7, 2)}"
+
+fn factorial(n)
+    requires n >= 0 "factorial requires a non-negative integer"
+    ensures result >= 1
+    if n <= 1
+        return 1
+    end
+    return n * factorial(n - 1)
+end
+
+say "5! = {factorial(5)}"
+
+# Using old(...) in postconditions to assert state transitions
+fn append_item(items, value)
+    ensures len(items) == old(len(items)) + 1 "list must grow by exactly 1"
+    ensures items[len(items) - 1] == value
+    push(items, value)
+    return items
+end
+
+let nums = [1, 2, 3]
+append_item(nums, 4)
+say "nums after append_item: {nums}"
+
+# Contract on bank withdrawal
+fn withdraw(balance, amount)
+    requires amount > 0 "withdrawal must be positive"
+    requires amount <= balance "insufficient funds"
+    ensures result == balance - amount
+    ensures result >= 0
+    return balance - amount
+end
+
+let bal = 100
+bal = withdraw(bal, 35)
+say "Remaining balance: {bal}"

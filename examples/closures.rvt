@@ -1,0 +1,37 @@
+# First-class functions and lexical closures
+
+fn make_adder(n)
+    return fn(x)
+        return x + n
+    end
+end
+
+let add10 = make_adder(10)
+let add42 = make_adder(42)
+say "add10(5) = {add10(5)}"
+say "add42(5) = {add42(5)}"
+
+fn make_counter(start)
+    let count = start
+    return fn()
+        count = count + 1
+        return count
+    end
+end
+
+let next = make_counter(0)
+say "counter: {next()}, {next()}, {next()}"
+
+# Higher-order map helper with contracts
+fn map_list(items, transform)
+    let out = []
+    for item in items
+        push(out, transform(item))
+    end
+    return out
+end
+
+let squares = map_list([1, 2, 3, 4, 5], fn(x)
+    return x * x
+end)
+say "squares: {squares}"

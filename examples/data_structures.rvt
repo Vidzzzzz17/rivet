@@ -1,0 +1,29 @@
+# Lists, maps, indexing, loops, break, and continue
+
+let nums = [10, 20, 30, 40]
+nums[0] = 5
+say "Updated list: {nums} (len={len(nums)})"
+
+let user = {"name": "Ada", "score": 90}
+user["score"] = 99
+say "User: {user["name"]} scored {user["score"]}"
+
+# Exclusive integer range
+let evens = []
+for i in 0..10
+    if i % 2 != 0
+        continue
+    end
+    push(evens, i)
+end
+say "Evens in 0..10: {evens}"
+
+# While loop with break
+let n = 1
+while true
+    if n > 5
+        break
+    end
+    n = n + 1
+end
+say "Loop stopped at n = {n}"

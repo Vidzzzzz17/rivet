@@ -1,0 +1,11 @@
+# Hello, Rivet!
+let name = "world"
+say "Hello, {name}!"
+
+name = "Rivet"
+say "Welcome to {name} — easier than Python, fastened by proof."
+
+# Arbitrary expressions and escaped braces inside strings
+let a = 6
+let b = 7
+say "The answer is {a * b}, and literal braces look like \{this\}."
