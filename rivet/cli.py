@@ -1,4 +1,4 @@
-"""Command-line interface, bytecode disassembler, formatter, test runner, and REPL for Rivet."""
+"""Command-line interface for Rivet v1.1."""
 
 from __future__ import annotations
 
@@ -6,16 +6,18 @@ import argparse
 from dataclasses import fields, is_dataclass
 import os
 import sys
+import time
 from typing import Any, List, Optional, Sequence
 
 from . import __version__, check_source, compile_source, run_source
 from .bytecode import disassemble
+from .bytecode_io import load_bytecode, save_bytecode
 from .errors import RivetError
 from .formatter import format_source
 from .interpreter import Interpreter
 from .lexer import Lexer
 from .parser import Parser
-from .runtime import RivetBuiltin, format_value
+from .runtime import RivetBuiltin, RivetFunction, format_value
 from .tokens import TokenType
 from .vm import CompiledFunction, VirtualMachine
 
@@ -84,23 +86,88 @@ def _read_file(path: str) -> Optional[str]:
         return None
 
 
-def cmd_run(path: str, *, engine: str = "vm") -> int:
+def cmd_run(
+    path: str,
+    *,
+    engine: str = "vm",
+    optimize: bool = True,
+    show_time: bool = False,
+) -> int:
+    if path.endswith(".rvtc"):
+        try:
+            t0 = time.perf_counter()
+            code = load_bytecode(path)
+            t1 = time.perf_counter()
+            VirtualMachine().execute_code(code)
+            t2 = time.perf_counter()
+            if show_time:
+                print(
+                    f"[load: {(t1 - t0) * 1000:.2f}ms | exec: {(t2 - t1) * 1000:.2f}ms]",
+                    file=sys.stderr,
+                )
+        except RivetError as exc:
+            print(exc.format(), file=sys.stderr)
+            return 1
+        return 0
+
     source = _read_file(path)
     if source is None:
         return 1
     try:
-        run_source(source, filename=path, engine=engine)
+        t0 = time.perf_counter()
+        if engine == "vm":
+            code = compile_source(source, filename=path, optimize=optimize)
+            t1 = time.perf_counter()
+            VirtualMachine().execute_code(code)
+            t2 = time.perf_counter()
+            if show_time:
+                opt_lbl = "opt" if optimize else "no-opt"
+                print(
+                    f"[compile ({opt_lbl}): {(t1 - t0) * 1000:.2f}ms | exec: {(t2 - t1) * 1000:.2f}ms]",
+                    file=sys.stderr,
+                )
+        else:
+            run_source(source, filename=path, engine=engine, optimize=optimize)
+            t2 = time.perf_counter()
+            if show_time:
+                print(f"[interp total: {(t2 - t0) * 1000:.2f}ms]", file=sys.stderr)
     except RivetError as exc:
         print(exc.format(), file=sys.stderr)
         return 1
     return 0
 
 
-def cmd_check(path: str) -> int:
+def cmd_compile(path: str, *, out_path: Optional[str] = None, optimize: bool = True) -> int:
     source = _read_file(path)
     if source is None:
         return 1
-    issues = check_source(source, filename=path)
+    dest = out_path or (os.path.splitext(path)[0] + ".rvtc")
+    try:
+        code = compile_source(source, filename=path, optimize=optimize)
+        save_bytecode(code, dest)
+    except (RivetError, OSError, ValueError) as exc:
+        msg = exc.format() if isinstance(exc, RivetError) else str(exc)
+        print(msg, file=sys.stderr)
+        return 1
+    print(f"Compiled {path} -> {dest}")
+    return 0
+
+
+def cmd_check(path: str, *, show_proofs: bool = False) -> int:
+    source = _read_file(path)
+    if source is None:
+        return 1
+    issues, proofs = check_source(source, filename=path, return_proofs=True)
+
+    if show_proofs and proofs:
+        print(f"Contract proofs for {path}:")
+        proven = sum(1 for p in proofs if p.status == "PROVEN")
+        runtime = sum(1 for p in proofs if p.status == "RUNTIME")
+        violated = sum(1 for p in proofs if p.status == "VIOLATED")
+        for p in proofs:
+            print(f"  [{p.status:<8}] {p.fn_name} requires `{p.contract}` ({p.span.line}:{p.span.col})")
+        print(f"Summary: {proven} proven, {runtime} runtime, {violated} violated\n")
+
     if not issues:
         print(f"OK: {path} (0 issues)")
         return 0
@@ -111,12 +178,19 @@ def cmd_check(path: str) -> int:
     return 1
 
 
-def cmd_dis(path: str) -> int:
+def cmd_dis(path: str, *, optimize: bool = True) -> int:
+    if path.endswith(".rvtc"):
+        try:
+            print(disassemble(load_bytecode(path)))
+            return 0
+        except RivetError as exc:
+            print(exc.format(), file=sys.stderr)
+            return 1
     source = _read_file(path)
     if source is None:
         return 1
     try:
-        code = compile_source(source, filename=path)
+        code = compile_source(source, filename=path, optimize=optimize)
     except RivetError as exc:
         print(exc.format(), file=sys.stderr)
         return 1
@@ -157,6 +231,7 @@ def cmd_test(target: str = ".", *, engine: str = "vm") -> int:
 
     passed = 0
     failed = 0
+    suite_start = time.perf_counter()
     for path in files:
         source = _read_file(path)
         if source is None:
@@ -167,17 +242,22 @@ def cmd_test(target: str = ".", *, engine: str = "vm") -> int:
             test_fns = [
                 (k, v)
                 for k, v in rt.globals.values.items()
-                if k.startswith("test_") and isinstance(v, (CompiledFunction,))
+                if k.startswith("test_") and isinstance(v, (CompiledFunction, RivetFunction))
             ]
             if not test_fns:
-                # For interp mode or script-style tests, passing execution counts as pass.
                 print(f"PASS {path}")
                 passed += 1
                 continue
             for name, fn in test_fns:
+                t0 = time.perf_counter()
                 try:
-                    rt._call(fn, [], fn.code.instructions[0].span if fn.code.instructions else None)
-                    print(f"PASS {path}::{name}")
+                    if isinstance(fn, CompiledFunction):
+                        span = fn.code.instructions[0].span if fn.code.instructions else None
+                    else:
+                        span = fn.span
+                    rt._call(fn, [], span)
+                    ms = (time.perf_counter() - t0) * 1000
+                    print(f"PASS {path}::{name} ({ms:.2f}ms)")
                     passed += 1
                 except RivetError as exc:
                     print(f"FAIL {path}::{name}", file=sys.stderr)
@@ -188,7 +268,8 @@ def cmd_test(target: str = ".", *, engine: str = "vm") -> int:
             print(exc.format(), file=sys.stderr)
             failed += 1
 
-    print(f"\nRivet tests: {passed} passed, {failed} failed")
+    total_ms = (time.perf_counter() - suite_start) * 1000
+    print(f"\nRivet tests ({engine}): {passed} passed, {failed} failed ({total_ms:.2f}ms)")
     return 0 if failed == 0 else 1
 
 
@@ -243,8 +324,8 @@ def cmd_repl(*, engine: str = "vm") -> int:
                 print("Commands:")
                 print("  :help           Show this help message")
                 print("  :vars           List user-defined variables")
-                print("  :dis <expr>     Disassemble bytecode for an expression/snippet")
-                print("  :check <expr>   Statically check a snippet")
+                print("  :dis <expr>     Disassemble optimized bytecode")
+                print("  :check <expr>   Statically check & show proofs")
                 print("  :engine vm|ast  Switch execution engine (resets state)")
                 print("  :clear          Reset the runtime environment")
                 print("  :exit           Exit the REPL")
@@ -270,7 +351,9 @@ def cmd_repl(*, engine: str = "vm") -> int:
                 continue
             if stripped.startswith(":check "):
                 snippet = stripped[7:]
-                issues = check_source(snippet, filename="<repl>")
+                issues, proofs = check_source(snippet, filename="<repl>", return_proofs=True)
+                for p in proofs:
+                    print(f"  [{p.status:<8}] {p.fn_name} requires `{p.contract}`")
                 if not issues:
                     print("OK (0 issues)")
                 else:
@@ -312,26 +395,30 @@ def cmd_repl(*, engine: str = "vm") -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rivet",
-        description="Rivet v1.0 programming language VM, compiler, and contract checker.",
+        description="Rivet v1.1 programming language VM, optimizer, compiler, and contract prover.",
     )
     parser.add_argument("--version", action="version", version=f"Rivet {__version__}")
-    parser.add_argument(
-        "--engine",
-        choices=("vm", "interp"),
-        default="vm",
-        help="Execution engine (default: vm)",
-    )
+    parser.add_argument("--engine", choices=("vm", "interp"), default="vm")
     sub = parser.add_subparsers(dest="command")
 
-    p_run = sub.add_parser("run", help="Execute a .rvt file")
-    p_run.add_argument("file", help="Path to the .rvt file")
+    p_run = sub.add_parser("run", help="Execute a .rvt or .rvtc file")
+    p_run.add_argument("file", help="Path to the .rvt or .rvtc file")
     p_run.add_argument("--engine", choices=("vm", "interp"), default="vm")
+    p_run.add_argument("--no-opt", action="store_true", help="Disable peephole optimizer")
+    p_run.add_argument("--time", action="store_true", help="Print compile and execution timings")
 
-    p_check = sub.add_parser("check", help="Run static & dataflow contract checks")
+    p_compile = sub.add_parser("compile", help="Compile a .rvt file to .rvtc bytecode")
+    p_compile.add_argument("file", help="Path to the .rvt file")
+    p_compile.add_argument("-o", "--out", default=None, help="Output .rvtc path")
+    p_compile.add_argument("--no-opt", action="store_true", help="Disable peephole optimizer")
+
+    p_check = sub.add_parser("check", help="Run static & branch-sensitive contract proofs")
     p_check.add_argument("file", help="Path to the .rvt file")
+    p_check.add_argument("--proofs", action="store_true", help="Print proof status for every call site")
 
-    p_dis = sub.add_parser("dis", help="Disassemble compiled bytecode for a .rvt file")
-    p_dis.add_argument("file", help="Path to the .rvt file")
+    p_dis = sub.add_parser("dis", help="Disassemble compiled bytecode (.rvt or .rvtc)")
+    p_dis.add_argument("file", help="Path to the .rvt or .rvtc file")
+    p_dis.add_argument("--no-opt", action="store_true", help="Disable peephole optimizer")
 
     p_fmt = sub.add_parser("fmt", help="Format a .rvt file")
     p_fmt.add_argument("file", help="Path to the .rvt file")
@@ -359,6 +446,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     known = {
         "run",
+        "compile",
         "check",
         "dis",
         "fmt",
@@ -378,11 +466,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(args_list)
 
     if args.command == "run":
-        return cmd_run(args.file, engine=args.engine)
+        return cmd_run(args.file, engine=args.engine, optimize=not args.no_opt, show_time=args.time)
+    if args.command == "compile":
+        return cmd_compile(args.file, out_path=args.out, optimize=not args.no_opt)
     if args.command == "check":
-        return cmd_check(args.file)
+        return cmd_check(args.file, show_proofs=args.proofs)
     if args.command == "dis":
-        return cmd_dis(args.file)
+        return cmd_dis(args.file, optimize=not args.no_opt)
     if args.command == "fmt":
         return cmd_fmt(args.file, write=args.write)
     if args.command == "test":

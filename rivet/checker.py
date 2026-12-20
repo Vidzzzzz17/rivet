@@ -1,9 +1,11 @@
-"""Static analyzer and dataflow contract prover for Rivet v1.0."""
+"""Static analyzer with branch-sensitive interval & contract proving for Rivet."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import difflib
 import os
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .ast_nodes import (
     AssignStmt,
@@ -45,31 +47,108 @@ from .ast_nodes import (
 from .builtins import create_builtins
 from .errors import RivetError, SourceSpan, StaticCheckError
 from .runtime import is_number, is_truthy, values_equal
+from .stdlib import load_stdlib_module
 
 
 _UNRESOLVED = object()
 
 
-class StaticChecker:
-    """Perform sound static analysis and lightweight contract proving.
+@dataclass(frozen=True)
+class ProofRecord:
+    status: str  # "PROVEN", "RUNTIME", or "VIOLATED"
+    fn_name: str
+    contract: str
+    span: SourceSpan
 
-    Checks performed:
-    - ``break`` / ``continue`` outside loops, ``return`` outside functions
-    - References and assignments to undeclared variables
-    - Constant-unsatisfiable ``requires`` / ``ensures`` / ``invariant`` clauses
-    - Arity mismatches (including default and variadic ``*rest`` parameters)
-    - Dataflow constant propagation into ``requires`` clauses at call sites
-      (e.g., ``let z = 0; divide(10, z)`` is caught statically!)
-    - Simple branch-path fact tracking (e.g., ``if b != 0 ... divide(a, b) end``)
-    """
+
+@dataclass
+class _NumFact:
+    """Sound numeric/equality facts for a single variable on the current path."""
+
+    non_zero: bool = False
+    ge_val: Optional[float] = None
+    gt_val: Optional[float] = None
+    le_val: Optional[float] = None
+    lt_val: Optional[float] = None
+
+    def copy(self) -> "_NumFact":
+        return _NumFact(self.non_zero, self.ge_val, self.gt_val, self.le_val, self.lt_val)
+
+    def merge_ge(self, v: float) -> None:
+        self.ge_val = v if self.ge_val is None else max(self.ge_val, v)
+        if v > 0:
+            self.non_zero = True
+
+    def merge_gt(self, v: float) -> None:
+        self.gt_val = v if self.gt_val is None else max(self.gt_val, v)
+        if v >= 0:
+            self.non_zero = True
+
+    def merge_le(self, v: float) -> None:
+        self.le_val = v if self.le_val is None else min(self.le_val, v)
+        if v < 0:
+            self.non_zero = True
+
+    def merge_lt(self, v: float) -> None:
+        self.lt_val = v if self.lt_val is None else min(self.lt_val, v)
+        if v <= 0:
+            self.non_zero = True
+
+    def satisfies_ne(self, v: float) -> bool:
+        if v == 0 and self.non_zero:
+            return True
+        if self.gt_val is not None and v <= self.gt_val:
+            return True
+        if self.ge_val is not None and v < self.ge_val:
+            return True
+        if self.lt_val is not None and v >= self.lt_val:
+            return True
+        if self.le_val is not None and v > self.le_val:
+            return True
+        return False
+
+    def satisfies_ge(self, v: float) -> bool:
+        if self.ge_val is not None and self.ge_val >= v:
+            return True
+        if self.gt_val is not None and self.gt_val >= v:
+            return True
+        return False
+
+    def satisfies_gt(self, v: float) -> bool:
+        if self.gt_val is not None and self.gt_val >= v:
+            return True
+        if self.ge_val is not None and self.ge_val > v:
+            return True
+        return False
+
+    def satisfies_le(self, v: float) -> bool:
+        if self.le_val is not None and self.le_val <= v:
+            return True
+        if self.lt_val is not None and self.lt_val <= v:
+            return True
+        return False
+
+    def satisfies_lt(self, v: float) -> bool:
+        if self.lt_val is not None and self.lt_val <= v:
+            return True
+        if self.le_val is not None and self.le_val < v:
+            return True
+        return False
+
+
+class StaticChecker:
+    """Sound static analyzer with constant propagation, branch facts, and proof reports."""
 
     def __init__(self, source: str = "", filename: str = "<stdin>") -> None:
         self.source = source
         self.filename = filename
         self.errors: List[RivetError] = []
+        self.proofs: List[ProofRecord] = []
         self._scopes: List[Set[str]] = [set(create_builtins().keys())]
         self._fn_defs: List[Dict[str, FnStmt]] = [{}]
         self._const_env: List[Dict[str, Any]] = [{}]
+        self._fact_env: List[Dict[str, _NumFact]] = [{}]
+        self._stdlib_exports: List[Dict[str, Set[str]]] = [{}]
         self._loop_depth = 0
         self._fn_depth = 0
 
@@ -79,18 +158,22 @@ class StaticChecker:
         return self.errors
 
     # ------------------------------------------------------------------
-    # Scope & constant-env helpers
+    # Scope & fact helpers
     # ------------------------------------------------------------------
 
     def _push_scope(self) -> None:
         self._scopes.append(set())
         self._fn_defs.append({})
         self._const_env.append({})
+        self._fact_env.append({})
+        self._stdlib_exports.append({})
 
     def _pop_scope(self) -> None:
         self._scopes.pop()
         self._fn_defs.pop()
         self._const_env.pop()
+        self._fact_env.pop()
+        self._stdlib_exports.pop()
 
     def _define(self, name: str, const_val: Any = _UNRESOLVED) -> None:
         self._scopes[-1].add(name)
@@ -98,25 +181,31 @@ class StaticChecker:
             self._const_env[-1][name] = const_val
         else:
             self._const_env[-1].pop(name, None)
+        self._fact_env[-1].pop(name, None)
 
     def _update_const(self, name: str, const_val: Any = _UNRESOLVED) -> None:
-        for scope, cenv in zip(reversed(self._scopes), reversed(self._const_env)):
+        for scope, cenv, fenv in zip(
+            reversed(self._scopes), reversed(self._const_env), reversed(self._fact_env)
+        ):
             if name in scope:
                 if const_val is not _UNRESOLVED:
                     cenv[name] = const_val
                 else:
                     cenv.pop(name, None)
+                fenv.pop(name, None)
                 return
 
-    def _invalidate_all_consts(self) -> None:
-        for cenv in self._const_env:
-            cenv.clear()
+    def _add_fact(self, name: str, fn_apply: Any) -> None:
+        existing = self._get_fact(name)
+        fact = existing.copy() if existing is not None else _NumFact()
+        fn_apply(fact)
+        self._fact_env[-1][name] = fact
 
-    def _get_const(self, name: str) -> Any:
-        for cenv in reversed(self._const_env):
-            if name in cenv:
-                return cenv[name]
-        return _UNRESOLVED
+    def _get_fact(self, name: str) -> Optional[_NumFact]:
+        for fenv in reversed(self._fact_env):
+            if name in fenv:
+                return fenv[name]
+        return None
 
     def _flat_consts(self) -> Dict[str, Any]:
         merged: Dict[str, Any] = {}
@@ -124,8 +213,22 @@ class StaticChecker:
             merged.update(cenv)
         return merged
 
+    def _flat_facts(self) -> Dict[str, _NumFact]:
+        merged: Dict[str, _NumFact] = {}
+        for fenv in self._fact_env:
+            for k, v in fenv.items():
+                merged[k] = v.copy()
+        return merged
+
     def _is_defined(self, name: str) -> bool:
         return any(name in scope for scope in reversed(self._scopes))
+
+    def _suggest_var(self, name: str) -> Optional[str]:
+        candidates: List[str] = []
+        for scope in self._scopes:
+            candidates.extend(scope)
+        matches = difflib.get_close_matches(name, candidates, n=1, cutoff=0.6)
+        return matches[0] if matches else None
 
     def _lookup_fn(self, name: str) -> Optional[FnStmt]:
         for scope_fns in reversed(self._fn_defs):
@@ -133,8 +236,138 @@ class StaticChecker:
                 return scope_fns[name]
         return None
 
+    def _lookup_stdlib(self, name: str) -> Optional[Set[str]]:
+        for smap in reversed(self._stdlib_exports):
+            if name in smap:
+                return smap[name]
+        return None
+
     def _error(self, message: str, span: SourceSpan, hint: Optional[str] = None) -> None:
         self.errors.append(StaticCheckError(message, span=span, source=self.source, hint=hint))
+
+    # ------------------------------------------------------------------
+    # Branch condition refinement (path sensitivity!)
+    # ------------------------------------------------------------------
+
+    def _apply_branch_facts(self, expr: Expr, *, negated: bool = False) -> None:
+        if isinstance(expr, UnaryExpr) and expr.op == "not":
+            self._apply_branch_facts(expr.operand, negated=not negated)
+            return
+
+        if isinstance(expr, BinaryExpr) and expr.op == "and" and not negated:
+            self._apply_branch_facts(expr.left, negated=False)
+            self._apply_branch_facts(expr.right, negated=False)
+            return
+
+        if isinstance(expr, BinaryExpr) and expr.op == "or" and negated:
+            self._apply_branch_facts(expr.left, negated=True)
+            self._apply_branch_facts(expr.right, negated=True)
+            return
+
+        if not isinstance(expr, BinaryExpr):
+            return
+
+        op = expr.op
+        if negated:
+            flip = {
+                "==": "!=",
+                "!=": "==",
+                "<": ">=",
+                "<=": ">",
+                ">": "<=",
+                ">=": "<",
+            }
+            op = flip.get(op, "")
+            if not op:
+                return
+
+        # Normalize `ident op const` (or `const op ident`).
+        ident_name: Optional[str] = None
+        const_val: Any = _UNRESOLVED
+        if isinstance(expr.left, IdentExpr):
+            c = self._const_eval(expr.right, self._flat_consts())
+            if c is not _UNRESOLVED and is_number(c):
+                ident_name = expr.left.name
+                const_val = c
+        elif isinstance(expr.right, IdentExpr):
+            c = self._const_eval(expr.left, self._flat_consts())
+            if c is not _UNRESOLVED and is_number(c):
+                ident_name = expr.right.name
+                const_val = c
+                swap = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
+                op = swap[op]
+
+        if ident_name is None:
+            return
+
+        if op == "==":
+            self._const_env[-1][ident_name] = const_val
+            self._add_fact(ident_name, lambda f: (f.merge_ge(const_val), f.merge_le(const_val)))
+        elif op == "!=" and const_val == 0:
+            self._add_fact(ident_name, lambda f: setattr(f, "non_zero", True))
+        elif op == ">":
+            self._add_fact(ident_name, lambda f: f.merge_gt(const_val))
+        elif op == ">=":
+            self._add_fact(ident_name, lambda f: f.merge_ge(const_val))
+        elif op == "<":
+            self._add_fact(ident_name, lambda f: f.merge_lt(const_val))
+        elif op == "<=":
+            self._add_fact(ident_name, lambda f: f.merge_le(const_val))
+
+    def _check_condition_with_facts(
+        self, expr: Expr, consts: Dict[str, Any], facts: Dict[str, _NumFact]
+    ) -> Any:
+        """Return ``True`` (proven), ``False`` (violated), or ``_UNRESOLVED`` (runtime)."""
+        val = self._const_eval(expr, consts)
+        if val is not _UNRESOLVED:
+            return bool(val) if isinstance(val, bool) else _UNRESOLVED
+
+        if isinstance(expr, BinaryExpr):
+            if expr.op == "and":
+                l = self._check_condition_with_facts(expr.left, consts, facts)
+                r = self._check_condition_with_facts(expr.right, consts, facts)
+                if l is False or r is False:
+                    return False
+                if l is True and r is True:
+                    return True
+                return _UNRESOLVED
+            if expr.op == "or":
+                l = self._check_condition_with_facts(expr.left, consts, facts)
+                r = self._check_condition_with_facts(expr.right, consts, facts)
+                if l is True or r is True:
+                    return True
+                if l is False and r is False:
+                    return False
+                return _UNRESOLVED
+
+            if isinstance(expr.left, IdentExpr) and expr.left.name in facts:
+                rhs = self._const_eval(expr.right, consts)
+                if rhs is not _UNRESOLVED and is_number(rhs):
+                    fact = facts[expr.left.name]
+                    if expr.op == "!=":
+                        if fact.satisfies_ne(rhs):
+                            return True
+                    elif expr.op == ">=":
+                        if fact.satisfies_ge(rhs):
+                            return True
+                        if fact.lt_val is not None and fact.lt_val <= rhs:
+                            return False
+                    elif expr.op == ">":
+                        if fact.satisfies_gt(rhs):
+                            return True
+                        if fact.le_val is not None and fact.le_val <= rhs:
+                            return False
+                    elif expr.op == "<=":
+                        if fact.satisfies_le(rhs):
+                            return True
+                        if fact.gt_val is not None and fact.gt_val >= rhs:
+                            return False
+                    elif expr.op == "<":
+                        if fact.satisfies_lt(rhs):
+                            return True
+                        if fact.ge_val is not None and fact.ge_val >= rhs:
+                            return False
+        return _UNRESOLVED
 
     # ------------------------------------------------------------------
     # Statements
@@ -149,11 +382,13 @@ class StaticChecker:
 
         if isinstance(stmt, AssignStmt):
             if not self._is_defined(stmt.name):
-                self._error(
-                    f"Cannot assign to undeclared variable `{stmt.name}`",
-                    stmt.span,
-                    hint=f"Declare `{stmt.name}` first with `let {stmt.name} = ...`.",
+                sug = self._suggest_var(stmt.name)
+                hint = (
+                    f"Did you mean `{sug}`? (Or declare `{stmt.name}` with `let {stmt.name} = ...`.)"
+                    if sug
+                    else f"Declare `{stmt.name}` first with `let {stmt.name} = ...`."
                 )
+                self._error(f"Cannot assign to undeclared variable `{stmt.name}`", stmt.span, hint=hint)
             self._check_expr(stmt.value)
             val = self._const_eval(stmt.value, self._flat_consts())
             self._update_const(stmt.name, val)
@@ -174,9 +409,13 @@ class StaticChecker:
             self._check_expr(stmt.target)
             self._check_expr(stmt.value)
             if isinstance(stmt.target, IdentExpr):
-                cur = self._get_const(stmt.target.name)
+                cur = self._flat_consts().get(stmt.target.name, _UNRESOLVED)
                 rhs = self._const_eval(stmt.value, self._flat_consts())
-                new_val = self._const_binary(stmt.op, cur, rhs) if (cur is not _UNRESOLVED and rhs is not _UNRESOLVED) else _UNRESOLVED
+                new_val = (
+                    self._const_binary(stmt.op, cur, rhs)
+                    if (cur is not _UNRESOLVED and rhs is not _UNRESOLVED)
+                    else _UNRESOLVED
+                )
                 self._update_const(stmt.target.name, new_val)
             return
 
@@ -193,15 +432,20 @@ class StaticChecker:
             return
 
         if isinstance(stmt, ImportStmt):
-            if stmt.alias:
-                name = stmt.alias
-            else:
-                name = os.path.splitext(os.path.basename(stmt.module))[0]
+            name = stmt.alias or os.path.splitext(os.path.basename(stmt.module))[0]
             self._define(name)
+            stdlib_mod = load_stdlib_module(stmt.module)
+            if stdlib_mod is not None:
+                self._stdlib_exports[-1][name] = set(stdlib_mod.exports.keys())
             return
 
         if isinstance(stmt, FromImportStmt):
+            stdlib_mod = load_stdlib_module(stmt.module)
             for orig, alias in stmt.names:
+                if stdlib_mod is not None and orig not in stdlib_mod.exports:
+                    matches = difflib.get_close_matches(orig, list(stdlib_mod.exports.keys()), n=1, cutoff=0.6)
+                    hint = f"Did you mean `{matches[0]}`?" if matches else None
+                    self._error(f"Module `{stmt.module}` has no export `{orig}`", stmt.span, hint=hint)
                 self._define(alias or orig)
             return
 
@@ -223,21 +467,33 @@ class StaticChecker:
             return
 
         if isinstance(stmt, IfStmt):
-            saved = [dict(c) for c in self._const_env]
+            saved_consts = [dict(c) for c in self._const_env]
+            saved_facts = [{k: v.copy() for k, v in f.items()} for f in self._fact_env]
+            prior_conds: List[Expr] = []
+
             for cond, body in stmt.branches:
                 self._check_expr(cond)
                 self._push_scope()
+                for pc in prior_conds:
+                    self._apply_branch_facts(pc, negated=True)
+                self._apply_branch_facts(cond, negated=False)
                 for s in body:
                     self._check_stmt(s)
                 self._pop_scope()
-                # After branches diverge, restore conservative state.
-                self._const_env = [dict(c) for c in saved]
+                self._const_env = [dict(c) for c in saved_consts]
+                self._fact_env = [{k: v.copy() for k, v in f.items()} for f in saved_facts]
+                prior_conds.append(cond)
+
             if stmt.else_body is not None:
                 self._push_scope()
+                for pc in prior_conds:
+                    self._apply_branch_facts(pc, negated=True)
                 for s in stmt.else_body:
                     self._check_stmt(s)
                 self._pop_scope()
-            # Conservatively invalidate variables possibly mutated in branches.
+                self._const_env = [dict(c) for c in saved_consts]
+                self._fact_env = [{k: v.copy() for k, v in f.items()} for f in saved_facts]
+
             self._invalidate_mutated_in(stmt)
             return
 
@@ -246,6 +502,7 @@ class StaticChecker:
             self._check_expr(stmt.condition)
             self._loop_depth += 1
             self._push_scope()
+            self._apply_branch_facts(stmt.condition, negated=False)
             for s in stmt.body:
                 self._check_stmt(s)
             self._pop_scope()
@@ -356,6 +613,7 @@ class StaticChecker:
                 self._check_expr(p.default)
 
         saved_consts = [dict(c) for c in self._const_env]
+        saved_facts = [{k: v.copy() for k, v in f.items()} for f in self._fact_env]
         self._push_scope()
         if has_self:
             self._define("self")
@@ -366,6 +624,7 @@ class StaticChecker:
         self._loop_depth = 0
         self._fn_depth += 1
 
+        # Treat function's own `requires` clauses as assumed facts inside its body!
         for clause in contracts:
             if clause.kind == "requires":
                 self._check_expr(clause.condition)
@@ -376,6 +635,7 @@ class StaticChecker:
                         clause.span,
                         hint=f"Condition `{clause.expr_text}` can never succeed.",
                     )
+                self._apply_branch_facts(clause.condition, negated=False)
 
         for s in body:
             self._check_stmt(s)
@@ -398,6 +658,7 @@ class StaticChecker:
         self._loop_depth = prev_loop
         self._pop_scope()
         self._const_env = saved_consts
+        self._fact_env = saved_facts
 
     # ------------------------------------------------------------------
     # Expressions
@@ -409,11 +670,13 @@ class StaticChecker:
 
         if isinstance(expr, IdentExpr):
             if not self._is_defined(expr.name):
-                self._error(
-                    f"Undefined variable `{expr.name}`",
-                    expr.span,
-                    hint=f"Declare `{expr.name}` first with `let {expr.name} = ...`.",
+                sug = self._suggest_var(expr.name)
+                hint = (
+                    f"Did you mean `{sug}`?"
+                    if sug
+                    else f"Declare `{expr.name}` first with `let {expr.name} = ...`."
                 )
+                self._error(f"Undefined variable `{expr.name}`", expr.span, hint=hint)
             return
 
         if isinstance(expr, InterpStringExpr):
@@ -448,6 +711,16 @@ class StaticChecker:
 
         if isinstance(expr, GetAttrExpr):
             self._check_expr(expr.target, in_ensures=in_ensures)
+            if isinstance(expr.target, IdentExpr):
+                exports = self._lookup_stdlib(expr.target.name)
+                if exports is not None and expr.name not in exports:
+                    matches = difflib.get_close_matches(expr.name, list(exports), n=1, cutoff=0.6)
+                    hint = f"Did you mean `{matches[0]}`?" if matches else None
+                    self._error(
+                        f"Module `{expr.target.name}` has no export `{expr.name}`",
+                        expr.span,
+                        hint=hint,
+                    )
             return
 
         if isinstance(expr, CallExpr):
@@ -493,28 +766,39 @@ class StaticChecker:
             return
 
         outer_consts = self._flat_consts()
+        outer_facts = self._flat_facts()
         fn_consts: Dict[str, Any] = {}
+        fn_facts: Dict[str, _NumFact] = {}
+
         for i, param in enumerate(fixed):
             if i < len(call.args):
-                val = self._const_eval(call.args[i], outer_consts)
+                arg_expr = call.args[i]
+                val = self._const_eval(arg_expr, outer_consts)
+                if val is not _UNRESOLVED:
+                    fn_consts[param.name] = val
+                elif isinstance(arg_expr, IdentExpr) and arg_expr.name in outer_facts:
+                    fn_facts[param.name] = outer_facts[arg_expr.name].copy()
             elif param.default is not None:
                 val = self._const_eval(param.default, {})
-            else:
-                val = _UNRESOLVED
-            if val is not _UNRESOLVED:
-                fn_consts[param.name] = val
+                if val is not _UNRESOLVED:
+                    fn_consts[param.name] = val
 
         for clause in fn_def.contracts:
             if clause.kind != "requires":
                 continue
-            outcome = self._const_eval(clause.condition, fn_consts)
-            if outcome is False:
+            outcome = self._check_condition_with_facts(clause.condition, fn_consts, fn_facts)
+            if outcome is True:
+                self.proofs.append(ProofRecord("PROVEN", fn_def.name, clause.expr_text, call.span))
+            elif outcome is False:
+                self.proofs.append(ProofRecord("VIOLATED", fn_def.name, clause.expr_text, call.span))
                 msg = f": {clause.message}" if clause.message else ""
                 self._error(
                     f"Call to `{fn_def.name}()` violates `requires {clause.expr_text}`{msg}",
                     call.span,
                     hint="Arguments provably violate the function's precondition.",
                 )
+            else:
+                self.proofs.append(ProofRecord("RUNTIME", fn_def.name, clause.expr_text, call.span))
 
     def _const_eval(self, expr: Expr, env: Dict[str, Any]) -> Any:
         if isinstance(expr, LiteralExpr):

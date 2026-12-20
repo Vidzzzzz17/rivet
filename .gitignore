@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 *$py.class
+*.rvtc
 
 # Virtual environments
 .venv/

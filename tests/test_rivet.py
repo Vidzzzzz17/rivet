@@ -511,15 +511,133 @@ end
             )
             self.assertEqual(chk.returncode, 0, f"{name} check failed:\n{chk.stderr}")
 
-        # Verify `rivet test` runs test_*.rvt files cleanly.
-        t_res = subprocess.run(
-            [sys.executable, "-m", "rivet", "test", examples],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
+        # Verify `rivet test` runs test_*.rvt files cleanly on both engines.
+        for eng in ENGINES:
+            t_res = subprocess.run(
+                [sys.executable, "-m", "rivet", "test", "--engine", eng, examples],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(t_res.returncode, 0, t_res.stderr + t_res.stdout)
+            self.assertIn("2 passed", t_res.stdout)
+
+
+class V11FeatureTests(DifferentialMixin):
+    def test_range_slicing_on_lists_and_strings(self) -> None:
+        self.assertSameOutput(
+            """
+            let nums = [10, 20, 30, 40, 50]
+            say nums[1..4]
+            say nums[0..2]
+            let s = "Hello, Rivet!"
+            say s[0..5]
+            say s[7..12]
+            say (10..20)[2..5]
+            """,
+            ["[20, 30, 40]", "[10, 20]", "Hello", "Rivet", "[12, 13, 14]"],
         )
-        self.assertEqual(t_res.returncode, 0, t_res.stderr + t_res.stdout)
+
+    def test_return_inside_try_finally(self) -> None:
+        self.assertSameOutput(
+            """
+            let trace = []
+            fn f()
+                try
+                    trace.push("try")
+                    return 42
+                finally
+                    trace.push("finally")
+                end
+            end
+            say f()
+            say trace
+            """,
+            ["42", "['try', 'finally']"],
+        )
+
+    def test_fuzzy_did_you_mean_hints(self) -> None:
+        for eng in ENGINES:
+            with self.subTest(engine=eng):
+                with self.assertRaises(RivetRuntimeError) as ctx:
+                    _exec("let balance = 100\nsay balnce\n", engine=eng)
+                self.assertIn("Did you mean `balance`?", ctx.exception.format())
+
+                with self.assertRaises(RivetRuntimeError) as ctx2:
+                    _exec(
+                        'struct Point\n    fn init(x)\n        self.x = x\n    end\n    fn length()\n        return self.x\n    end\nend\nlet p = Point(3)\np.lenght()\n',
+                        engine=eng,
+                    )
+                self.assertIn("Did you mean `length`?", ctx2.exception.format())
+
+    def test_peephole_optimizer_constant_folding(self) -> None:
+        unopt = compile_source("say 1 + 2 * 3 + 4\n", optimize=False)
+        opt = compile_source("say 1 + 2 * 3 + 4\n", optimize=True)
+        self.assertLess(len(opt.instructions), len(unopt.instructions))
+        self.assertIn(11, opt.constants)
+        self.assertEqual(_exec("say 1 + 2 * 3 + 4\n", engine="vm"), ["11"])
+
+    def test_rvtc_compile_and_execute_roundtrip(self) -> None:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        structs_rvt = os.path.join(root, "examples", "structs.rvt")
+        with tempfile.TemporaryDirectory() as tmp:
+            rvtc = os.path.join(tmp, "structs.rvtc")
+            c_res = subprocess.run(
+                [sys.executable, "-m", "rivet", "compile", structs_rvt, "-o", rvtc],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(c_res.returncode, 0, c_res.stderr)
+            self.assertTrue(os.path.isfile(rvtc))
+
+            r_res = subprocess.run(
+                [sys.executable, "-m", "rivet", "run", "--time", rvtc],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r_res.returncode, 0, r_res.stderr)
+            self.assertEqual(r_res.stdout.strip(), "Ada: $115")
+            self.assertIn("load:", r_res.stderr)
+
+    def test_branch_sensitive_contract_proofs(self) -> None:
+        src = """
+fn divide(a, b)
+    requires b != 0 "no zero"
+    return a / b
+end
+fn safe_sqrt(x)
+    requires x >= 0 "non-negative"
+    return sqrt(x)
+end
+fn demo(a, b, x)
+    if b != 0
+        say divide(a, b)
+    end
+    if b == 0
+        say 0
+    else
+        say divide(a, b)
+    end
+    if x >= 0
+        say safe_sqrt(x)
+    end
+    say divide(a, b)
+end
+"""
+        issues, proofs = check_source(src, return_proofs=True)
+        self.assertEqual(issues, [])
+        statuses = [p.status for p in proofs]
+        self.assertEqual(statuses, ["PROVEN", "PROVEN", "PROVEN", "RUNTIME"])
+
+    def test_checker_catches_stdlib_export_typo(self) -> None:
+        issues = check_source('import "math"\nsay math.sqtr(9)\n')
+        self.assertEqual(len(issues), 1)
+        self.assertIn("Did you mean `sqrt`?", issues[0].format())
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 from typing import Any, Callable, List
 
 from .errors import RivetRuntimeError, SourceSpan
@@ -40,6 +41,11 @@ def _expect_int(name: str, val: Any, span: SourceSpan, source: str) -> int:
     return val
 
 
+def _hint_attr(name: str, candidates: List[str]) -> str | None:
+    matches = difflib.get_close_matches(name, candidates, n=1, cutoff=0.6)
+    return f"Did you mean `{matches[0]}`?" if matches else None
+
+
 def get_attribute(
     target: Any,
     name: str,
@@ -53,10 +59,12 @@ def get_attribute(
             return target.fields[name]
         if name in target.struct.methods:
             return RivetBoundMethod(instance=target, method=target.struct.methods[name])
+        all_names = list(target.fields.keys()) + list(target.struct.methods.keys())
         raise RivetRuntimeError(
             f"`{target.struct.name}` has no field or method `{name}`",
             span=span,
             source=source,
+            hint=_hint_attr(name, all_names),
         )
 
     if isinstance(target, RivetModule):
@@ -66,6 +74,7 @@ def get_attribute(
             f"Module `{target.name}` has no export `{name}`",
             span=span,
             source=source,
+            hint=_hint_attr(name, list(target.exports.keys())),
         )
 
     if isinstance(target, RivetMap):
@@ -74,30 +83,37 @@ def get_attribute(
             return method
         if target.has_key(name):
             return target.get(name)
+        str_keys = [k for k in target.keys() if isinstance(k, str)]
+        map_methods = ["keys", "values", "len", "contains", "get", "items"]
         raise RivetRuntimeError(
             f"Map has no key or method `{name}`",
             span=span,
             source=source,
+            hint=_hint_attr(name, str_keys + map_methods),
         )
 
     if isinstance(target, str):
         method = _string_method(target, name)
         if method is not None:
             return method
+        str_methods = ["len", "upper", "lower", "trim", "split", "replace", "starts_with", "ends_with", "contains", "find", "slice", "repeat"]
         raise RivetRuntimeError(
             f"String has no method `{name}`",
             span=span,
             source=source,
+            hint=_hint_attr(name, str_methods),
         )
 
     if isinstance(target, list):
         method = _list_method(target, name, call_fn)
         if method is not None:
             return method
+        list_methods = ["len", "push", "pop", "contains", "join", "reverse", "sort", "slice", "map", "filter", "reduce", "clear"]
         raise RivetRuntimeError(
             f"List has no method `{name}`",
             span=span,
             source=source,
+            hint=_hint_attr(name, list_methods),
         )
 
     raise RivetRuntimeError(

@@ -1,19 +1,20 @@
-# Rivet v1.0
+# Rivet v1.1
 
 > *"Easier than Python, fastened by proof."*
 
-Rivet (`.rvt`) is a complete, zero-dependency programming language written in Python 3.9+ with a **bytecode compiler, stack-based virtual machine, disassembler, static contract checker, structs with invariants, module/import system, error handling, formatter, test runner, and built-in standard library**.
+Rivet (`.rvt`) is a complete, zero-dependency programming language written in Python 3.9+ with an **optimizing bytecode compiler, safe `.rvtc` bytecode serializer, stack-based VM, disassembler, branch-sensitive contract prover, structs with invariants, module/import system, error handling, formatter, test runner, and built-in standard library**.
 
 ## Highlights
 
-- **Bytecode VM + Reference Interpreter** — compiles `.rvt` to bytecode and executes on a stack VM by default (`--engine vm` or `--engine interp`), with `rivet dis` to inspect instructions
-- **Built-in Formal Contracts** — `requires` preconditions, `ensures` postconditions (with `result` and `old(...)` entry snapshots), and `struct` `invariant`s enforced at runtime with concrete witness diagnostics
-- **Dataflow Static Checker (`rivet check`)** — catches undefined variables, misplaced `break`/`continue`/`return`, arity mismatches, constant-unsatisfiable contracts, and constant-propagated precondition violations (`let z = 0; divide(5, z)`)
-- **Structs, Methods & Dot Access** — `struct Name ... invariant ... fn init(...) ... end`, `self`, bound methods, and method chaining on strings, lists, and maps (`" hi ".trim().upper()`, `nums.filter(...).map(...)`)
-- **Error Handling** — `try ... catch err ... finally ... end` and `throw`, including catching `ContractError` as structured error maps (`err.kind`, `err.message`, `err.line`)
-- **Modules & Standard Library** — `import "math"`, `import "helpers.rvt" as h`, `from "json" import parse, stringify`, with built-in zero-dep modules: `math`, `fs`, `json`, `time`, `random`, `sys`, `re`, `http`
-- **Modern Ergonomics** — default parameter values, variadic `*rest` parameters, compound assignments (`+=`, `-=`, `*=`, `/=`, `%=`), full `{expr}` string interpolation, lexical closures, explicit `end` blocks
-- **Complete Tooling** — `rivet run`, `check`, `dis`, `fmt`, `test`, `ast`, `tokens`, multi-line interactive `repl`, `pyproject.toml`, and VS Code syntax grammar (`editors/rivet.tmLanguage.json`)
+- **Optimizing Bytecode VM + `.rvtc` Compilation** — peephole optimizer (constant folding, dead literal removal, redundant jump elimination), safe JSON `.rvtc` bytecode cache (`rivet compile`), `--time` profiling, and `rivet dis` disassembly (`--engine vm` or `--engine interp`)
+- **Branch-Sensitive Contract Prover (`rivet check --proofs`)** — reports every call-site precondition as `PROVEN`, `RUNTIME`, or `VIOLATED` using constant propagation, interval/non-zero facts across `if`/`elif`/`else`/`while` branches, and catches stdlib export typos with fuzzy suggestions
+- **Built-in Formal Contracts** — `requires`, `ensures` (with `result` and `old(...)` entry snapshots), and `struct` `invariant`s with concrete witness values on failure
+- **Fuzzy "Did you mean...?" Diagnostics** — helpful suggestions on typos in variables, struct fields/methods, map keys, stdlib imports, and built-in methods
+- **Structs, Methods, Range Slicing & Dot Access** — `struct Name ... invariant ... fn init(...) ... end`, `self`, bound methods, method chaining (`" hi ".trim().upper()`, `nums.filter(...).map(...)`), and range slicing (`nums[1..4]`, `text[0..5]`)
+- **Error Handling** — `try ... catch err ... finally ... end` and `throw` (with full `finally` unwinding on `return` and `ContractError` catching)
+- **Modules & Standard Library** — `import "math"`, `import "helpers.rvt" as h`, `from "json" import parse, stringify`, with zero-dep stdlib: `math`, `fs`, `json`, `time`, `random`, `sys`, `re`, `http`
+- **Modern Ergonomics** — default params, variadic `*rest`, compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`), `{expr}` interpolation, lexical closures, explicit `end` blocks
+- **Tooling** — `run`, `compile`, `check --proofs`, `dis`, `fmt`, `test` (both `vm` and `interp`), `ast`, `tokens`, REPL (`:help`, `:vars`, `:dis`, `:check`, `:engine`), `pyproject.toml`, and VS Code grammar (`editors/rivet.tmLanguage.json`)
 
 ## Quick Start
 
@@ -21,12 +22,14 @@ Rivet (`.rvt`) is a complete, zero-dependency programming language written in Py
 # Optional: install the `rivet` command globally
 pip install -e .
 
-# Run scripts on the bytecode VM (default) or AST interpreter
-python -m rivet examples/structs.rvt
+# Run scripts on the bytecode VM (default), with timing, or compile to .rvtc
+python -m rivet run --time examples/structs.rvt
+python -m rivet compile examples/structs.rvt
+python -m rivet examples/structs.rvtc
 python -m rivet run --engine interp examples/stdlib_and_errors.rvt
 
-# Static & dataflow contract verification
-python -m rivet check examples/contracts.rvt
+# Static & branch-sensitive contract proofs
+python -m rivet check --proofs examples/contracts.rvt
 
 # Disassemble compiled bytecode
 python -m rivet dis examples/structs.rvt

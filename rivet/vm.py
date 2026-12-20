@@ -50,6 +50,9 @@ class _TryHandler:
     scope_depth: int
 
 
+_NO_PENDING_RETURN = object()
+
+
 @dataclass
 class _CallFrame:
     code: CodeObject
@@ -58,6 +61,7 @@ class _CallFrame:
     try_handlers: List[_TryHandler] = field(default_factory=list)
     scope_depth: int = 0
     pending_exc: Optional[BaseException] = None
+    pending_return: Any = _NO_PENDING_RETURN
     in_finally: bool = False
     old_values: List[Any] = field(default_factory=list)
     call_span: Optional[SourceSpan] = None
@@ -514,7 +518,22 @@ class VirtualMachine:
                     callee = stack.pop()
                     stack.append(self._call(callee, args, span))
                 elif op == OpCode.RETURN:
-                    return stack.pop()
+                    ret_val = stack.pop()
+                    # Unwind any enclosing `finally` handlers before returning.
+                    while frame.try_handlers:
+                        handler = frame.try_handlers.pop()
+                        if handler.finally_ip >= 0:
+                            del stack[handler.stack_depth :]
+                            while frame.scope_depth > handler.scope_depth:
+                                if frame.env.parent is not None:
+                                    frame.env = frame.env.parent
+                                frame.scope_depth -= 1
+                            frame.pending_return = ret_val
+                            frame.pending_exc = None
+                            frame.ip = handler.finally_ip
+                            break
+                    else:
+                        return ret_val
                 elif op == OpCode.THROW:
                     val = stack.pop()
                     raise UserThrownError(val, format_value(val), span=span, source=frame.code.source)
@@ -539,6 +558,10 @@ class VirtualMachine:
                         exc = frame.pending_exc
                         frame.pending_exc = None
                         raise exc
+                    if frame.pending_return is not _NO_PENDING_RETURN:
+                        ret_val = frame.pending_return
+                        frame.pending_return = _NO_PENDING_RETURN
+                        return ret_val
                 elif op == OpCode.IMPORT:
                     mod_name = stack.pop()
                     mod = self._load_module(mod_name, span)

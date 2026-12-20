@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import difflib
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from .ast_nodes import ContractClause, Param, Stmt
@@ -282,9 +283,13 @@ def eval_index(
     if isinstance(target, RivetMap):
         return target.get(index, span=span, source=source)
     if isinstance(target, (list, str, RivetRange)):
+        if isinstance(index, RivetRange):
+            if isinstance(target, RivetRange):
+                return list(target)[index.start : index.stop : index.step]
+            return target[index.start : index.stop : index.step]
         if not (isinstance(index, int) and not isinstance(index, bool)):
             raise RivetRuntimeError(
-                f"Index for `{type_name(target)}` must be an int, got `{type_name(index)}`",
+                f"Index for `{type_name(target)}` must be an int or range, got `{type_name(index)}`",
                 span=span,
                 source=source,
             )
@@ -526,6 +531,15 @@ class Environment:
     def define(self, name: str, value: Any) -> None:
         self.values[name] = value
 
+    def _suggest(self, name: str) -> Optional[str]:
+        candidates: List[str] = []
+        env: Optional[Environment] = self
+        while env is not None:
+            candidates.extend(env.values.keys())
+            env = env.parent
+        matches = difflib.get_close_matches(name, candidates, n=1, cutoff=0.6)
+        return matches[0] if matches else None
+
     def get(
         self, name: str, span: Optional[SourceSpan] = None, source: Optional[str] = None
     ) -> Any:
@@ -534,11 +548,17 @@ class Environment:
             if name in env.values:
                 return env.values[name]
             env = env.parent
+        suggestion = self._suggest(name)
+        hint = (
+            f"Did you mean `{suggestion}`?"
+            if suggestion
+            else f"Declare `{name}` first with `let {name} = ...`."
+        )
         raise RivetRuntimeError(
             f"Undefined variable `{name}`",
             span=span,
             source=source,
-            hint=f"Declare `{name}` first with `let {name} = ...`.",
+            hint=hint,
         )
 
     def assign(
@@ -554,11 +574,17 @@ class Environment:
                 env.values[name] = value
                 return
             env = env.parent
+        suggestion = self._suggest(name)
+        hint = (
+            f"Did you mean `{suggestion}`? (Or declare `{name}` with `let {name} = ...`.)"
+            if suggestion
+            else f"Declare `{name}` first with `let {name} = ...`."
+        )
         raise RivetRuntimeError(
             f"Cannot assign to undeclared variable `{name}`",
             span=span,
             source=source,
-            hint=f"Declare `{name}` first with `let {name} = ...`.",
+            hint=hint,
         )
 
     def exists(self, name: str) -> bool:
