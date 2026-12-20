@@ -1,7 +1,8 @@
-"""Tree-walking interpreter for Rivet with formal-style contract enforcement."""
+"""Tree-walking reference interpreter for Rivet v1.0."""
 
 from __future__ import annotations
 
+import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .ast_nodes import (
@@ -9,6 +10,7 @@ from .ast_nodes import (
     BinaryExpr,
     BreakStmt,
     CallExpr,
+    CompoundAssignStmt,
     ContinueStmt,
     ContractClause,
     Expr,
@@ -16,8 +18,11 @@ from .ast_nodes import (
     FnExpr,
     FnStmt,
     ForStmt,
+    FromImportStmt,
+    GetAttrExpr,
     IdentExpr,
     IfStmt,
+    ImportStmt,
     IndexAssignStmt,
     IndexExpr,
     InterpStringExpr,
@@ -25,35 +30,50 @@ from .ast_nodes import (
     ListExpr,
     LiteralExpr,
     MapExpr,
+    Param,
     Program,
     ReturnStmt,
     SayStmt,
+    SetAttrStmt,
     Stmt,
+    StructStmt,
+    ThrowStmt,
+    TryStmt,
     UnaryExpr,
     WhileStmt,
 )
 from .builtins import create_builtins
-from .errors import ContractError, RivetRuntimeError, SourceSpan
+from .errors import ContractError, RivetError, RivetRuntimeError, SourceSpan, UserThrownError
+from .lexer import Lexer
+from .methods import get_attribute, set_attribute
+from .parser import Parser
 from .runtime import (
     BreakSignal,
     ContinueSignal,
     Environment,
     ReturnSignal,
+    RivetBoundMethod,
     RivetBuiltin,
     RivetFunction,
+    RivetInstance,
     RivetMap,
+    RivetModule,
     RivetRange,
+    RivetStruct,
+    assign_index,
+    eval_binary_op,
+    eval_index,
+    eval_unary_op,
     format_value,
-    is_number,
     is_truthy,
+    make_error_map,
     snapshot_value,
     type_name,
-    values_equal,
 )
+from .stdlib import load_stdlib_module
 
 
 def _collect_old_calls(expr: Expr, out: List[CallExpr]) -> None:
-    """Recursively find all ``old(...)`` calls inside a contract expression."""
     if isinstance(expr, CallExpr):
         if isinstance(expr.callee, IdentExpr) and expr.callee.name == "old":
             out.append(expr)
@@ -69,6 +89,8 @@ def _collect_old_calls(expr: Expr, out: List[CallExpr]) -> None:
     elif isinstance(expr, IndexExpr):
         _collect_old_calls(expr.target, out)
         _collect_old_calls(expr.index, out)
+    elif isinstance(expr, GetAttrExpr):
+        _collect_old_calls(expr.target, out)
     elif isinstance(expr, ListExpr):
         for el in expr.elements:
             _collect_old_calls(el, out)
@@ -82,7 +104,6 @@ def _collect_old_calls(expr: Expr, out: List[CallExpr]) -> None:
 
 
 def _collect_identifiers(expr: Expr, seen: List[str]) -> None:
-    """Collect identifier names referenced in a contract expression (in order)."""
     if isinstance(expr, IdentExpr):
         if expr.name not in seen:
             seen.append(expr.name)
@@ -94,7 +115,6 @@ def _collect_identifiers(expr: Expr, seen: List[str]) -> None:
     elif isinstance(expr, CallExpr):
         if isinstance(expr.callee, IdentExpr) and expr.callee.name == "old":
             return
-        # Skip callee identifier so witness lists focus on data values.
         if not isinstance(expr.callee, IdentExpr):
             _collect_identifiers(expr.callee, seen)
         for arg in expr.args:
@@ -102,6 +122,8 @@ def _collect_identifiers(expr: Expr, seen: List[str]) -> None:
     elif isinstance(expr, IndexExpr):
         _collect_identifiers(expr.target, seen)
         _collect_identifiers(expr.index, seen)
+    elif isinstance(expr, GetAttrExpr):
+        _collect_identifiers(expr.target, seen)
     elif isinstance(expr, ListExpr):
         for el in expr.elements:
             _collect_identifiers(el, seen)
@@ -114,10 +136,57 @@ def _collect_identifiers(expr: Expr, seen: List[str]) -> None:
             _collect_identifiers(part, seen)
 
 
-class Interpreter:
-    """Execute Rivet AST nodes with lexical scoping and runtime contracts."""
+def bind_params(
+    fn_name: str,
+    params: List[Param],
+    args: List[Any],
+    eval_default: Callable[[Expr], Any],
+    call_span: SourceSpan,
+    source: str,
+) -> Dict[str, Any]:
+    """Bind positional, default, and variadic ``*rest`` parameters."""
+    has_rest = bool(params and params[-1].is_rest)
+    fixed = params[:-1] if has_rest else params
+    min_args = sum(1 for p in fixed if p.default is None)
+    max_args = len(fixed)
 
-    def __init__(self, output: Optional[Callable[[str], None]] = None) -> None:
+    if len(args) < min_args:
+        raise RivetRuntimeError(
+            f"`{fn_name}()` expects at least {min_args} argument(s), got {len(args)}",
+            span=call_span,
+            source=source,
+        )
+    if not has_rest and len(args) > max_args:
+        raise RivetRuntimeError(
+            f"`{fn_name}()` expects at most {max_args} argument(s), got {len(args)}",
+            span=call_span,
+            source=source,
+        )
+
+    bindings: Dict[str, Any] = {}
+    for i, param in enumerate(fixed):
+        if i < len(args):
+            bindings[param.name] = args[i]
+        else:
+            assert param.default is not None
+            bindings[param.name] = eval_default(param.default)
+
+    if has_rest:
+        rest_param = params[-1]
+        bindings[rest_param.name] = list(args[len(fixed) :])
+
+    return bindings
+
+
+class Interpreter:
+    """Execute Rivet AST nodes with lexical scoping, contracts, structs, and modules."""
+
+    def __init__(
+        self,
+        output: Optional[Callable[[str], None]] = None,
+        module_cache: Optional[Dict[str, RivetModule]] = None,
+        loading_modules: Optional[set] = None,
+    ) -> None:
         self._output = output or print
         self.globals = Environment()
         for name, builtin in create_builtins().items():
@@ -126,8 +195,9 @@ class Interpreter:
         self.filename: str = "<stdin>"
         self.call_stack: List[Tuple[str, SourceSpan]] = []
         self._last_value: Any = None
-        # Stack of dicts mapping id(CallExpr) -> snapshotted value for `old(...)`
         self._old_stack: List[Dict[int, Any]] = []
+        self._module_cache: Dict[str, RivetModule] = module_cache if module_cache is not None else {}
+        self._loading_modules: set = loading_modules if loading_modules is not None else set()
 
     def execute(
         self,
@@ -145,23 +215,11 @@ class Interpreter:
             for stmt in program.statements:
                 self._exec_stmt(stmt, self.globals)
         except BreakSignal as sig:
-            raise RivetRuntimeError(
-                "`break` used outside of a loop",
-                span=sig.span,
-                source=self.source,
-            )
+            raise RivetRuntimeError("`break` used outside of a loop", span=sig.span, source=self.source)
         except ContinueSignal as sig:
-            raise RivetRuntimeError(
-                "`continue` used outside of a loop",
-                span=sig.span,
-                source=self.source,
-            )
+            raise RivetRuntimeError("`continue` used outside of a loop", span=sig.span, source=self.source)
         except ReturnSignal as sig:
-            raise RivetRuntimeError(
-                "`return` used outside of a function",
-                span=sig.span,
-                source=self.source,
-            )
+            raise RivetRuntimeError("`return` used outside of a function", span=sig.span, source=self.source)
         except RecursionError:
             raise RivetRuntimeError(
                 "Maximum recursion depth exceeded",
@@ -174,19 +232,82 @@ class Interpreter:
         return self._last_value
 
     # ------------------------------------------------------------------
+    # Module loading
+    # ------------------------------------------------------------------
+
+    def _resolve_module_path(self, mod_name: str, span: SourceSpan) -> str:
+        candidates: List[str] = []
+        base_dir = os.path.dirname(os.path.abspath(self.filename)) if self.filename and self.filename not in ("<stdin>", "<repl>", "<test>") else os.getcwd()
+
+        names = [mod_name] if mod_name.endswith(".rvt") else [mod_name + ".rvt", mod_name]
+        for n in names:
+            candidates.append(os.path.join(base_dir, n))
+            candidates.append(os.path.join(os.getcwd(), n))
+
+        for path in candidates:
+            if os.path.isfile(path):
+                return os.path.abspath(path)
+        raise RivetRuntimeError(
+            f"Module `{mod_name}` not found",
+            span=span,
+            source=self.source,
+            hint="Use a stdlib module (math, fs, json, time, random, sys, re, http) or a valid .rvt path.",
+        )
+
+    def _load_module(self, mod_name: str, span: SourceSpan) -> RivetModule:
+        stdlib_mod = load_stdlib_module(mod_name)
+        if stdlib_mod is not None:
+            return stdlib_mod
+
+        path = self._resolve_module_path(mod_name, span)
+        if path in self._module_cache:
+            return self._module_cache[path]
+        if path in self._loading_modules:
+            raise RivetRuntimeError(f"Circular import detected for `{path}`", span=span, source=self.source)
+
+        self._loading_modules.add(path)
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                mod_source = fh.read()
+            tokens = Lexer(mod_source, path).tokenize()
+            program = Parser(tokens, mod_source, path).parse()
+
+            sub = Interpreter(
+                output=self._output,
+                module_cache=self._module_cache,
+                loading_modules=self._loading_modules,
+            )
+            builtin_names = set(sub.globals.values.keys())
+            sub.execute(program, source=mod_source, filename=path)
+
+            exports = {
+                k: v
+                for k, v in sub.globals.values.items()
+                if k not in builtin_names and not k.startswith("_")
+            }
+            mod_display = os.path.splitext(os.path.basename(path))[0]
+            module = RivetModule(name=mod_display, exports=exports, path=path)
+            self._module_cache[path] = module
+            return module
+        except OSError as exc:
+            raise RivetRuntimeError(f"Failed to read module `{mod_name}`: {exc}", span=span, source=self.source)
+        except RivetError:
+            raise
+        finally:
+            self._loading_modules.discard(path)
+
+    # ------------------------------------------------------------------
     # Statements
     # ------------------------------------------------------------------
 
     def _exec_stmt(self, stmt: Stmt, env: Environment) -> None:
         if isinstance(stmt, LetStmt):
-            value = self._eval_expr(stmt.value, env)
-            env.define(stmt.name, value)
+            env.define(stmt.name, self._eval_expr(stmt.value, env))
             self._last_value = None
             return
 
         if isinstance(stmt, AssignStmt):
-            value = self._eval_expr(stmt.value, env)
-            env.assign(stmt.name, value, span=stmt.span, source=self.source)
+            env.assign(stmt.name, self._eval_expr(stmt.value, env), span=stmt.span, source=self.source)
             self._last_value = None
             return
 
@@ -194,13 +315,39 @@ class Interpreter:
             target = self._eval_expr(stmt.target, env)
             index = self._eval_expr(stmt.index, env)
             value = self._eval_expr(stmt.value, env)
-            self._assign_index(target, index, value, stmt.span)
+            assign_index(target, index, value, span=stmt.span, source=self.source)
+            self._last_value = None
+            return
+
+        if isinstance(stmt, SetAttrStmt):
+            target = self._eval_expr(stmt.target, env)
+            value = self._eval_expr(stmt.value, env)
+            set_attribute(target, stmt.name, value, span=stmt.span, source=self.source)
+            self._last_value = None
+            return
+
+        if isinstance(stmt, CompoundAssignStmt):
+            target = stmt.target
+            if isinstance(target, IdentExpr):
+                cur = env.get(target.name, span=target.span, source=self.source)
+                rhs = self._eval_expr(stmt.value, env)
+                env.assign(target.name, eval_binary_op(stmt.op, cur, rhs, stmt.span, self.source), span=target.span, source=self.source)
+            elif isinstance(target, IndexExpr):
+                container = self._eval_expr(target.target, env)
+                idx = self._eval_expr(target.index, env)
+                cur = eval_index(container, idx, target.span, self.source)
+                rhs = self._eval_expr(stmt.value, env)
+                assign_index(container, idx, eval_binary_op(stmt.op, cur, rhs, stmt.span, self.source), target.span, self.source)
+            elif isinstance(target, GetAttrExpr):
+                obj = self._eval_expr(target.target, env)
+                cur = get_attribute(obj, target.name, self._call, target.span, self.source)
+                rhs = self._eval_expr(stmt.value, env)
+                set_attribute(obj, target.name, eval_binary_op(stmt.op, cur, rhs, stmt.span, self.source), target.span, self.source)
             self._last_value = None
             return
 
         if isinstance(stmt, SayStmt):
-            value = self._eval_expr(stmt.value, env)
-            self._output(format_value(value))
+            self._output(format_value(self._eval_expr(stmt.value, env)))
             self._last_value = None
             return
 
@@ -217,6 +364,55 @@ class Interpreter:
 
         if isinstance(stmt, ContinueStmt):
             raise ContinueSignal(stmt.span)
+
+        if isinstance(stmt, ThrowStmt):
+            val = self._eval_expr(stmt.value, env)
+            raise UserThrownError(val, format_value(val), span=stmt.span, source=self.source)
+
+        if isinstance(stmt, TryStmt):
+            pending_exc: Optional[BaseException] = None
+            try:
+                self._exec_block(stmt.body, Environment(env))
+            except RivetRuntimeError as exc:
+                if stmt.catch_body is not None:
+                    catch_env = Environment(env)
+                    if stmt.catch_var is not None:
+                        catch_env.define(stmt.catch_var, make_error_map(exc))
+                    try:
+                        self._exec_block(stmt.catch_body, catch_env)
+                    except BaseException as catch_exc:
+                        pending_exc = catch_exc
+                else:
+                    pending_exc = exc
+            except BaseException as exc:
+                pending_exc = exc
+
+            if stmt.finally_body is not None:
+                self._exec_block(stmt.finally_body, Environment(env))
+            if pending_exc is not None:
+                raise pending_exc
+            self._last_value = None
+            return
+
+        if isinstance(stmt, ImportStmt):
+            mod = self._load_module(stmt.module, stmt.span)
+            bind_name = stmt.alias or mod.name
+            env.define(bind_name, mod)
+            self._last_value = None
+            return
+
+        if isinstance(stmt, FromImportStmt):
+            mod = self._load_module(stmt.module, stmt.span)
+            for orig_name, alias in stmt.names:
+                if orig_name not in mod.exports:
+                    raise RivetRuntimeError(
+                        f"Module `{mod.name}` has no export `{orig_name}`",
+                        span=stmt.span,
+                        source=self.source,
+                    )
+                env.define(alias or orig_name, mod.exports[orig_name])
+            self._last_value = None
+            return
 
         if isinstance(stmt, IfStmt):
             for cond, body in stmt.branches:
@@ -275,6 +471,29 @@ class Interpreter:
             self._last_value = None
             return
 
+        if isinstance(stmt, StructStmt):
+            methods: Dict[str, RivetFunction] = {}
+            for m in stmt.methods:
+                methods[m.name] = RivetFunction(
+                    name=f"{stmt.name}.{m.name}",
+                    params=m.params,
+                    contracts=m.contracts,
+                    body=m.body,
+                    closure=env,
+                    span=m.span,
+                    source=self.source,
+                )
+            struct = RivetStruct(
+                name=stmt.name,
+                invariants=stmt.invariants,
+                methods=methods,
+                span=stmt.span,
+                source=self.source,
+            )
+            env.define(stmt.name, struct)
+            self._last_value = None
+            return
+
         raise RivetRuntimeError(f"Unsupported statement node: {type(stmt).__name__}", source=self.source)
 
     def _exec_block(self, stmts: List[Stmt], env: Environment) -> None:
@@ -293,11 +512,7 @@ class Interpreter:
             return env.get(expr.name, span=expr.span, source=self.source)
 
         if isinstance(expr, InterpStringExpr):
-            chunks: List[str] = []
-            for part in expr.parts:
-                val = self._eval_expr(part, env)
-                chunks.append(format_value(val))
-            return "".join(chunks)
+            return "".join(format_value(self._eval_expr(part, env)) for part in expr.parts)
 
         if isinstance(expr, ListExpr):
             return [self._eval_expr(el, env) for el in expr.elements]
@@ -305,32 +520,11 @@ class Interpreter:
         if isinstance(expr, MapExpr):
             m = RivetMap()
             for k_expr, v_expr in expr.entries:
-                key = self._eval_expr(k_expr, env)
-                val = self._eval_expr(v_expr, env)
-                m.set(key, val, span=k_expr.span, source=self.source)
+                m.set(self._eval_expr(k_expr, env), self._eval_expr(v_expr, env), span=k_expr.span, source=self.source)
             return m
 
         if isinstance(expr, UnaryExpr):
-            val = self._eval_expr(expr.operand, env)
-            if expr.op == "not":
-                return not is_truthy(val)
-            if expr.op == "-":
-                if not is_number(val):
-                    raise RivetRuntimeError(
-                        f"Unary `-` expects a number, got `{type_name(val)}`",
-                        span=expr.span,
-                        source=self.source,
-                    )
-                return -val
-            if expr.op == "+":
-                if not is_number(val):
-                    raise RivetRuntimeError(
-                        f"Unary `+` expects a number, got `{type_name(val)}`",
-                        span=expr.span,
-                        source=self.source,
-                    )
-                return +val
-            raise RivetRuntimeError(f"Unknown unary operator `{expr.op}`", span=expr.span, source=self.source)
+            return eval_unary_op(expr.op, self._eval_expr(expr.operand, env), span=expr.span, source=self.source)
 
         if isinstance(expr, BinaryExpr):
             if expr.op == "and":
@@ -339,18 +533,18 @@ class Interpreter:
             if expr.op == "or":
                 left = self._eval_expr(expr.left, env)
                 return left if is_truthy(left) else self._eval_expr(expr.right, env)
-
             left = self._eval_expr(expr.left, env)
             right = self._eval_expr(expr.right, env)
-            return self._eval_binary(expr.op, left, right, expr.span)
+            return eval_binary_op(expr.op, left, right, span=expr.span, source=self.source)
 
         if isinstance(expr, IndexExpr):
+            return eval_index(self._eval_expr(expr.target, env), self._eval_expr(expr.index, env), span=expr.span, source=self.source)
+
+        if isinstance(expr, GetAttrExpr):
             target = self._eval_expr(expr.target, env)
-            index = self._eval_expr(expr.index, env)
-            return self._eval_index(target, index, expr.span)
+            return get_attribute(target, expr.name, self._call, expr.span, self.source)
 
         if isinstance(expr, CallExpr):
-            # Inside an `ensures` clause, resolve `old(arg)` from entry snapshot.
             if (
                 self._old_stack
                 and isinstance(expr.callee, IdentExpr)
@@ -375,139 +569,8 @@ class Interpreter:
 
         raise RivetRuntimeError(f"Unsupported expression node: {type(expr).__name__}", source=self.source)
 
-    def _eval_binary(self, op: str, left: Any, right: Any, span: SourceSpan) -> Any:
-        if op == "==":
-            return values_equal(left, right)
-        if op == "!=":
-            return not values_equal(left, right)
-
-        if op == "..":
-            if not (
-                isinstance(left, int)
-                and not isinstance(left, bool)
-                and isinstance(right, int)
-                and not isinstance(right, bool)
-            ):
-                raise RivetRuntimeError(
-                    f"Range `..` requires two ints, got `{type_name(left)}` and `{type_name(right)}`",
-                    span=span,
-                    source=self.source,
-                )
-            return RivetRange(left, right)
-
-        if op == "+":
-            if is_number(left) and is_number(right):
-                return left + right
-            if isinstance(left, str) and isinstance(right, str):
-                return left + right
-            if isinstance(left, list) and isinstance(right, list):
-                return left + right
-            raise RivetRuntimeError(
-                f"Operator `+` cannot combine `{type_name(left)}` and `{type_name(right)}`",
-                span=span,
-                source=self.source,
-                hint='Use string interpolation like "{a}{b}" to mix types in a string.',
-            )
-
-        if op in ("-", "*", "/", "%"):
-            if not (is_number(left) and is_number(right)):
-                raise RivetRuntimeError(
-                    f"Operator `{op}` expects numbers, got `{type_name(left)}` and `{type_name(right)}`",
-                    span=span,
-                    source=self.source,
-                )
-            if op == "-":
-                return left - right
-            if op == "*":
-                return left * right
-            if op == "/":
-                if right == 0:
-                    raise RivetRuntimeError(
-                        "Division by zero",
-                        span=span,
-                        source=self.source,
-                        hint='Guard this function with `requires b != 0 "cannot divide by zero"`.',
-                    )
-                return left / right
-            if op == "%":
-                if right == 0:
-                    raise RivetRuntimeError(
-                        "Modulo by zero",
-                        span=span,
-                        source=self.source,
-                    )
-                return left % right
-
-        if op in ("<", "<=", ">", ">="):
-            if (is_number(left) and is_number(right)) or (
-                isinstance(left, str) and isinstance(right, str)
-            ):
-                if op == "<":
-                    return left < right
-                if op == "<=":
-                    return left <= right
-                if op == ">":
-                    return left > right
-                return left >= right
-            raise RivetRuntimeError(
-                f"Operator `{op}` cannot compare `{type_name(left)}` and `{type_name(right)}`",
-                span=span,
-                source=self.source,
-            )
-
-        raise RivetRuntimeError(f"Unknown binary operator `{op}`", span=span, source=self.source)
-
-    def _eval_index(self, target: Any, index: Any, span: SourceSpan) -> Any:
-        if isinstance(target, RivetMap):
-            return target.get(index, span=span, source=self.source)
-        if isinstance(target, (list, str, RivetRange)):
-            if not (isinstance(index, int) and not isinstance(index, bool)):
-                raise RivetRuntimeError(
-                    f"Index for `{type_name(target)}` must be an int, got `{type_name(index)}`",
-                    span=span,
-                    source=self.source,
-                )
-            if index < -len(target) or index >= len(target):
-                raise RivetRuntimeError(
-                    f"Index {index} out of bounds for `{type_name(target)}` of length {len(target)}",
-                    span=span,
-                    source=self.source,
-                )
-            return target[index]
-        raise RivetRuntimeError(
-            f"Type `{type_name(target)}` does not support indexing",
-            span=span,
-            source=self.source,
-        )
-
-    def _assign_index(self, target: Any, index: Any, value: Any, span: SourceSpan) -> None:
-        if isinstance(target, RivetMap):
-            target.set(index, value, span=span, source=self.source)
-            return
-        if isinstance(target, list):
-            if not (isinstance(index, int) and not isinstance(index, bool)):
-                raise RivetRuntimeError(
-                    f"List index must be an int, got `{type_name(index)}`",
-                    span=span,
-                    source=self.source,
-                )
-            if index < -len(target) or index >= len(target):
-                raise RivetRuntimeError(
-                    f"List index {index} out of bounds for length {len(target)}",
-                    span=span,
-                    source=self.source,
-                )
-            target[index] = value
-            return
-        raise RivetRuntimeError(
-            f"Cannot assign by index on type `{type_name(target)}`",
-            span=span,
-            source=self.source,
-            hint="Only lists and maps support index assignment.",
-        )
-
     # ------------------------------------------------------------------
-    # Calls & Contracts
+    # Calls, Structs & Contracts
     # ------------------------------------------------------------------
 
     def _call(self, callee: Any, args: List[Any], call_span: SourceSpan) -> Any:
@@ -519,22 +582,86 @@ class Interpreter:
                     exc.call_stack = list(reversed(self.call_stack[-12:]))
                 raise
 
-        if not isinstance(callee, RivetFunction):
-            raise RivetRuntimeError(
-                f"Cannot call value of type `{type_name(callee)}`",
-                span=call_span,
-                source=self.source,
-            )
+        if isinstance(callee, RivetStruct):
+            inst = RivetInstance(struct=callee)
+            init_fn = callee.methods.get("init")
+            if init_fn is not None:
+                self._call_function(init_fn, args, call_span, self_instance=inst)
+            elif args:
+                raise RivetRuntimeError(
+                    f"`{callee.name}()` expects 0 argument(s), got {len(args)}",
+                    span=call_span,
+                    source=self.source,
+                )
+            self._check_invariants(inst)
+            return inst
 
-        if len(args) != len(callee.params):
-            raise RivetRuntimeError(
-                f"`{callee.name}()` expects {len(callee.params)} argument(s), got {len(args)}",
-                span=call_span,
-                source=self.source,
-            )
+        if isinstance(callee, RivetBoundMethod):
+            result = self._call_function(callee.method, args, call_span, self_instance=callee.instance)
+            self._check_invariants(callee.instance)
+            return result
 
+        if isinstance(callee, RivetFunction):
+            return self._call_function(callee, args, call_span)
+
+        raise RivetRuntimeError(
+            f"Cannot call value of type `{type_name(callee)}`",
+            span=call_span,
+            source=self.source,
+        )
+
+    def _check_invariants(self, inst: RivetInstance) -> None:
+        if not inst.struct.invariants:
+            return
+        inv_env = Environment(self.globals)
+        inv_env.define("self", inst)
+        prev_source = self.source
+        self.source = inst.struct.source
+        try:
+            for clause in inst.struct.invariants:
+                outcome = self._eval_expr(clause.condition, inv_env)
+                if not isinstance(outcome, bool):
+                    raise RivetRuntimeError(
+                        f"`invariant` in `{inst.struct.name}` must evaluate to bool, got `{type_name(outcome)}`",
+                        span=clause.span,
+                        source=inst.struct.source,
+                    )
+                if not outcome:
+                    witness = [("self", format_value(inst, repr_strings=True))]
+                    raise ContractError(
+                        "invariant",
+                        inst.struct.name,
+                        clause.expr_text,
+                        clause.message,
+                        witness=witness,
+                        span=clause.span,
+                        source=inst.struct.source,
+                        call_stack=list(reversed(self.call_stack[-12:])),
+                    )
+        finally:
+            self.source = prev_source
+
+    def _call_function(
+        self,
+        callee: RivetFunction,
+        args: List[Any],
+        call_span: SourceSpan,
+        *,
+        self_instance: Optional[RivetInstance] = None,
+    ) -> Any:
         fn_env = Environment(callee.closure)
-        for name, val in zip(callee.params, args):
+        if self_instance is not None:
+            fn_env.define("self", self_instance)
+
+        bindings = bind_params(
+            callee.name,
+            callee.params,
+            args,
+            lambda default_expr: self._eval_expr(default_expr, callee.closure),
+            call_span,
+            self.source,
+        )
+        for name, val in bindings.items():
             fn_env.define(name, val)
 
         requires_clauses = [c for c in callee.contracts if c.kind == "requires"]
@@ -544,11 +671,9 @@ class Interpreter:
         prev_source = self.source
         self.source = callee.source
         try:
-            # 1. Check preconditions (`requires`)
             for clause in requires_clauses:
                 self._check_contract(callee, clause, fn_env, old_values=None)
 
-            # 2. Capture `old(...)` snapshots for postconditions (`ensures`)
             old_values: Dict[int, Any] = {}
             old_expr_labels: List[Tuple[str, Any]] = []
             for clause in ensures_clauses:
@@ -566,37 +691,21 @@ class Interpreter:
                     label = self._format_old_label(old_call, callee.source)
                     old_expr_labels.append((label, captured))
 
-            # 3. Execute function body
             result: Any = None
             try:
                 self._exec_block(callee.body, fn_env)
             except ReturnSignal as ret:
                 result = ret.value
             except BreakSignal as sig:
-                raise RivetRuntimeError(
-                    "`break` used outside of a loop",
-                    span=sig.span,
-                    source=callee.source,
-                )
+                raise RivetRuntimeError("`break` used outside of a loop", span=sig.span, source=callee.source)
             except ContinueSignal as sig:
-                raise RivetRuntimeError(
-                    "`continue` used outside of a loop",
-                    span=sig.span,
-                    source=callee.source,
-                )
+                raise RivetRuntimeError("`continue` used outside of a loop", span=sig.span, source=callee.source)
 
-            # 4. Check postconditions (`ensures`)
             if ensures_clauses:
                 post_env = Environment(fn_env)
                 post_env.define("result", result)
                 for clause in ensures_clauses:
-                    self._check_contract(
-                        callee,
-                        clause,
-                        post_env,
-                        old_values=old_values,
-                        old_labels=old_expr_labels,
-                    )
+                    self._check_contract(callee, clause, post_env, old_values=old_values, old_labels=old_expr_labels)
 
             return result
         except RivetRuntimeError as exc:
@@ -639,7 +748,7 @@ class Interpreter:
             for name in names:
                 if env.exists(name):
                     val = env.get(name)
-                    if not isinstance(val, (RivetFunction, RivetBuiltin)):
+                    if not isinstance(val, (RivetFunction, RivetBuiltin, RivetModule)):
                         witness.append((name, format_value(val, repr_strings=True)))
             if old_labels:
                 for label, val in old_labels:
@@ -662,7 +771,6 @@ class Interpreter:
             return f"old({arg.name})"
         if lines and 1 <= old_call.span.line <= len(lines):
             line = lines[old_call.span.line - 1]
-            # old_call.span points at '(' of `old(...)`.
             open_idx = old_call.span.col - 1
             depth = 0
             for i in range(open_idx, len(line)):

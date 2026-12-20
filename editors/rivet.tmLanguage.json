@@ -1,0 +1,76 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Rivet",
+  "scopeName": "source.rivet",
+  "fileTypes": ["rvt"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#contracts" },
+    { "include": "#keywords" },
+    { "include": "#constants" },
+    { "include": "#numbers" },
+    { "include": "#operators" },
+    { "include": "#functions" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [{ "name": "comment.line.number-sign.rivet", "match": "#.*$" }]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.rivet",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.rivet", "match": "\\\\[ntr\\\\\"0{}]" },
+            {
+              "name": "meta.embedded.expression.rivet",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.rivet" } },
+              "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.rivet" } },
+              "patterns": [{ "include": "$self" }]
+            }
+          ]
+        }
+      ]
+    },
+    "contracts": {
+      "patterns": [
+        { "name": "keyword.control.contract.rivet", "match": "\\b(requires|ensures|invariant|old|result)\\b" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.rivet",
+          "match": "\\b(let|say|fn|struct|return|end|if|elif|else|while|for|in|break|continue|try|catch|finally|throw|import|from|as|and|or|not)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        { "name": "constant.language.rivet", "match": "\\b(true|false|none|self)\\b" }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.float.rivet", "match": "\\b\\d+\\.\\d+\\b" },
+        { "name": "constant.numeric.integer.rivet", "match": "\\b\\d+\\b" }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.rivet", "match": "\\.\\.|==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|[+\\-*/%=<>]" }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        { "name": "entity.name.function.rivet", "match": "(?<=\\bfn\\s+)[A-Za-z_][A-Za-z0-9_]*" },
+        { "name": "entity.name.type.struct.rivet", "match": "(?<=\\bstruct\\s+)[A-Za-z_][A-Za-z0-9_]*" }
+      ]
+    }
+  }
+}

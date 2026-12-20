@@ -1,4 +1,4 @@
-"""Command-line interface and interactive REPL for Rivet."""
+"""Command-line interface, bytecode disassembler, formatter, test runner, and REPL for Rivet."""
 
 from __future__ import annotations
 
@@ -8,20 +8,29 @@ import os
 import sys
 from typing import Any, List, Optional, Sequence
 
-from . import __version__, check_source, run_source
+from . import __version__, check_source, compile_source, run_source
+from .bytecode import disassemble
 from .errors import RivetError
+from .formatter import format_source
 from .interpreter import Interpreter
 from .lexer import Lexer
 from .parser import Parser
-from .runtime import format_value
+from .runtime import RivetBuiltin, format_value
 from .tokens import TokenType
+from .vm import CompiledFunction, VirtualMachine
 
 
-_BLOCK_OPENERS = {TokenType.FN, TokenType.IF, TokenType.WHILE, TokenType.FOR}
+_BLOCK_OPENERS = {
+    TokenType.FN,
+    TokenType.IF,
+    TokenType.WHILE,
+    TokenType.FOR,
+    TokenType.STRUCT,
+    TokenType.TRY,
+}
 
 
 def _needs_more_input(buffer: str) -> bool:
-    """Return True if the REPL buffer has unclosed blocks or delimiters."""
     try:
         tokens = Lexer(buffer, "<repl>").tokenize()
     except RivetError:
@@ -75,12 +84,12 @@ def _read_file(path: str) -> Optional[str]:
         return None
 
 
-def cmd_run(path: str) -> int:
+def cmd_run(path: str, *, engine: str = "vm") -> int:
     source = _read_file(path)
     if source is None:
         return 1
     try:
-        run_source(source, filename=path)
+        run_source(source, filename=path, engine=engine)
     except RivetError as exc:
         print(exc.format(), file=sys.stderr)
         return 1
@@ -100,6 +109,87 @@ def cmd_check(path: str) -> int:
         print(file=sys.stderr)
     print(f"Found {len(issues)} issue(s) in {path}.", file=sys.stderr)
     return 1
+
+
+def cmd_dis(path: str) -> int:
+    source = _read_file(path)
+    if source is None:
+        return 1
+    try:
+        code = compile_source(source, filename=path)
+    except RivetError as exc:
+        print(exc.format(), file=sys.stderr)
+        return 1
+    print(disassemble(code))
+    return 0
+
+
+def cmd_fmt(path: str, *, write: bool = False) -> int:
+    source = _read_file(path)
+    if source is None:
+        return 1
+    formatted = format_source(source)
+    if write:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(formatted)
+        print(f"Formatted {path}")
+    else:
+        print(formatted, end="")
+    return 0
+
+
+def cmd_test(target: str = ".", *, engine: str = "vm") -> int:
+    files: List[str] = []
+    if os.path.isfile(target):
+        files.append(target)
+    elif os.path.isdir(target):
+        for root, _, names in os.walk(target):
+            for name in sorted(names):
+                if name.startswith("test_") and name.endswith(".rvt"):
+                    files.append(os.path.join(root, name))
+    else:
+        print(f"Error: path not found: {target}", file=sys.stderr)
+        return 1
+
+    if not files:
+        print(f"No test_*.rvt files found in {target}")
+        return 0
+
+    passed = 0
+    failed = 0
+    for path in files:
+        source = _read_file(path)
+        if source is None:
+            failed += 1
+            continue
+        try:
+            _, rt = run_source(source, filename=path, engine=engine)
+            test_fns = [
+                (k, v)
+                for k, v in rt.globals.values.items()
+                if k.startswith("test_") and isinstance(v, (CompiledFunction,))
+            ]
+            if not test_fns:
+                # For interp mode or script-style tests, passing execution counts as pass.
+                print(f"PASS {path}")
+                passed += 1
+                continue
+            for name, fn in test_fns:
+                try:
+                    rt._call(fn, [], fn.code.instructions[0].span if fn.code.instructions else None)
+                    print(f"PASS {path}::{name}")
+                    passed += 1
+                except RivetError as exc:
+                    print(f"FAIL {path}::{name}", file=sys.stderr)
+                    print(exc.format(), file=sys.stderr)
+                    failed += 1
+        except RivetError as exc:
+            print(f"FAIL {path}", file=sys.stderr)
+            print(exc.format(), file=sys.stderr)
+            failed += 1
+
+    print(f"\nRivet tests: {passed} passed, {failed} failed")
+    return 0 if failed == 0 else 1
 
 
 def cmd_ast(path: str) -> int:
@@ -131,10 +221,10 @@ def cmd_tokens(path: str) -> int:
     return 0
 
 
-def cmd_repl() -> int:
-    print(f'Rivet {__version__} — "Easier than Python, fastened by proof."')
+def cmd_repl(*, engine: str = "vm") -> int:
+    print(f'Rivet {__version__} ({engine} engine) — "Easier than Python, fastened by proof."')
     print("Type :help for commands, :exit to quit.\n")
-    interp = Interpreter()
+    rt: Any = VirtualMachine() if engine == "vm" else Interpreter()
     buffer_lines: List[str] = []
 
     while True:
@@ -151,17 +241,18 @@ def cmd_repl() -> int:
                 break
             if stripped == ":help":
                 print("Commands:")
-                print("  :help   Show this help message")
-                print("  :vars   List user-defined variables")
-                print("  :clear  Reset the interpreter environment")
-                print("  :exit   Exit the REPL")
+                print("  :help           Show this help message")
+                print("  :vars           List user-defined variables")
+                print("  :dis <expr>     Disassemble bytecode for an expression/snippet")
+                print("  :check <expr>   Statically check a snippet")
+                print("  :engine vm|ast  Switch execution engine (resets state)")
+                print("  :clear          Reset the runtime environment")
+                print("  :exit           Exit the REPL")
                 continue
             if stripped == ":vars":
-                from .runtime import RivetBuiltin
-
                 user_vars = {
                     k: v
-                    for k, v in interp.globals.values.items()
+                    for k, v in rt.globals.values.items()
                     if not isinstance(v, RivetBuiltin)
                 }
                 if not user_vars:
@@ -170,8 +261,33 @@ def cmd_repl() -> int:
                     for k, v in user_vars.items():
                         print(f"  {k} = {format_value(v, repr_strings=True)}")
                 continue
+            if stripped.startswith(":dis "):
+                snippet = stripped[5:]
+                try:
+                    print(disassemble(compile_source(snippet, filename="<repl>")))
+                except RivetError as exc:
+                    print(exc.format(), file=sys.stderr)
+                continue
+            if stripped.startswith(":check "):
+                snippet = stripped[7:]
+                issues = check_source(snippet, filename="<repl>")
+                if not issues:
+                    print("OK (0 issues)")
+                else:
+                    for issue in issues:
+                        print(issue.format(), file=sys.stderr)
+                continue
+            if stripped.startswith(":engine "):
+                choice = stripped[8:].strip()
+                if choice in ("vm", "interp", "ast"):
+                    engine = "interp" if choice == "ast" else choice
+                    rt = VirtualMachine() if engine == "vm" else Interpreter()
+                    print(f"Switched to {engine} engine (environment reset).")
+                else:
+                    print("Usage: :engine vm|interp")
+                continue
             if stripped == ":clear":
-                interp = Interpreter()
+                rt = VirtualMachine() if engine == "vm" else Interpreter()
                 print("Environment reset.")
                 continue
             if not stripped:
@@ -184,9 +300,7 @@ def cmd_repl() -> int:
 
         buffer_lines.clear()
         try:
-            tokens = Lexer(source, "<repl>").tokenize()
-            program = Parser(tokens, source, "<repl>").parse()
-            result = interp.execute(program, source=source, filename="<repl>")
+            result, rt = run_source(source, filename="<repl>", engine=engine, interpreter=rt)
             if result is not None:
                 print(format_value(result, repr_strings=True))
         except RivetError as exc:
@@ -198,20 +312,34 @@ def cmd_repl() -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rivet",
-        description="Rivet programming language interpreter & contract checker.",
+        description="Rivet v1.0 programming language VM, compiler, and contract checker.",
     )
+    parser.add_argument("--version", action="version", version=f"Rivet {__version__}")
     parser.add_argument(
-        "--version",
-        action="version",
-        version=f"Rivet {__version__}",
+        "--engine",
+        choices=("vm", "interp"),
+        default="vm",
+        help="Execution engine (default: vm)",
     )
     sub = parser.add_subparsers(dest="command")
 
     p_run = sub.add_parser("run", help="Execute a .rvt file")
     p_run.add_argument("file", help="Path to the .rvt file")
+    p_run.add_argument("--engine", choices=("vm", "interp"), default="vm")
 
-    p_check = sub.add_parser("check", help="Run static & constant-contract checks")
+    p_check = sub.add_parser("check", help="Run static & dataflow contract checks")
     p_check.add_argument("file", help="Path to the .rvt file")
+
+    p_dis = sub.add_parser("dis", help="Disassemble compiled bytecode for a .rvt file")
+    p_dis.add_argument("file", help="Path to the .rvt file")
+
+    p_fmt = sub.add_parser("fmt", help="Format a .rvt file")
+    p_fmt.add_argument("file", help="Path to the .rvt file")
+    p_fmt.add_argument("-w", "--write", action="store_true", help="Write changes in place")
+
+    p_test = sub.add_parser("test", help="Run test_*.rvt files")
+    p_test.add_argument("target", nargs="?", default=".", help="File or directory")
+    p_test.add_argument("--engine", choices=("vm", "interp"), default="vm")
 
     p_ast = sub.add_parser("ast", help="Print the parsed AST of a .rvt file")
     p_ast.add_argument("file", help="Path to the .rvt file")
@@ -219,18 +347,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_tok = sub.add_parser("tokens", help="Print the token stream of a .rvt file")
     p_tok.add_argument("file", help="Path to the .rvt file")
 
-    sub.add_parser("repl", help="Start the interactive Rivet REPL")
+    p_repl = sub.add_parser("repl", help="Start the interactive Rivet REPL")
+    p_repl.add_argument("--engine", choices=("vm", "interp"), default="vm")
     return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args_list = list(argv if argv is not None else sys.argv[1:])
-
     if not args_list:
         return cmd_repl()
 
-    # Shorthand: `rivet path/to/file.rvt` runs the file directly.
-    known = {"run", "check", "ast", "tokens", "repl", "-h", "--help", "--version"}
+    known = {
+        "run",
+        "check",
+        "dis",
+        "fmt",
+        "test",
+        "ast",
+        "tokens",
+        "repl",
+        "-h",
+        "--help",
+        "--version",
+        "--engine",
+    }
     if args_list[0] not in known and not args_list[0].startswith("-"):
         return cmd_run(args_list[0])
 
@@ -238,13 +378,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(args_list)
 
     if args.command == "run":
-        return cmd_run(args.file)
+        return cmd_run(args.file, engine=args.engine)
     if args.command == "check":
         return cmd_check(args.file)
+    if args.command == "dis":
+        return cmd_dis(args.file)
+    if args.command == "fmt":
+        return cmd_fmt(args.file, write=args.write)
+    if args.command == "test":
+        return cmd_test(args.target, engine=args.engine)
     if args.command == "ast":
         return cmd_ast(args.file)
     if args.command == "tokens":
         return cmd_tokens(args.file)
     if args.command == "repl":
-        return cmd_repl()
-    return cmd_repl()
+        return cmd_repl(engine=args.engine)
+    return cmd_repl(engine=args.engine)

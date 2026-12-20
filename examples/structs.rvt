@@ -1,0 +1,34 @@
+# Structs with methods, default parameters, contracts, and invariants
+
+struct BankAccount
+    invariant self.balance >= 0 "balance cannot be negative"
+
+    fn init(owner, balance = 0)
+        requires balance >= 0 "initial balance must be non-negative"
+        self.owner = owner
+        self.balance = balance
+    end
+
+    fn deposit(amount)
+        requires amount > 0 "deposit must be positive"
+        ensures self.balance == old(self.balance) + amount
+        self.balance += amount
+    end
+
+    fn withdraw(amount)
+        requires amount > 0 "withdrawal must be positive"
+        requires amount <= self.balance "insufficient funds"
+        ensures self.balance == old(self.balance) - amount
+        self.balance -= amount
+        return self.balance
+    end
+
+    fn summary()
+        return "{self.owner}: ${self.balance}"
+    end
+end
+
+let acc = BankAccount("Ada", 100)
+acc.deposit(50)
+acc.withdraw(35)
+say acc.summary()

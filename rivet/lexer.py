@@ -1,4 +1,4 @@
-"""Lexer for Rivet supporting {expr} string interpolation and ranges."""
+"""Lexer for Rivet supporting {expr} string interpolation, ranges, and v1.0 operators."""
 
 from __future__ import annotations
 
@@ -20,11 +20,6 @@ _ESCAPES = {
 }
 
 _SINGLE_CHAR_TOKENS = {
-    "+": TokenType.PLUS,
-    "-": TokenType.MINUS,
-    "*": TokenType.STAR,
-    "/": TokenType.SLASH,
-    "%": TokenType.PERCENT,
     "(": TokenType.LPAREN,
     ")": TokenType.RPAREN,
     "[": TokenType.LBRACKET,
@@ -32,6 +27,14 @@ _SINGLE_CHAR_TOKENS = {
     ",": TokenType.COMMA,
     ":": TokenType.COLON,
     ";": TokenType.SEMICOLON,
+}
+
+_COMPOUND_OPS = {
+    "+": (TokenType.PLUS, TokenType.PLUS_EQUAL, "+="),
+    "-": (TokenType.MINUS, TokenType.MINUS_EQUAL, "-="),
+    "*": (TokenType.STAR, TokenType.STAR_EQUAL, "*="),
+    "/": (TokenType.SLASH, TokenType.SLASH_EQUAL, "/="),
+    "%": (TokenType.PERCENT, TokenType.PERCENT_EQUAL, "%="),
 }
 
 
@@ -46,15 +49,12 @@ class Lexer:
         self.line = 1
         self.col = 1
         self.tokens: List[Token] = []
-        # Stack tracking nested `{` depth inside string interpolations.
-        # Each entry starts at 0 when entering `{` of an interpolation.
         self._interp_braces: List[int] = []
 
     def tokenize(self) -> List[Token]:
         while self.pos < self.length:
             ch = self.source[self.pos]
 
-            # Horizontal whitespace
             if ch in (" ", "\t", "\r"):
                 if ch == "\r" and self._peek(1) == "\n":
                     self._advance()
@@ -63,23 +63,19 @@ class Lexer:
                     self._advance()
                 continue
 
-            # Newline
             if ch == "\n":
                 self._emit_newline()
                 continue
 
-            # Single-line comment
             if ch == "#":
                 while self.pos < self.length and self.source[self.pos] != "\n":
                     self._advance()
                 continue
 
-            # String literal (possibly interpolated)
             if ch == '"':
                 self._scan_string(continuation=False)
                 continue
 
-            # Braces (aware of string interpolation stack)
             if ch == "{":
                 span = self._span_here(1)
                 self._advance()
@@ -101,32 +97,30 @@ class Lexer:
                     self.tokens.append(Token(TokenType.RBRACE, "}", None, span))
                 continue
 
-            # Numbers
             if ch.isdigit():
                 self._scan_number()
                 continue
 
-            # Identifiers and keywords
             if ch.isalpha() or ch == "_":
                 self._scan_ident()
                 continue
 
-            # Range operator `..`
             if ch == ".":
                 if self._peek(1) == ".":
-                    span = self._span_here(2)
-                    self._advance()
-                    self._advance()
-                    self.tokens.append(Token(TokenType.DOT_DOT, "..", None, span))
-                    continue
-                raise LexError(
-                    "Unexpected character '.'",
-                    span=self._span_here(1),
-                    source=self.source,
-                    hint="Use '..' for exclusive ranges (e.g. 0..10).",
-                )
+                    self._emit_two(TokenType.DOT_DOT, "..")
+                else:
+                    self._emit_one(TokenType.DOT, ".")
+                continue
 
-            # Two-character comparison/equality operators
+            compound = _COMPOUND_OPS.get(ch)
+            if compound is not None:
+                single_t, eq_t, eq_lex = compound
+                if self._peek(1) == "=":
+                    self._emit_two(eq_t, eq_lex)
+                else:
+                    self._emit_one(single_t, ch)
+                continue
+
             if ch == "=":
                 if self._peek(1) == "=":
                     self._emit_two(TokenType.EQUAL_EQUAL, "==")
@@ -159,7 +153,6 @@ class Lexer:
                     self._emit_one(TokenType.GREATER, ">")
                 continue
 
-            # Single-character punctuation & arithmetic operators
             tok_type = _SINGLE_CHAR_TOKENS.get(ch)
             if tok_type is not None:
                 self._emit_one(tok_type, ch)
@@ -220,7 +213,6 @@ class Lexer:
     def _emit_newline(self) -> None:
         span = self._span_here(1)
         self._advance()
-        # Collapse consecutive newlines for cleaner parsing.
         if self.tokens and self.tokens[-1].type != TokenType.NEWLINE:
             self.tokens.append(Token(TokenType.NEWLINE, "\\n", None, span))
 
@@ -233,10 +225,9 @@ class Lexer:
         while self.pos < self.length and self.source[self.pos].isdigit():
             self._advance()
 
-        # Only treat '.' as decimal point if followed by a digit (so `1..5` works!).
         if self._peek(0) == "." and self._peek(1).isdigit():
             is_float = True
-            self._advance()  # consume '.'
+            self._advance()
             while self.pos < self.length and self.source[self.pos].isdigit():
                 self._advance()
 
@@ -272,7 +263,7 @@ class Lexer:
         start_col = self.col
         raw_start = self.pos
         if not continuation:
-            self._advance()  # consume opening '"'
+            self._advance()
 
         buf: List[str] = []
         while self.pos < self.length:

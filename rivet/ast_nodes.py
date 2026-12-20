@@ -28,17 +28,25 @@ class Stmt(Node):
 
 
 # ---------------------------------------------------------------------------
-# Contracts
+# Contracts & Parameters
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class ContractClause:
-    kind: str  # "requires" or "ensures"
+    kind: str  # "requires", "ensures", or "invariant"
     condition: Expr
     expr_text: str
     message: Optional[str]
     span: SourceSpan
+
+
+@dataclass
+class Param:
+    name: str
+    default: Optional[Expr] = None
+    is_rest: bool = False
+    span: SourceSpan = field(default_factory=SourceSpan)
 
 
 # ---------------------------------------------------------------------------
@@ -62,7 +70,7 @@ class IdentExpr(Expr):
 class InterpStringExpr(Expr):
     """String containing interpolated expressions: parts alternate str and Expr."""
 
-    parts: List[Expr]  # Each element is either LiteralExpr(str) or arbitrary Expr
+    parts: List[Expr]
     span: SourceSpan
 
 
@@ -108,8 +116,15 @@ class IndexExpr(Expr):
 
 
 @dataclass
+class GetAttrExpr(Expr):
+    target: Expr
+    name: str
+    span: SourceSpan
+
+
+@dataclass
 class FnExpr(Expr):
-    params: List[str]
+    params: List[Param]
     contracts: List[ContractClause]
     body: List[Stmt]
     span: SourceSpan
@@ -138,6 +153,22 @@ class AssignStmt(Stmt):
 class IndexAssignStmt(Stmt):
     target: Expr
     index: Expr
+    value: Expr
+    span: SourceSpan
+
+
+@dataclass
+class SetAttrStmt(Stmt):
+    target: Expr
+    name: str
+    value: Expr
+    span: SourceSpan
+
+
+@dataclass
+class CompoundAssignStmt(Stmt):
+    target: Expr  # IdentExpr, IndexExpr, or GetAttrExpr
+    op: str  # "+", "-", "*", "/", "%"
     value: Expr
     span: SourceSpan
 
@@ -172,7 +203,7 @@ class ContinueStmt(Stmt):
 
 @dataclass
 class IfStmt(Stmt):
-    branches: List[Tuple[Expr, List[Stmt]]]  # (condition, body)
+    branches: List[Tuple[Expr, List[Stmt]]]
     else_body: Optional[List[Stmt]]
     span: SourceSpan
 
@@ -195,9 +226,46 @@ class ForStmt(Stmt):
 @dataclass
 class FnStmt(Stmt):
     name: str
-    params: List[str]
+    params: List[Param]
     contracts: List[ContractClause]
     body: List[Stmt]
+    span: SourceSpan
+
+
+@dataclass
+class StructStmt(Stmt):
+    name: str
+    invariants: List[ContractClause]
+    methods: List[FnStmt]
+    span: SourceSpan
+
+
+@dataclass
+class TryStmt(Stmt):
+    body: List[Stmt]
+    catch_var: Optional[str]
+    catch_body: Optional[List[Stmt]]
+    finally_body: Optional[List[Stmt]]
+    span: SourceSpan
+
+
+@dataclass
+class ThrowStmt(Stmt):
+    value: Expr
+    span: SourceSpan
+
+
+@dataclass
+class ImportStmt(Stmt):
+    module: str
+    alias: Optional[str]
+    span: SourceSpan
+
+
+@dataclass
+class FromImportStmt(Stmt):
+    module: str
+    names: List[Tuple[str, Optional[str]]]  # (orig_name, alias_or_none)
     span: SourceSpan
 
 

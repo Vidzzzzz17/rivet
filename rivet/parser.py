@@ -1,4 +1,4 @@
-"""Recursive-descent parser for Rivet."""
+"""Recursive-descent parser for Rivet v1.0."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from .ast_nodes import (
     BinaryExpr,
     BreakStmt,
     CallExpr,
+    CompoundAssignStmt,
     ContinueStmt,
     ContractClause,
     Expr,
@@ -16,8 +17,11 @@ from .ast_nodes import (
     FnExpr,
     FnStmt,
     ForStmt,
+    FromImportStmt,
+    GetAttrExpr,
     IdentExpr,
     IfStmt,
+    ImportStmt,
     IndexAssignStmt,
     IndexExpr,
     InterpStringExpr,
@@ -25,10 +29,15 @@ from .ast_nodes import (
     ListExpr,
     LiteralExpr,
     MapExpr,
+    Param,
     Program,
     ReturnStmt,
     SayStmt,
+    SetAttrStmt,
     Stmt,
+    StructStmt,
+    ThrowStmt,
+    TryStmt,
     UnaryExpr,
     WhileStmt,
 )
@@ -56,7 +65,22 @@ _MULTIPLICATIVE_OPS = {
     TokenType.PERCENT: "%",
 }
 
-_BLOCK_TERMINATORS = (TokenType.END, TokenType.ELIF, TokenType.ELSE, TokenType.EOF)
+_COMPOUND_ASSIGN_OPS = {
+    TokenType.PLUS_EQUAL: "+",
+    TokenType.MINUS_EQUAL: "-",
+    TokenType.STAR_EQUAL: "*",
+    TokenType.SLASH_EQUAL: "/",
+    TokenType.PERCENT_EQUAL: "%",
+}
+
+_BLOCK_TERMINATORS = (
+    TokenType.END,
+    TokenType.ELIF,
+    TokenType.ELSE,
+    TokenType.CATCH,
+    TokenType.FINALLY,
+    TokenType.EOF,
+)
 
 
 class Parser:
@@ -116,12 +140,7 @@ class Parser:
         if self._check(tok_type):
             return self._advance()
         tok = self._peek()
-        raise ParseError(
-            message,
-            span=tok.span,
-            source=self.source,
-            hint=hint,
-        )
+        raise ParseError(message, span=tok.span, source=self.source, hint=hint)
 
     def _skip_newlines(self) -> None:
         while self._match(TokenType.NEWLINE):
@@ -145,7 +164,6 @@ class Parser:
         )
 
     def _slice_source(self, start_span: SourceSpan, end_span: SourceSpan) -> str:
-        """Extract original source text spanning two spans (for contract messages)."""
         if not self.source_lines:
             return ""
         s_line = start_span.line - 1
@@ -179,6 +197,16 @@ class Parser:
             return self._parse_for()
         if tok.type == TokenType.FN and self._peek(1).type == TokenType.IDENT:
             return self._parse_fn_stmt()
+        if tok.type == TokenType.STRUCT:
+            return self._parse_struct()
+        if tok.type == TokenType.TRY:
+            return self._parse_try()
+        if tok.type == TokenType.THROW:
+            return self._parse_throw()
+        if tok.type == TokenType.IMPORT:
+            return self._parse_import()
+        if tok.type == TokenType.FROM:
+            return self._parse_from_import()
         if tok.type == TokenType.RETURN:
             return self._parse_return()
         if tok.type == TokenType.BREAK:
@@ -196,7 +224,19 @@ class Parser:
                 source=self.source,
                 hint="Place `requires` and `ensures` immediately after `fn name(...)`.",
             )
-        if tok.type in (TokenType.END, TokenType.ELIF, TokenType.ELSE):
+        if tok.type == TokenType.INVARIANT:
+            raise ParseError(
+                "`invariant` clauses are only allowed inside a `struct` body",
+                span=tok.span,
+                source=self.source,
+            )
+        if tok.type in (
+            TokenType.END,
+            TokenType.ELIF,
+            TokenType.ELSE,
+            TokenType.CATCH,
+            TokenType.FINALLY,
+        ):
             raise ParseError(
                 f"Unexpected `{tok.lexeme}` outside of a block",
                 span=tok.span,
@@ -206,7 +246,7 @@ class Parser:
         return self._parse_expr_or_assign()
 
     def _parse_let(self) -> LetStmt:
-        kw = self._advance()  # 'let'
+        kw = self._advance()
         name_tok = self._expect(
             TokenType.IDENT,
             "Expected variable name after `let`",
@@ -222,19 +262,80 @@ class Parser:
         return LetStmt(name=name_tok.lexeme, value=value, span=kw.span)
 
     def _parse_say(self) -> SayStmt:
-        kw = self._advance()  # 'say'
+        kw = self._advance()
         value = self._parse_expr()
         self._consume_stmt_end()
         return SayStmt(value=value, span=kw.span)
 
+    def _parse_throw(self) -> ThrowStmt:
+        kw = self._advance()
+        value = self._parse_expr()
+        self._consume_stmt_end()
+        return ThrowStmt(value=value, span=kw.span)
+
+    def _parse_import(self) -> ImportStmt:
+        kw = self._advance()  # 'import'
+        if self._check(TokenType.STRING):
+            mod_tok = self._advance()
+            mod_name = str(mod_tok.literal)
+        elif self._check(TokenType.IDENT):
+            mod_tok = self._advance()
+            mod_name = mod_tok.lexeme
+        else:
+            raise ParseError(
+                "Expected module name or path string after `import`",
+                span=self._peek().span,
+                source=self.source,
+                hint='Example: import "math" or import "utils.rvt" as utils',
+            )
+
+        alias: Optional[str] = None
+        if self._match(TokenType.AS):
+            alias_tok = self._expect(TokenType.IDENT, "Expected alias name after `as`")
+            alias = alias_tok.lexeme
+        self._consume_stmt_end()
+        return ImportStmt(module=mod_name, alias=alias, span=kw.span)
+
+    def _parse_from_import(self) -> FromImportStmt:
+        kw = self._advance()  # 'from'
+        if self._check(TokenType.STRING):
+            mod_tok = self._advance()
+            mod_name = str(mod_tok.literal)
+        elif self._check(TokenType.IDENT):
+            mod_tok = self._advance()
+            mod_name = mod_tok.lexeme
+        else:
+            raise ParseError(
+                "Expected module name or path string after `from`",
+                span=self._peek().span,
+                source=self.source,
+                hint='Example: from "math" import sin, cos',
+            )
+        self._expect(TokenType.IMPORT, "Expected `import` after module name in `from` statement")
+
+        names: List[Tuple[str, Optional[str]]] = []
+        while True:
+            n_tok = self._expect(TokenType.IDENT, "Expected symbol name to import")
+            alias: Optional[str] = None
+            if self._match(TokenType.AS):
+                a_tok = self._expect(TokenType.IDENT, "Expected alias name after `as`")
+                alias = a_tok.lexeme
+            names.append((n_tok.lexeme, alias))
+            if not self._match(TokenType.COMMA):
+                break
+        self._consume_stmt_end()
+        return FromImportStmt(module=mod_name, names=names, span=kw.span)
+
     def _parse_return(self) -> ReturnStmt:
-        kw = self._advance()  # 'return'
+        kw = self._advance()
         if self._peek().type in (
             TokenType.NEWLINE,
             TokenType.SEMICOLON,
             TokenType.END,
             TokenType.ELIF,
             TokenType.ELSE,
+            TokenType.CATCH,
+            TokenType.FINALLY,
             TokenType.EOF,
         ):
             self._consume_stmt_end()
@@ -244,23 +345,23 @@ class Parser:
         return ReturnStmt(value=value, span=kw.span)
 
     def _parse_if(self) -> IfStmt:
-        kw = self._advance()  # 'if'
+        kw = self._advance()
         branches: List[Tuple[Expr, List[Stmt]]] = []
 
         cond = self._parse_expr()
-        self._expect_block_start("if")
+        self._expect_block_start()
         body = self._parse_block_body()
         branches.append((cond, body))
 
         while self._match(TokenType.ELIF):
             elif_cond = self._parse_expr()
-            self._expect_block_start("elif")
+            self._expect_block_start()
             elif_body = self._parse_block_body()
             branches.append((elif_cond, elif_body))
 
         else_body: Optional[List[Stmt]] = None
         if self._match(TokenType.ELSE):
-            self._expect_block_start("else")
+            self._expect_block_start()
             else_body = self._parse_block_body()
 
         self._expect(
@@ -272,9 +373,9 @@ class Parser:
         return IfStmt(branches=branches, else_body=else_body, span=kw.span)
 
     def _parse_while(self) -> WhileStmt:
-        kw = self._advance()  # 'while'
+        kw = self._advance()
         cond = self._parse_expr()
-        self._expect_block_start("while")
+        self._expect_block_start()
         body = self._parse_block_body()
         self._expect(
             TokenType.END,
@@ -285,7 +386,7 @@ class Parser:
         return WhileStmt(condition=cond, body=body, span=kw.span)
 
     def _parse_for(self) -> ForStmt:
-        kw = self._advance()  # 'for'
+        kw = self._advance()
         var_tok = self._expect(
             TokenType.IDENT,
             "Expected loop variable name after `for`",
@@ -297,7 +398,7 @@ class Parser:
             hint=f"Example: for {var_tok.lexeme} in items",
         )
         iterable = self._parse_expr()
-        self._expect_block_start("for")
+        self._expect_block_start()
         body = self._parse_block_body()
         self._expect(
             TokenType.END,
@@ -306,6 +407,90 @@ class Parser:
         )
         self._consume_stmt_end()
         return ForStmt(var_name=var_tok.lexeme, iterable=iterable, body=body, span=kw.span)
+
+    def _parse_try(self) -> TryStmt:
+        kw = self._advance()  # 'try'
+        self._expect_block_start()
+        body = self._parse_block_body()
+
+        catch_var: Optional[str] = None
+        catch_body: Optional[List[Stmt]] = None
+        finally_body: Optional[List[Stmt]] = None
+
+        if self._match(TokenType.CATCH):
+            if self._check(TokenType.IDENT):
+                catch_var = self._advance().lexeme
+            self._expect_block_start()
+            catch_body = self._parse_block_body()
+
+        if self._match(TokenType.FINALLY):
+            self._expect_block_start()
+            finally_body = self._parse_block_body()
+
+        if catch_body is None and finally_body is None:
+            raise ParseError(
+                "`try` block must have a `catch` or `finally` clause",
+                span=self._peek().span,
+                source=self.source,
+            )
+
+        self._expect(
+            TokenType.END,
+            "Expected `end` to close `try` block",
+        )
+        self._consume_stmt_end()
+        return TryStmt(
+            body=body,
+            catch_var=catch_var,
+            catch_body=catch_body,
+            finally_body=finally_body,
+            span=kw.span,
+        )
+
+    def _parse_struct(self) -> StructStmt:
+        kw = self._advance()  # 'struct'
+        name_tok = self._expect(TokenType.IDENT, "Expected struct name after `struct`")
+        self._skip_separators()
+
+        invariants: List[ContractClause] = []
+        methods: List[FnStmt] = []
+        seen_methods: set = set()
+
+        while not self._at_end() and not self._check(TokenType.END):
+            if self._check(TokenType.INVARIANT):
+                invariants.append(self._parse_contract())
+                self._skip_separators()
+                continue
+            if self._check(TokenType.FN):
+                m = self._parse_fn_stmt()
+                if m.name in seen_methods:
+                    raise ParseError(
+                        f"Duplicate method `{m.name}` in struct `{name_tok.lexeme}`",
+                        span=m.span,
+                        source=self.source,
+                    )
+                seen_methods.add(m.name)
+                methods.append(m)
+                self._skip_separators()
+                continue
+            tok = self._peek()
+            raise ParseError(
+                f"Expected `invariant` or `fn` inside struct `{name_tok.lexeme}`, got {tok.lexeme!r}",
+                span=tok.span,
+                source=self.source,
+            )
+
+        self._expect(
+            TokenType.END,
+            f"Expected `end` to close struct `{name_tok.lexeme}`",
+        )
+        self._consume_stmt_end()
+        return StructStmt(
+            name=name_tok.lexeme,
+            invariants=invariants,
+            methods=methods,
+            span=kw.span,
+        )
 
     def _parse_fn_stmt(self) -> FnStmt:
         kw = self._advance()  # 'fn'
@@ -322,26 +507,59 @@ class Parser:
 
     def _parse_fn_tail(
         self, start_span: SourceSpan
-    ) -> Tuple[List[str], List[ContractClause], List[Stmt]]:
+    ) -> Tuple[List[Param], List[ContractClause], List[Stmt]]:
         self._expect(TokenType.LPAREN, "Expected `(` after function name/header")
-        params: List[str] = []
+        params: List[Param] = []
+        seen_names: set = set()
+        seen_default = False
+        seen_rest = False
+
         self._skip_newlines()
         if not self._check(TokenType.RPAREN):
             while True:
+                if seen_rest:
+                    raise ParseError(
+                        "Rest parameter `*args` must be the last parameter",
+                        span=self._peek().span,
+                        source=self.source,
+                    )
+                is_rest = bool(self._match(TokenType.STAR))
                 p_tok = self._expect(TokenType.IDENT, "Expected parameter name")
-                if p_tok.lexeme in params:
+                if p_tok.lexeme in seen_names:
                     raise ParseError(
                         f"Duplicate parameter name `{p_tok.lexeme}`",
                         span=p_tok.span,
                         source=self.source,
                     )
-                params.append(p_tok.lexeme)
+                seen_names.add(p_tok.lexeme)
+
+                default: Optional[Expr] = None
+                if is_rest:
+                    seen_rest = True
+                    if self._check(TokenType.EQUAL):
+                        raise ParseError(
+                            "Rest parameter cannot have a default value",
+                            span=self._peek().span,
+                            source=self.source,
+                        )
+                elif self._match(TokenType.EQUAL):
+                    seen_default = True
+                    default = self._parse_expr()
+                elif seen_default:
+                    raise ParseError(
+                        f"Non-default parameter `{p_tok.lexeme}` cannot follow a default parameter",
+                        span=p_tok.span,
+                        source=self.source,
+                    )
+
+                params.append(Param(name=p_tok.lexeme, default=default, is_rest=is_rest, span=p_tok.span))
                 self._skip_newlines()
                 if not self._match(TokenType.COMMA):
                     break
                 self._skip_newlines()
                 if self._check(TokenType.RPAREN):
                     break
+
         self._expect(TokenType.RPAREN, "Expected `)` after parameter list")
         self._skip_separators()
 
@@ -359,7 +577,7 @@ class Parser:
         return params, contracts, body
 
     def _parse_contract(self) -> ContractClause:
-        kw = self._advance()  # 'requires' or 'ensures'
+        kw = self._advance()  # 'requires', 'ensures', or 'invariant'
         cond_start = self._peek().span
         cond = self._parse_expr()
         cond_end = self._prev().span
@@ -385,20 +603,18 @@ class Parser:
             span=kw.span,
         )
 
-    def _expect_block_start(self, kind: str) -> None:
+    def _expect_block_start(self) -> None:
         if self._peek().type in (
             TokenType.NEWLINE,
             TokenType.SEMICOLON,
             TokenType.END,
             TokenType.ELIF,
             TokenType.ELSE,
+            TokenType.CATCH,
+            TokenType.FINALLY,
             TokenType.EOF,
         ):
             self._skip_separators()
-            return
-        # Allow single-line bodies cleanly if desired, e.g. `if x > 0 say x end`.
-        if kind in ("if", "elif", "else", "while", "for"):
-            return
 
     def _parse_block_body(self) -> List[Stmt]:
         stmts: List[Stmt] = []
@@ -417,18 +633,29 @@ class Parser:
             if isinstance(expr, IdentExpr):
                 return AssignStmt(name=expr.name, value=value, span=expr.span)
             if isinstance(expr, IndexExpr):
-                return IndexAssignStmt(
-                    target=expr.target,
-                    index=expr.index,
-                    value=value,
-                    span=expr.span,
-                )
+                return IndexAssignStmt(target=expr.target, index=expr.index, value=value, span=expr.span)
+            if isinstance(expr, GetAttrExpr):
+                return SetAttrStmt(target=expr.target, name=expr.name, value=value, span=expr.span)
             raise ParseError(
                 "Invalid assignment target",
                 span=eq_tok.span,
                 source=self.source,
-                hint="You can only assign to a variable (`x = ...`) or index (`a[i] = ...`).",
+                hint="Assign to a variable (`x = ...`), index (`a[i] = ...`), or field (`obj.x = ...`).",
             )
+
+        if self._peek().type in _COMPOUND_ASSIGN_OPS:
+            op_tok = self._advance()
+            op = _COMPOUND_ASSIGN_OPS[op_tok.type]
+            value = self._parse_expr()
+            self._consume_stmt_end()
+            if isinstance(expr, (IdentExpr, IndexExpr, GetAttrExpr)):
+                return CompoundAssignStmt(target=expr, op=op, value=value, span=op_tok.span)
+            raise ParseError(
+                f"Invalid target for `{op_tok.lexeme}`",
+                span=op_tok.span,
+                source=self.source,
+            )
+
         self._consume_stmt_end()
         return ExprStmt(expr=expr, span=expr.span)
 
@@ -533,6 +760,12 @@ class Parser:
                 expr = IndexExpr(target=expr, index=index, span=lb.span)
                 continue
 
+            if self._match(TokenType.DOT):
+                dot = self._prev()
+                attr_tok = self._expect(TokenType.IDENT, "Expected field or method name after `.`")
+                expr = GetAttrExpr(target=expr, name=attr_tok.lexeme, span=dot.span)
+                continue
+
             break
         return expr
 
@@ -588,7 +821,7 @@ class Parser:
         )
 
     def _parse_interp_string(self) -> InterpStringExpr:
-        start = self._advance()  # STRING_START
+        start = self._advance()
         parts: List[Expr] = []
         if start.literal:
             parts.append(LiteralExpr(value=str(start.literal), span=start.span))
@@ -619,16 +852,12 @@ class Parser:
                 if nxt.literal:
                     parts.append(LiteralExpr(value=str(nxt.literal), span=nxt.span))
                 break
-            raise ParseError(
-                "Malformed string interpolation",
-                span=nxt.span,
-                source=self.source,
-            )
+            raise ParseError("Malformed string interpolation", span=nxt.span, source=self.source)
 
         return InterpStringExpr(parts=parts, span=start.span)
 
     def _parse_list(self) -> ListExpr:
-        lb = self._advance()  # '['
+        lb = self._advance()
         elements: List[Expr] = []
         self._skip_newlines()
         if not self._check(TokenType.RBRACKET):
@@ -644,7 +873,7 @@ class Parser:
         return ListExpr(elements=elements, span=lb.span)
 
     def _parse_map(self) -> MapExpr:
-        lb = self._advance()  # '{'
+        lb = self._advance()
         entries: List[Tuple[Expr, Expr]] = []
         self._skip_newlines()
         if not self._check(TokenType.RBRACE):

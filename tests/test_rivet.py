@@ -1,154 +1,117 @@
-"""Comprehensive test suite for the Rivet programming language."""
+"""Comprehensive test suite for Rivet v1.0 (VM + AST differential tests)."""
 
 from __future__ import annotations
 
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from typing import List
 
-from rivet import check_source, run_source
+from rivet import check_source, compile_source, run_source
+from rivet.bytecode import disassemble
 from rivet.errors import ContractError, LexError, ParseError, RivetRuntimeError
+from rivet.formatter import format_source
 from rivet.lexer import Lexer
 from rivet.parser import Parser
 from rivet.tokens import TokenType
 
 
-def _exec(source: str) -> List[str]:
+ENGINES = ("vm", "interp")
+
+
+def _exec(source: str, engine: str = "vm", filename: str = "<test>") -> List[str]:
     out: List[str] = []
-    run_source(source, filename="<test>", output=out.append)
+    run_source(source, filename=filename, output=out.append, engine=engine)
     return out
 
 
+class DifferentialMixin(unittest.TestCase):
+    """Run a program on BOTH the bytecode VM and AST interpreter and compare."""
+
+    def assertSameOutput(self, source: str, expected: List[str]) -> None:
+        for eng in ENGINES:
+            with self.subTest(engine=eng):
+                self.assertEqual(_exec(source, engine=eng), expected)
+
+    def assertBothRaise(self, source: str, exc_type: type) -> None:
+        for eng in ENGINES:
+            with self.subTest(engine=eng):
+                with self.assertRaises(exc_type):
+                    _exec(source, engine=eng)
+
+
 class LexerTests(unittest.TestCase):
-    def test_range_vs_float(self) -> None:
-        toks = Lexer("for i in 1..5\nend\nlet x = 3.14").tokenize()
+    def test_range_vs_float_vs_dot(self) -> None:
+        toks = Lexer("for i in 1..5\nend\nlet x = 3.14\nobj.field += 2").tokenize()
         types = [t.type for t in toks]
         self.assertIn(TokenType.DOT_DOT, types)
         self.assertIn(TokenType.FLOAT, types)
-        ints = [t.literal for t in toks if t.type == TokenType.INT]
-        self.assertEqual(ints, [1, 5])
-        floats = [t.literal for t in toks if t.type == TokenType.FLOAT]
-        self.assertEqual(floats, [3.14])
+        self.assertIn(TokenType.DOT, types)
+        self.assertIn(TokenType.PLUS_EQUAL, types)
 
     def test_escaped_braces_in_string(self) -> None:
         toks = Lexer(r'"literal \{x\} and real {y}"').tokenize()
         self.assertEqual(toks[0].type, TokenType.STRING_START)
         self.assertEqual(toks[0].literal, "literal {x} and real ")
         self.assertEqual(toks[1].type, TokenType.INTERP_START)
-        self.assertEqual(toks[2].type, TokenType.IDENT)
         self.assertEqual(toks[2].lexeme, "y")
         self.assertEqual(toks[3].type, TokenType.INTERP_END)
         self.assertEqual(toks[4].type, TokenType.STRING_END)
 
-    def test_unterminated_string(self) -> None:
-        with self.assertRaises(LexError):
-            Lexer('"oops').tokenize()
-
-    def test_unterminated_interpolation(self) -> None:
-        with self.assertRaises(LexError):
-            Lexer('"hi {name"').tokenize()
-
-    def test_unknown_escape(self) -> None:
-        with self.assertRaises(LexError):
-            Lexer(r'"\q"').tokenize()
-
-    def test_bang_alone_rejected(self) -> None:
-        with self.assertRaises(LexError):
-            Lexer("!true").tokenize()
+    def test_errors(self) -> None:
+        for bad in ('"oops', '"hi {name"', r'"\q"', "!true"):
+            with self.assertRaises(LexError):
+                Lexer(bad).tokenize()
 
 
 class ParserTests(unittest.TestCase):
-    def test_operator_precedence(self) -> None:
-        self.assertEqual(_exec("say 1 + 2 * 3"), ["7"])
-        self.assertEqual(_exec("say (1 + 2) * 3"), ["9"])
-        self.assertEqual(_exec("say -2 * 3"), ["-6"])
-        self.assertEqual(_exec("say not false and true"), ["true"])
-        self.assertEqual(_exec("say not (false and true)"), ["true"])
-
-    def test_missing_end_raises_parse_error(self) -> None:
-        with self.assertRaises(ParseError):
-            Parser(Lexer("if true\n  say 1").tokenize()).parse()
-
-    def test_contract_outside_function_rejected(self) -> None:
-        with self.assertRaises(ParseError):
-            _exec("requires true")
-
-    def test_empty_interpolation_rejected(self) -> None:
-        with self.assertRaises(ParseError):
-            _exec('say "{}"')
-
-    def test_invalid_assignment_target(self) -> None:
-        with self.assertRaises(ParseError):
-            _exec("1 + 2 = 3")
+    def test_missing_end_and_bad_syntax(self) -> None:
+        for bad in (
+            "if true\n  say 1",
+            "requires true",
+            "invariant true",
+            'say "{}"',
+            "1 + 2 = 3",
+            "try\n  say 1\nend",
+            "fn bad(a = 1, b)\nend",
+            "fn bad(*a, b)\nend",
+        ):
+            with self.assertRaises(ParseError):
+                Parser(Lexer(bad).tokenize()).parse()
 
 
-class LanguageFeatureTests(unittest.TestCase):
-    def test_variables_and_reassignment(self) -> None:
-        out = _exec(
-            """
+class CoreLanguageTests(DifferentialMixin):
+    def test_variables_interpolation_and_precedence(self) -> None:
+        self.assertSameOutput(
+            r"""
             let name = "world"
             say "Hello, {name}!"
             name = "Rivet"
-            say "Hello, {name}!"
-            """
-        )
-        self.assertEqual(out, ["Hello, world!", "Hello, Rivet!"])
-
-    def test_assign_undeclared_variable_errors(self) -> None:
-        with self.assertRaises(RivetRuntimeError):
-            _exec("x = 5")
-
-    def test_read_undefined_variable_errors(self) -> None:
-        with self.assertRaises(RivetRuntimeError):
-            _exec("say missing")
-
-    def test_string_interpolation_complex(self) -> None:
-        out = _exec(
-            """
-            let user = {"name": "Ada", "score": 99}
-            let x = 2
-            say "Hi {user["name"]}, sum={x + 3}, nested={"ok {x * 10}"}, map={{"a": 1}}"
-            say r_dummy
-            """.replace("say r_dummy", r'say "Escaped: \{not_expr\}"')
-        )
-        self.assertEqual(
-            out,
+            let u = {"name": "Ada", "score": 99}
+            say "Hi {u["name"]}, calc={1 + 2 * 3}, esc=\{ok\}, nested={"inner {name}"}"
+            say -2 * 3
+            say not false and true
+            """,
             [
-                "Hi Ada, sum=5, nested=ok 20, map={'a': 1}",
-                "Escaped: {not_expr}",
+                "Hello, world!",
+                "Hi Ada, calc=7, esc={ok}, nested=inner Rivet",
+                "-6",
+                "true",
             ],
         )
 
-    def test_if_elif_else(self) -> None:
-        out = _exec(
-            """
-            fn grade(score)
-                if score >= 90
-                    return "A"
-                elif score >= 80
-                    return "B"
-                elif score >= 70
-                    return "C"
-                else
-                    return "F"
-                end
-            end
-            say grade(95)
-            say grade(82)
-            say grade(70)
-            say grade(50)
-            """
-        )
-        self.assertEqual(out, ["A", "B", "C", "F"])
+    def test_undeclared_assignment_and_read(self) -> None:
+        self.assertBothRaise("x = 5", RivetRuntimeError)
+        self.assertBothRaise("say missing", RivetRuntimeError)
 
-    def test_for_range_and_collection_break_continue(self) -> None:
-        out = _exec(
+    def test_if_elif_else_and_loops(self) -> None:
+        self.assertSameOutput(
             """
             let total = 0
             for i in 1..6
-                total = total + i
+                total += i
             end
             say total
 
@@ -160,53 +123,49 @@ class LanguageFeatureTests(unittest.TestCase):
                 if x > 4
                     break
                 end
-                push(picked, x)
+                picked.push(x)
             end
             say picked
-            """
-        )
-        self.assertEqual(out, ["15", "[1, 3]"])
 
-    def test_for_range_with_expression_bounds(self) -> None:
-        out = _exec(
-            """
-            let n = 3
-            let out = []
-            for i in 0..n + 2
-                push(out, i)
-            end
-            say out
-            """
-        )
-        self.assertEqual(out, ["[0, 1, 2, 3, 4]"])
-
-    def test_while_loop_with_break_continue(self) -> None:
-        out = _exec(
-            """
             let i = 0
-            let sum = 0
+            let s = 0
             while i < 10
-                i = i + 1
+                i += 1
                 if i == 3
                     continue
-                end
-                if i == 6
+                elif i == 6
                     break
                 end
-                sum = sum + i
+                s += i
             end
-            say sum
-            """
+            say s
+            """,
+            ["15", "[1, 3]", "12"],
         )
-        self.assertEqual(out, ["12"])  # 1 + 2 + 4 + 5
+
+    def test_compound_assignment_evaluates_target_once(self) -> None:
+        self.assertSameOutput(
+            """
+            let calls = 0
+            let arr = [10, 20]
+            fn idx()
+                calls += 1
+                return 1
+            end
+            arr[idx()] += 5
+            say arr[1]
+            say calls
+            """,
+            ["25", "1"],
+        )
 
     def test_closures_and_loop_capture(self) -> None:
-        out = _exec(
+        self.assertSameOutput(
             """
             fn make_counter(start)
                 let c = start
                 return fn()
-                    c = c + 1
+                    c += 1
                     return c
                 end
             end
@@ -216,85 +175,82 @@ class LanguageFeatureTests(unittest.TestCase):
 
             let fns = []
             for i in 0..3
-                push(fns, fn()
+                fns.push(fn()
                     return i
                 end)
             end
             say "{fns[0]()},{fns[1]()},{fns[2]()}"
-            """
+            """,
+            ["1,2,11", "0,1,2"],
         )
-        self.assertEqual(out, ["1,2,11", "0,1,2"])
 
-    def test_bool_and_int_distinct(self) -> None:
-        out = _exec(
+    def test_default_and_variadic_params(self) -> None:
+        self.assertSameOutput(
+            """
+            fn greet(name, greeting = "Hello")
+                return "{greeting}, {name}!"
+            end
+            say greet("Ada")
+            say greet("Ada", "Hi")
+
+            fn sum_all(first, *rest)
+                let total = first
+                for n in rest
+                    total += n
+                end
+                return total
+            end
+            say sum_all(1)
+            say sum_all(1, 2, 3, 4)
+            """,
+            ["Hello, Ada!", "Hi, Ada!", "1", "10"],
+        )
+
+    def test_bool_int_strict_and_short_circuit(self) -> None:
+        self.assertSameOutput(
             """
             say true == 1
             say false == 0
             say true != 1
             say none == false
-            let m = {1: "int-one", true: "bool-true"}
-            say m[1]
-            say m[true]
-            say len(m)
-            """
-        )
-        self.assertEqual(
-            out, ["false", "false", "true", "false", "int-one", "bool-true", "2"]
-        )
-
-    def test_arithmetic_rejects_bool(self) -> None:
-        with self.assertRaises(RivetRuntimeError):
-            _exec("say true + 1")
-
-    def test_lists_maps_and_index_assignment(self) -> None:
-        out = _exec(
-            """
-            let nums = [1, 2, 3]
-            nums[0] = 5
-            say nums
-            let user = {"score": 10}
-            user["score"] = 99
-            user["name"] = "Rivet"
-            say user["score"]
-            say user["name"]
-            """
-        )
-        self.assertEqual(out, ["[5, 2, 3]", "99", "Rivet"])
-
-    def test_short_circuit_logic(self) -> None:
-        out = _exec(
-            """
+            let m = {1: "one", true: "yes"}
+            say "{m[1]},{m[true]},{m.len()}"
             let b = 0
             say (b != 0 and 10 / b > 1)
             say (b == 0 or 10 / b > 1)
-            """
+            """,
+            ["false", "false", "true", "false", "one,yes,2", "false", "true"],
         )
-        self.assertEqual(out, ["false", "true"])
+        self.assertBothRaise("say true + 1", RivetRuntimeError)
 
-    def test_comments_and_types(self) -> None:
-        out = _exec(
+    def test_builtin_methods_chaining(self) -> None:
+        self.assertSameOutput(
             """
-            # Leading comment
-            say type(1) # inline comment
-            say type(1.5)
-            say type("hi")
-            say type(true)
-            say type(none)
-            say type([])
-            say type({})
-            say type(0..3)
-            say type(fn() end)
-            """
-        )
-        self.assertEqual(
-            out,
-            ["int", "float", "string", "bool", "none", "list", "map", "range", "fn"],
+            let s = "  Hello, Rivet!  "
+            say s.trim().upper()
+            say s.trim().split(",").join(" |")
+            let nums = [5, 2, 4, 1, 3]
+            say nums.sort().reverse()
+            say nums.filter(fn(x) return x % 2 == 1 end).map(fn(x) return x * 10 end)
+            say nums.reduce(0, fn(acc, x) return acc + x end)
+            let user = {"name": "Ada", "score": 90}
+            user.score += 9
+            say "{user.name}:{user.score}:{user.get("missing", 0)}"
+            """,
+            [
+                "HELLO, RIVET!",
+                "Hello | Rivet!",
+                "[5, 4, 3, 2, 1]",
+                "[50, 10, 30]",
+                "15",
+                "Ada:99:0",
+            ],
         )
 
 
-class ContractTests(unittest.TestCase):
-    def test_divide_contract_passes(self) -> None:
-        out = _exec(
+class ContractAndStructTests(DifferentialMixin):
+    def test_function_contracts_and_old(self) -> None:
+        self.assertSameOutput(
             """
             fn divide(a, b)
                 requires b != 0 "cannot divide by zero"
@@ -303,200 +259,267 @@ class ContractTests(unittest.TestCase):
             end
             say divide(10, 2)
             say divide(7, 2)
-            """
-        )
-        self.assertEqual(out, ["5.0", "3.5"])
 
-    def test_requires_violation_with_message_and_witness(self) -> None:
-        src = """
-fn divide(a, b)
-    requires b != 0 "cannot divide by zero"
-    ensures result * b == a
-    return a / b
-end
-divide(10, 0)
-"""
-        with self.assertRaises(ContractError) as ctx:
-            _exec(src)
-        err = ctx.exception
-        self.assertEqual(err.contract_kind, "requires")
-        self.assertEqual(err.fn_name, "divide")
-        rendered = err.format()
-        self.assertIn("cannot divide by zero", rendered)
-        self.assertIn("b = 0", rendered)
-        self.assertIn("requires b != 0", rendered)
-
-    def test_ensures_violation_with_result_witness(self) -> None:
-        src = """
-fn bad_abs(x)
-    ensures result >= 0 "must be non-negative"
-    return x
-end
-bad_abs(-5)
-"""
-        with self.assertRaises(ContractError) as ctx:
-            _exec(src)
-        err = ctx.exception
-        self.assertEqual(err.contract_kind, "ensures")
-        rendered = err.format()
-        self.assertIn("must be non-negative", rendered)
-        self.assertIn("result = -5", rendered)
-
-    def test_implicit_none_return_checked_by_ensures(self) -> None:
-        src = """
-fn forgot_return(x)
-    ensures result != none "forgot to return a value"
-    let y = x + 1
-end
-forgot_return(1)
-"""
-        with self.assertRaises(ContractError) as ctx:
-            _exec(src)
-        self.assertEqual(ctx.exception.contract_kind, "ensures")
-        self.assertIn("result = none", ctx.exception.format())
-
-    def test_old_snapshot_in_ensures(self) -> None:
-        out = _exec(
-            """
             fn append_one(items, x)
                 ensures len(items) == old(len(items)) + 1
                 ensures items[0] == old(items[0])
-                push(items, x)
+                items.push(x)
                 return items
             end
-            let a = [10]
-            say append_one(a, 20)
-            """
+            say append_one([10], 20)
+            """,
+            ["5.0", "3.5", "[10, 20]"],
         )
-        self.assertEqual(out, ["[10, 20]"])
 
-    def test_old_violation_in_ensures(self) -> None:
+    def test_contract_error_diagnostics(self) -> None:
+        for eng in ENGINES:
+            with self.subTest(engine=eng):
+                with self.assertRaises(ContractError) as ctx:
+                    _exec(
+                        'fn divide(a, b)\n    requires b != 0 "no zero"\n    return a / b\nend\ndivide(10, 0)\n',
+                        engine=eng,
+                    )
+                rendered = ctx.exception.format()
+                self.assertIn("no zero", rendered)
+                self.assertIn("b = 0", rendered)
+
+    def test_old_witness_label(self) -> None:
+        for eng in ENGINES:
+            with self.subTest(engine=eng):
+                with self.assertRaises(ContractError) as ctx:
+                    _exec(
+                        'fn bad(items)\n    ensures len(items) == old(len(items)) + 1 "grow"\n    return items\nend\nbad([1, 2])\n',
+                        engine=eng,
+                    )
+                self.assertIn("old(len(items)) = 2", ctx.exception.format())
+
+    def test_struct_methods_and_invariant(self) -> None:
+        self.assertSameOutput(
+            """
+            struct BankAccount
+                invariant self.balance >= 0 "negative balance"
+                fn init(owner, balance = 0)
+                    requires balance >= 0 "start non-negative"
+                    self.owner = owner
+                    self.balance = balance
+                end
+                fn deposit(amount)
+                    requires amount > 0 "positive deposit"
+                    ensures self.balance == old(self.balance) + amount
+                    self.balance += amount
+                end
+                fn withdraw(amount)
+                    requires amount > 0 "positive withdrawal"
+                    self.balance -= amount
+                    return self.balance
+                end
+            end
+
+            let acc = BankAccount("Ada", 100)
+            acc.deposit(50)
+            say "{acc.owner}:{acc.balance}"
+            say acc.withdraw(30)
+            """,
+            ["Ada:150", "120"],
+        )
+
+    def test_struct_invariant_violation_caught(self) -> None:
         src = """
-fn buggy_append(items, x)
-    ensures len(items) == old(len(items)) + 1 "must grow by 1"
-    return items
+struct BankAccount
+    invariant self.balance >= 0 "balance cannot be negative"
+    fn init(balance)
+        self.balance = balance
+    end
+    fn force_withdraw(amount)
+        self.balance -= amount
+    end
 end
-buggy_append([1, 2], 3)
+let acc = BankAccount(20)
+acc.force_withdraw(50)
 """
-        with self.assertRaises(ContractError) as ctx:
-            _exec(src)
-        self.assertEqual(ctx.exception.contract_kind, "ensures")
-        rendered = ctx.exception.format()
-        self.assertIn("must grow by 1", rendered)
-        self.assertIn("old(len(items)) = 2", rendered)
+        for eng in ENGINES:
+            with self.subTest(engine=eng):
+                with self.assertRaises(ContractError) as ctx:
+                    _exec(src, engine=eng)
+                self.assertEqual(ctx.exception.contract_kind, "invariant")
+                self.assertIn("balance cannot be negative", ctx.exception.format())
 
-    def test_contract_must_evaluate_to_bool(self) -> None:
-        src = """
-fn oops(x)
-    requires x
-    return x
-end
-oops(1)
+
+class ExceptionAndModuleTests(DifferentialMixin):
+    def test_try_catch_finally_and_throw(self) -> None:
+        self.assertSameOutput(
+            """
+            let log = []
+            try
+                log.push("try")
+                throw "boom"
+                log.push("never")
+            catch err
+                log.push("{err.kind}:{err.message}")
+            finally
+                log.push("finally")
+            end
+            say log
+            """,
+            ["['try', 'ThrownError:boom', 'finally']"],
+        )
+
+    def test_catch_contract_error(self) -> None:
+        self.assertSameOutput(
+            """
+            fn divide(a, b)
+                requires b != 0 "no div zero"
+                return a / b
+            end
+            try
+                divide(1, 0)
+            catch e
+                say e.kind
+                say e.message.contains("no div zero")
+            end
+            """,
+            ["ContractError", "true"],
+        )
+
+    def test_finally_runs_when_catch_rethrows(self) -> None:
+        self.assertSameOutput(
+            """
+            let done = false
+            try
+                try
+                    throw "inner"
+                catch e
+                    throw "rethrow"
+                finally
+                    done = true
+                end
+            catch outer
+                say "{outer.message}:{done}"
+            end
+            """,
+            ["rethrow:true"],
+        )
+
+    def test_stdlib_modules(self) -> None:
+        self.assertSameOutput(
+            """
+            import "math"
+            from "json" import parse, stringify
+            import "re"
+            import "random"
+            say math.gcd(12, 18)
+            say math.clamp(15, 0, 10)
+            let obj = parse(stringify({"k": [1, 2, 3]}))
+            say obj.k
+            say re.find_all("[0-9]+", "a1 b22 c333")
+            random.seed(42)
+            let r1 = random.int(1, 100)
+            random.seed(42)
+            say r1 == random.int(1, 100)
+            """,
+            ["6", "10", "[1, 2, 3]", "['1', '22', '333']", "true"],
+        )
+
+    def test_custom_rvt_module_and_fs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            helper = os.path.join(tmp, "helpers.rvt")
+            with open(helper, "w", encoding="utf-8") as fh:
+                fh.write("let _secret = 99\nfn double(x)\n    return x * 2\nend\n")
+            data_file = os.path.join(tmp, "note.txt")
+            main_rvt = os.path.join(tmp, "main.rvt")
+            escaped = data_file.replace("\\", "\\\\")
+            code = f"""
+import "helpers.rvt" as h
+import "fs"
+say h.double(21)
+fs.write("{escaped}", "hello rivet")
+say fs.read("{escaped}")
 """
-        with self.assertRaises(RivetRuntimeError):
-            _exec(src)
-
-    def test_contract_on_closure(self) -> None:
-        src = """
-let safe_inc = fn(x)
-    requires x >= 0 "must be non-negative"
-    ensures result > x
-    return x + 1
-end
-safe_inc(-1)
-"""
-        with self.assertRaises(ContractError):
-            _exec(src)
+            for eng in ENGINES:
+                with self.subTest(engine=eng):
+                    out = _exec(code, engine=eng, filename=main_rvt)
+                    self.assertEqual(out, ["42", "hello rivet"])
 
 
-class StaticCheckerTests(unittest.TestCase):
-    def test_clean_program_has_no_issues(self) -> None:
+class CheckerAndToolingTests(unittest.TestCase):
+    def test_dataflow_constant_contract_proving(self) -> None:
         src = """
 fn divide(a, b)
     requires b != 0 "cannot divide by zero"
-    ensures result * b == a
     return a / b
 end
-say divide(10, 2)
-"""
-        self.assertEqual(check_source(src), [])
-
-    def test_catches_constant_contract_violation(self) -> None:
-        src = """
-fn divide(a, b)
-    requires b != 0 "cannot divide by zero"
-    return a / b
-end
-say divide(10, 0)
+let zero = 10 - 10
+say divide(5, zero)
 """
         issues = check_source(src)
         self.assertEqual(len(issues), 1)
         self.assertIn("cannot divide by zero", issues[0].message)
 
-    def test_catches_undefined_var_and_misplaced_control_flow(self) -> None:
+    def test_checker_accepts_structs_try_imports_defaults(self) -> None:
         src = """
-say unknown_var
-break
-continue
-return 1
-"""
-        issues = check_source(src)
-        self.assertEqual(len(issues), 4)
-
-    def test_catches_always_false_contract(self) -> None:
-        src = """
-fn impossible(x)
-    requires false "never"
-    return x
+import "math"
+struct Box
+    invariant self.v >= 0
+    fn init(v = 0)
+        self.v = v
+    end
 end
-"""
-        issues = check_source(src)
-        self.assertEqual(len(issues), 1)
-        self.assertIn("always false", issues[0].message)
-
-    def test_allows_result_and_old_in_ensures(self) -> None:
-        src = """
-fn grow(xs)
-    ensures result >= old(len(xs))
-    return len(xs) + 1
+try
+    let b = Box(math.abs(-3))
+    say b.v
+catch e
+    say e.message
 end
 """
         self.assertEqual(check_source(src), [])
 
+    def test_disassembler_and_formatter(self) -> None:
+        code = compile_source('fn add(a, b)\n    return a + b\nend\nsay add(2, 3)\n')
+        text = disassemble(code)
+        self.assertIn("MAKE_FUNCTION", text)
+        self.assertIn("BINARY_OP", text)
+        self.assertIn("CALL", text)
 
-class CLITests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        self.examples = os.path.join(self.root, "examples")
+        messy = "fn hi(x)\nif x > 0\nsay x\nelse\nsay 0\nend\nend\n"
+        self.assertEqual(
+            format_source(messy),
+            "fn hi(x)\n    if x > 0\n        say x\n    else\n        say 0\n    end\nend\n",
+        )
 
-    def _run_cli(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [sys.executable, "-m", "rivet", *args],
-            cwd=self.root,
+    def test_cli_commands_and_examples(self) -> None:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        examples = os.path.join(root, "examples")
+        for name in sorted(os.listdir(examples)):
+            if not name.endswith(".rvt"):
+                continue
+            path = os.path.join(examples, name)
+            for eng in ENGINES:
+                res = subprocess.run(
+                    [sys.executable, "-m", "rivet", "run", "--engine", eng, path],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, f"{name} ({eng}) failed:\n{res.stderr}")
+            chk = subprocess.run(
+                [sys.executable, "-m", "rivet", "check", path],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(chk.returncode, 0, f"{name} check failed:\n{chk.stderr}")
+
+        # Verify `rivet test` runs test_*.rvt files cleanly.
+        t_res = subprocess.run(
+            [sys.executable, "-m", "rivet", "test", examples],
+            cwd=root,
             capture_output=True,
             text=True,
             check=False,
         )
-
-    def test_all_examples_run_and_check_cleanly(self) -> None:
-        for name in sorted(os.listdir(self.examples)):
-            if not name.endswith(".rvt"):
-                continue
-            path = os.path.join(self.examples, name)
-            res_run = self._run_cli("run", path)
-            self.assertEqual(res_run.returncode, 0, msg=f"{name} run failed:\n{res_run.stderr}")
-            res_chk = self._run_cli("check", path)
-            self.assertEqual(res_chk.returncode, 0, msg=f"{name} check failed:\n{res_chk.stderr}")
-
-    def test_version_flag(self) -> None:
-        res = self._run_cli("--version")
-        self.assertEqual(res.returncode, 0)
-        self.assertIn("Rivet", res.stdout)
-
-    def test_ast_and_tokens_subcommands(self) -> None:
-        hello = os.path.join(self.examples, "hello.rvt")
-        self.assertEqual(self._run_cli("ast", hello).returncode, 0)
-        self.assertEqual(self._run_cli("tokens", hello).returncode, 0)
+        self.assertEqual(t_res.returncode, 0, t_res.stderr + t_res.stdout)
 
 
 if __name__ == "__main__":

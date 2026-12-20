@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rivet-lang"
+version = "1.0.0"
+description = "Rivet (.rvt) — Easier than Python, fastened by proof. Zero-dependency programming language with built-in contracts, structs, modules, and a bytecode VM."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+rivet = "rivet.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["rivet*"]

@@ -1,0 +1,32 @@
+# Standard library modules, JSON, regex, math, and error handling
+
+import "math"
+from "json" import parse, stringify
+import "re"
+import "time"
+
+say "gcd(24, 36) = {math.gcd(24, 36)}"
+say "clamp(150, 0, 100) = {math.clamp(150, 0, 100)}"
+
+let raw = stringify({"lang": "Rivet", "version": 1, "tags": ["fast", "safe"]})
+let data = parse(raw)
+say "Parsed JSON: {data.lang} v{data.version} -> {data.tags.join(", ")}"
+
+let nums = re.find_all("[0-9]+", "Order 42 has 3 items at $99")
+say "Extracted numbers: {nums}"
+say "Today: {time.format("%Y-%m-%d")}"
+
+# Structured try / catch / finally
+fn safe_divide(a, b)
+    requires b != 0 "cannot divide by zero"
+    return a / b
+end
+
+try
+    let denom = int("0")  # dynamic input caught at runtime by contract
+    say safe_divide(10, denom)
+catch err
+    say "Caught {err.kind}: {err.message}"
+finally
+    say "Cleanup complete."
+end

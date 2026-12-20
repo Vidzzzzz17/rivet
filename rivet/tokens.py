@@ -43,6 +43,15 @@ class TokenType(Enum):
     NONE = auto()
     REQUIRES = auto()
     ENSURES = auto()
+    STRUCT = auto()
+    INVARIANT = auto()
+    TRY = auto()
+    CATCH = auto()
+    FINALLY = auto()
+    THROW = auto()
+    IMPORT = auto()
+    FROM = auto()
+    AS = auto()
 
     # Arithmetic & assignment operators
     PLUS = auto()
@@ -51,6 +60,11 @@ class TokenType(Enum):
     SLASH = auto()
     PERCENT = auto()
     EQUAL = auto()
+    PLUS_EQUAL = auto()
+    MINUS_EQUAL = auto()
+    STAR_EQUAL = auto()
+    SLASH_EQUAL = auto()
+    PERCENT_EQUAL = auto()
 
     # Comparison operators
     EQUAL_EQUAL = auto()
@@ -61,6 +75,7 @@ class TokenType(Enum):
     GREATER_EQUAL = auto()
 
     # Range & punctuation
+    DOT = auto()
     DOT_DOT = auto()
     LPAREN = auto()
     RPAREN = auto()
@@ -99,6 +114,15 @@ KEYWORDS: Dict[str, TokenType] = {
     "none": TokenType.NONE,
     "requires": TokenType.REQUIRES,
     "ensures": TokenType.ENSURES,
+    "struct": TokenType.STRUCT,
+    "invariant": TokenType.INVARIANT,
+    "try": TokenType.TRY,
+    "catch": TokenType.CATCH,
+    "finally": TokenType.FINALLY,
+    "throw": TokenType.THROW,
+    "import": TokenType.IMPORT,
+    "from": TokenType.FROM,
+    "as": TokenType.AS,
 }
 
 

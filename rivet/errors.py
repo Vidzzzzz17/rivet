@@ -140,3 +140,21 @@ class ContractError(RivetRuntimeError):
 
 class StaticCheckError(RivetError):
     kind = "CheckError"
+
+
+class UserThrownError(RivetRuntimeError):
+    """Raised by Rivet's ``throw expr`` statement."""
+
+    kind = "ThrownError"
+
+    def __init__(
+        self,
+        value: object,
+        message: str,
+        *,
+        span: Optional[SourceSpan] = None,
+        source: Optional[str] = None,
+        call_stack: Optional[List[Tuple[str, SourceSpan]]] = None,
+    ) -> None:
+        self.value = value
+        super().__init__(message, span=span, source=source, call_stack=call_stack)

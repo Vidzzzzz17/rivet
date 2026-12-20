@@ -1,0 +1,15 @@
+# Sample test file runnable with: python -m rivet test examples
+
+fn add(a, b)
+    return a + b
+end
+
+fn test_math()
+    assert(add(2, 3) == 5, "2 + 3 should equal 5")
+    assert([1, 2, 3].map(fn(x) return x * 2 end) == [2, 4, 6])
+end
+
+fn test_strings()
+    let s = "  rivet  "
+    assert(s.trim().upper() == "RIVET")
+end
