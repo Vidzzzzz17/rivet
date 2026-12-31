@@ -16,28 +16,70 @@ default suffix is `.native` on Unix and `.exe` on Windows. The output path
 must not already exist. `--cc` chooses a locally installed GCC-compatible
 compiler. Rivet never downloads or silently installs one.
 
-## Supported subset
+## Implemented native systems subset
 
-- Checked, signed 64-bit integer arithmetic (`+`, `-`, `*`, `%`), boolean
-  values, comparisons and short-circuit boolean operators. The remainder uses
-  the same floor semantics as the VM. Overflow and modulo by zero stop the
-  program with a nonzero exit code and source line.
-- `let`, assignment and compound assignment preserve each variable's inferred
-  type. Local variables cannot shadow other bindings.
-- `if` / `elif` / `else`, `while`, `break`, `continue`, and `say`.
-  Conditions must be boolean, not arbitrary truthy values.
-- Top-level functions before script statements, integer parameters and returns,
-  no recursion or forward calls, no globals captured by functions. Each
-  function must return an integer on all syntactic paths (or diverge).
-- `requires` and `ensures` conditions over supported expressions, including
-  `result` and `old(parameter)`. Contracts cannot call functions; `old`
-  captures entry values. Checks are always emitted, even with optimization.
+- Scalars: `i64`, `u8`, `bool`. Explicit parameter, return and local type
+  annotations plus inferred locals. Unannotated functions retain i64 parameters
+  and return values. No implicit numeric conversion; `u8(x)` checks 0..255 and
+  `i64(x)` widens a byte.
+- Checked integer arithmetic (`+`, `-`, `*`, `%`), `idiv(x,y)` for
+  signed integer division toward zero, comparisons, and short-circuit boolean
+  operators. Byte operations `bit_and`, `bit_or`, `bit_xor`, `bit_not`,
+  `shl`, `shr` use checked shift counts and checked left-shift overflow.
+- Fixed scalar arrays, `[u8; 4]`, `[i64; 4]`, `[bool; 4]`, with
+  checked bounds, `len()`, value copies, typed parameters/returns and indexed
+  compound assignment. Length 1..1024. Negative indices are rejected natively.
+- Named value records: `struct Name`, `field name: type`, `end`.
+  Positional constructors, nested earlier-defined records, fixed arrays in
+  fields, checked field assignment and field access; no aliasing from copies.
+- `let`, assignment and compound assignment preserve types; no shadowing.
+  `if` / `elif` / `else`, `while`, `for i in start..end` (exclusive),
+  `break`, `continue`, scalar `say`.
+- Statically typed functions (records first, then functions, then statements).
+  Each function returns a value on all syntactic paths or diverges; no recursion
+  or forward calls yet. `requires` and `ensures` check conditions at runtime,
+  including `result` and entry-value `old(parameter)`. Pure native intrinsics
+  are permitted in contracts; I/O and user functions are not.
+- Binary standard streams: `read_byte()` returns i64 0..255 or -1 on EOF,
+  `write_byte(u8)` writes one byte and returns i64 0. Windows binary mode is
+  enabled for whichever stream is used. I/O errors are checked.
 
-Strings, floats, division (the VM returns a float), arrays, maps, structs,
-imports, exceptions, closures, recursive functions, default/rest parameters
-and the dynamic standard library are not yet available natively. The normal
-VM and interpreter remain unchanged. Unsupported syntax produces a diagnostic;
-there is no automatic fallback.
+```rivet
+struct Header
+    field kind: u8
+    field length: i64
+end
+
+fn valid(header: Header): bool
+    ensures result == (header.length >= 0)
+    return header.length >= 0
+end
+
+let header: Header = Header(u8(1), 4)
+say valid(header)
+```
+
+Try the actual systems examples without the VM:
+
+```sh
+python -m rivet native-check examples/systems/packet.rvt
+python -m rivet build examples/systems/packet.rvt -o packet
+./packet
+python -m rivet build examples/systems/record.rvt -o record
+./record
+python -m rivet build examples/systems/byte_filter.rvt -o filter
+```
+
+The byte filter reads binary stdin and writes inverted bytes to stdout. Use
+binary-safe piping or redirection supported by your shell. Typed syntax and
+record fields are native-only; the VM rejects those annotations rather than
+silently ignoring them. See [native type semantics](native-types.md).
+
+Strings, floats, `/` (the VM returns a float), heap allocation, references,
+borrowing, arbitrary pointers, record methods/invariants, arrays of records,
+imports, exceptions, closures, recursion, default/rest parameters and the
+dynamic standard library are not available natively. The normal VM and
+interpreter remain available. There is no automatic fallback.
 
 ## Trust and limitations
 
@@ -50,7 +92,7 @@ drop-in Rust replacement or a claim of performance relative to Rust.
 
 Use `python -m unittest discover -s tests -v` for differential VM/native
 tests, checked-arithmetic failure tests, contract failure tests, type rejection,
-and CLI build/overwrite behavior.
+CLI build/overwrite behavior, typed arrays/records, and binary stream I/O.
 
 ## Microbenchmark
 

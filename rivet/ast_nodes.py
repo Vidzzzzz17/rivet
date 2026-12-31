@@ -47,6 +47,7 @@ class Param:
     default: Optional[Expr] = None
     is_rest: bool = False
     span: SourceSpan = field(default_factory=SourceSpan)
+    type_annotation: Optional[str] = None  # native-only syntax
 
 
 # ---------------------------------------------------------------------------
@@ -140,6 +141,7 @@ class LetStmt(Stmt):
     name: str
     value: Expr
     span: SourceSpan
+    type_annotation: Optional[str] = None
 
 
 @dataclass
@@ -230,6 +232,14 @@ class FnStmt(Stmt):
     contracts: List[ContractClause]
     body: List[Stmt]
     span: SourceSpan
+    return_type: Optional[str] = None
+
+
+@dataclass
+class NativeField:
+    name: str
+    type_annotation: str
+    span: SourceSpan
 
 
 @dataclass
@@ -238,6 +248,7 @@ class StructStmt(Stmt):
     invariants: List[ContractClause]
     methods: List[FnStmt]
     span: SourceSpan
+    native_fields: List[NativeField] = field(default_factory=list)
 
 
 @dataclass

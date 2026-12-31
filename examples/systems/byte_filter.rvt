@@ -1,0 +1,7 @@
+# Binary stream inverter: stdin -> stdout, preserving all 256 byte values.
+# This example runs natively; no Python or Rivet VM is involved at runtime.
+let value: i64 = read_byte()
+while value != -1
+    write_byte(bit_not(u8(value)))
+    value = read_byte()
+end

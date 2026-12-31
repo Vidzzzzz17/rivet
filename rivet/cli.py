@@ -422,6 +422,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_emit = sub.add_parser("emit-c", help="Print experimental checked C11 output")
     p_emit.add_argument("file", help="Path to the .rvt source file")
 
+    p_native_check = sub.add_parser("native-check", help="Type-check native source without building or running it")
+    p_native_check.add_argument("file", help="Path to the native .rvt source file")
+
     p_check = sub.add_parser("check", help="Run static & branch-sensitive contract proofs")
     p_check.add_argument("file", help="Path to the .rvt file")
     p_check.add_argument("--proofs", action="store_true", help="Print proof status for every call site")
@@ -459,6 +462,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "compile",
         "build",
         "emit-c",
+        "native-check",
         "check",
         "dis",
         "fmt",
@@ -481,13 +485,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return cmd_run(args.file, engine=args.engine, optimize=not args.no_opt, show_time=args.time)
     if args.command == "compile":
         return cmd_compile(args.file, out_path=args.out, optimize=not args.no_opt)
-    if args.command in ("build", "emit-c"):
+    if args.command in ("build", "emit-c", "native-check"):
         source = _read_file(args.file)
         if source is None:
             return 1
         try:
             if args.command == "emit-c":
                 print(emit_c(source, filename=args.file), end="")
+            elif args.command == "native-check":
+                emit_c(source, filename=args.file)
+                print(f"OK: {args.file} (native type and subset checks passed)")
             else:
                 suffix = ".exe" if os.name == "nt" else ".native"
                 out = Path(args.out or str(Path(args.file).with_suffix(suffix)))
