@@ -152,6 +152,10 @@ class _Linker:
                 return tuple(rewrite(x) for x in node)
             if not isinstance(node, (a.Node, a.Param, a.ContractClause, a.NativeField)):
                 return node
+            if isinstance(node, a.FnStmt):
+                for param in node.type_params:
+                    if param in symbols or param in namespaces or param in self.reserved:
+                        self.fail(node, f"Generic type parameter shadows module symbol {param!r}")
             if isinstance(node, (a.Param, a.LetStmt, a.ForStmt)):
                 name = node.var_name if isinstance(node, a.ForStmt) else node.name
                 if name in symbols or name in namespaces:
@@ -163,7 +167,21 @@ class _Linker:
                     return replace(node, target=replace(node.target, name=symbols[node.target.name]))
             if isinstance(node, a.CallExpr):
                 callee = node.callee
-                if isinstance(callee, a.IdentExpr) and callee.name in symbols:
+                if isinstance(callee, (a.IndexExpr, a.TypeApplyExpr)):
+                    target = callee.target
+                    if isinstance(target, a.IdentExpr) and target.name in symbols:
+                        target = replace(target, name=symbols[target.name])
+                    else:
+                        target = rewrite(target)
+                    def generic_argument(arg):
+                        if isinstance(arg, a.IdentExpr) and arg.name in symbols:
+                            return replace(arg, name=symbols[arg.name])
+                        return rewrite(arg)
+                    if isinstance(callee, a.IndexExpr):
+                        callee = replace(callee, target=target, index=generic_argument(callee.index))
+                    else:
+                        callee = replace(callee, target=target, arguments=[generic_argument(arg) for arg in callee.arguments])
+                elif isinstance(callee, a.IdentExpr) and callee.name in symbols:
                     callee = replace(callee, name=symbols[callee.name])
                 elif (isinstance(callee, a.GetAttrExpr) and isinstance(callee.target, a.IdentExpr)
                       and callee.target.name in namespaces):

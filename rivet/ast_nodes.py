@@ -118,6 +118,13 @@ class CallExpr(Expr):
 
 
 @dataclass
+class TypeApplyExpr(Expr):
+    target: Expr
+    arguments: List[Expr]
+    span: SourceSpan
+
+
+@dataclass
 class IndexExpr(Expr):
     target: Expr
     index: Expr
@@ -241,6 +248,7 @@ class FnStmt(Stmt):
     body: List[Stmt]
     span: SourceSpan
     return_type: Optional[str] = None
+    type_params: List[str] = field(default_factory=list)
 
 
 @dataclass

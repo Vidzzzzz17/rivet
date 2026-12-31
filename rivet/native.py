@@ -1089,6 +1089,8 @@ def emit_c(source: str, *, filename: str = "<native>", module_root: Path = None)
             raise NativeError("Native imports require an explicit project root")
         from .native_modules import link_project
         program, sources = link_project(program, source, filename, module_root, _RESERVED | set(_ANNOTATIONS))
+    from .native_generics import specialize_program
+    program = specialize_program(program, sources or {filename: source}, _RESERVED | set(_ANNOTATIONS))
     return _Emitter(source, filename, sources).program(program)
 
 
