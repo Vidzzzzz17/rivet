@@ -1,0 +1,23 @@
+from "math.rvt" import sum
+struct Header
+    field length: i64
+    field kind: u8
+end
+
+fn header(n: i64): Header
+    return Header(n,u8(7))
+end
+
+fn allocate(n: i64): bytes
+    requires n > 0
+    ensures len(result) == n
+    let data=buffer(n)
+    for i in 0..n
+        data[i]=u8(i % 256)
+    end
+    return move(data)
+end
+
+fn finish(data: bytes): i64
+    return sum(&data)
+end

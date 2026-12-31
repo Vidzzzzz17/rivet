@@ -43,14 +43,21 @@ compiler. Rivet never downloads or silently installs one.
 - Scoped owned heap byte buffers: `let data: bytes = buffer(n)`; checked
   dynamic length (0..16 MiB), zero initialization, checked indexing and
   automatic scope cleanup on normal exits, return, break and continue.
-  Only whole-buffer shared/exclusive loans may be passed to functions; no
-  copying, reassignment, returning, fields or reference escape. See
+  Whole-buffer shared/exclusive loans and explicit `move(owner)` transfers
+  are supported, including owned parameters and returns. Implicit copies,
+  reassignment, buffer fields and reference escape are rejected. See
   [heap buffer rules](native-heap.md).
 - Statically typed functions (records first, then functions, then statements).
   Each function returns a value on all syntactic paths or diverges; no recursion
   or forward calls yet. `requires` and `ensures` check conditions at runtime,
   including `result` and entry-value `old(parameter)`. Pure native intrinsics
   are permitted in contracts; I/O and user functions are not.
+- Project-local native modules: namespace imports and explicit `from` imports,
+  qualified record types/functions, bounded source graph, cycle and path-escape
+  rejection. See [native modules](native-modules.md).
+- Native command-line bytes and checked binary file operations: `arg_count()`,
+  `arg_bytes(index)`, `read_file(&path,limit)`, `write_file_new(&path,&data)`.
+  See [native OS capabilities](native-os.md).
 - Binary standard streams: `read_byte()` returns i64 0..255 or -1 on EOF,
   `write_byte(u8)` writes one byte and returns i64 0. Windows binary mode is
   enabled for whichever stream is used. I/O errors are checked.
@@ -82,6 +89,11 @@ python -m rivet build examples/systems/borrows.rvt -o borrows
 ./borrows
 python -m rivet build examples/systems/heap.rvt -o heap
 ./heap
+python -m rivet build examples/systems/moves.rvt -o moves
+./moves
+python -m rivet build examples/systems/project/main.rvt -o project
+./project
+python -m rivet build examples/systems/file_copy.rvt -o file_copy
 python -m rivet build examples/systems/byte_filter.rvt -o filter
 ```
 
@@ -91,8 +103,8 @@ record fields are native-only; the VM rejects those annotations rather than
 silently ignoring them. See [native type semantics](native-types.md).
 
 Strings, floats, `/` (the VM returns a float), arbitrary heap allocation, persistent references,
-move/transfer semantics and general lifetime inference, arbitrary pointers, record methods/invariants, arrays of records,
-imports, exceptions, closures, recursion, default/rest parameters and the
+general lifetime inference and persistent/conditional relocation, arbitrary pointers, record methods/invariants, arrays of records,
+dynamic imports, exceptions, closures, recursion, default/rest parameters and the
 dynamic standard library are not available natively. The normal VM and
 interpreter remain available. There is no automatic fallback.
 

@@ -35,7 +35,7 @@ class NativeTypeTests(unittest.TestCase):
     def test_c_generation_deterministic(self):
         src = "let x = 1\nsay x + 2\n"
         self.assertEqual(emit_c(src), emit_c(src))
-        self.assertIn("int main(void)", emit_c(src))
+        self.assertIn("int main(int argc, char **argv)", emit_c(src))
 
 
 @unittest.skipUnless(CC, "C compiler required for executable tests")
@@ -140,7 +140,7 @@ say add(abs(-7), 3)
             c = subprocess.run([sys.executable, "-m", "rivet", "emit-c", "examples/native.rvt"],
                                capture_output=True, text=True, timeout=10)
             self.assertEqual(c.returncode, 0, c.stderr)
-            self.assertIn("int main(void)", c.stdout)
+            self.assertIn("int main(int argc, char **argv)", c.stdout)
 
 
 if __name__ == "__main__":

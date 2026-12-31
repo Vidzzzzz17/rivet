@@ -1,0 +1,8 @@
+import "lib/packet.rvt" as packets
+from "lib/math.rvt" import sum as checksum
+
+let h: packets.Header=packets.header(10)
+let bytes=packets.allocate(h.length)
+say h.kind
+say checksum(&bytes)
+say packets.finish(move(bytes))
