@@ -1,0 +1,19 @@
+# Entire bounded input replaces the buffer only when the read succeeds.
+let contents=bytes_from("unchanged")
+if arg_count()!=2
+    say "Usage: recoverable_file INPUT NEW_OUTPUT"
+    exit_status(2)
+end
+let source=arg_bytes(0)
+let target=arg_bytes(1)
+let read_status=try_read_file(&source,&mut contents,16777216)
+if read_status!=FileStatus.Ok
+    say "Input unavailable or exceeds limit."
+    exit_status(3)
+end
+let write_status=try_write_file_new(&target,&contents)
+if write_status!=FileStatus.Ok
+    say "Output could not be created or written."
+    exit_status(4)
+end
+say len(contents)

@@ -34,7 +34,8 @@ by this API. File I/O uses subprocess-independent C runtime library calls.
 OS operations cannot run within native contracts. They use the permissions of
 the running process and are not sandboxed. A program may open files chosen by
 its arguments; the caller is responsible for the paths. There is not yet
-directory traversal, arbitrary file handles, networking, subprocesses,
+directory traversal, arbitrary file handles, general networking, subprocesses,
 asynchronous I/O, foreign pointers or general OS system call access.
 
+Alpha 12 adds [recoverable file read/write and bounded IPv4 TCP exchange](native-io.md).
 For recoverable copy errors and explicit process exit statuses, see [native enums](native-enums.md). The earlier trapping APIs above remain unchanged.

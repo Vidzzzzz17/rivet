@@ -20,7 +20,7 @@ class _Specializer:
         self.program = program
         self.sources = sources
         self.reserved = reserved
-        self.types = {"i64", "u8", "bool", "bytes", "str", "FileStatus", "i16", "u16", "i32", "u32"}
+        self.types = {"i64", "u8", "bool", "bytes", "str", "FileStatus", "NetStatus", "i16", "u16", "i32", "u32"}
         self.templates = {}
         self.declared = set()
         self.instances = {}
