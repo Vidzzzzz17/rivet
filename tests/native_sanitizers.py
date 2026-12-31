@@ -2,6 +2,8 @@
 from pathlib import Path
 import subprocess
 import tempfile
+import socket
+import threading
 
 from rivet.native import emit_c
 
@@ -68,6 +70,50 @@ def main():
         if (root / "new.bin").read_bytes() != sample or (root / "target.bin").read_bytes() != sample or (root / "unused.bin").exists():
             raise RuntimeError("recoverable copy changed an existing output or created an unexpected file")
         print("recoverable file statuses: UBSan and heap balance passed")
+
+        recover = """let source=bytes_from("source.bin")
+let data=bytes_from("keep")
+say try_read_file(&source,&mut data,1)==FileStatus.TooLarge
+say_utf8(&data)
+say try_read_file(&source,&mut data,65536)==FileStatus.Ok
+let target=bytes_from("recover-native.bin")
+say try_write_file_new(&target,&data)==FileStatus.Ok
+say try_write_file_new(&target,&data)==FileStatus.OutputCreate
+"""
+        result=run("recover_native",recover,cwd=root)
+        if (result.returncode or result.stderr or result.stdout!=b"true\nkeep\ntrue\ntrue\ntrue\n"
+                or (root/"recover-native.bin").read_bytes()!=sample):
+            raise RuntimeError(f"recoverable read/write sanitizer failure: {result.stderr!r}")
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as server:
+            server.bind(("127.0.0.1",0));server.listen()
+            server.settimeout(10)
+            port=server.getsockname()[1]
+            seen=[]
+            def serve():
+                with server.accept()[0] as peer:
+                    peer.settimeout(5)
+                    data=b""
+                    while True:
+                        piece=peer.recv(1024)
+                        if not piece:break
+                        data+=piece
+                    seen.append(data)
+                    peer.sendall(b"pong")
+            worker=threading.Thread(target=serve,daemon=True);worker.start()
+            source=f"""let host=bytes_from("127.0.0.1")
+let request=bytes_from("ping")
+let response=bytes_from("keep")
+say tcp_exchange(&host,{port},&request,&mut response,32,3000)==NetStatus.Ok
+say_utf8(&response)
+say tcp_exchange(&host,0,&request,&mut response,32,100)==NetStatus.InvalidPort
+say_utf8(&response)
+"""
+            result=run("network",source)
+            worker.join(10)
+            if (worker.is_alive() or seen!=[b"ping"] or result.returncode or result.stderr
+                    or result.stdout!=b"true\npong\ntrue\npong\n"):
+                raise RuntimeError(f"native TCP sanitizer failure: {result.stderr!r}")
+        print("recoverable file I/O and real loopback TCP: UBSan and heap balance passed")
 
         failures = [
             ('let b=buffer(1)\nb[0]=u8(resize(&mut b,0))\n', b"index out of bounds"),

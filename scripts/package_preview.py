@@ -35,12 +35,16 @@ def main():
     if len(wheels)!=1:
         raise RuntimeError("Expected exactly one compiler wheel")
     extension=".exe" if os.name=="nt" else ""
-    for name in ("parallel","copy_cli"):
+    for name in ("parallel","copy_cli","recoverable_file","tcp_client"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
     parallel=subprocess.run([str(output/("rivet-parallel"+extension))],capture_output=True,check=True,timeout=20)
     if parallel.stdout.splitlines()!=[b"55",b"210",b"1",b"0",b"-32768",b"4294967294",b"-3"]:
         raise RuntimeError("Packaged parallel fixture output mismatch")
+    for name in ("recoverable-file","tcp-client"):
+        usage=subprocess.run([str(output/("rivet-"+name+extension))],capture_output=True,timeout=20)
+        if usage.returncode!=2 or not usage.stdout.startswith(b"Usage:"):
+            raise RuntimeError("Packaged native utility usage check failed: "+name)
     files=[{"name":path.name,"bytes":path.stat().st_size,"sha256":digest(path)} for path in sorted(output.iterdir()) if path.is_file()]
     manifest={"rivet":__version__,"system":platform.system(),"machine":platform.machine(),"python":platform.python_version(),
               "signed":False,"preview":True,"assets":files}
