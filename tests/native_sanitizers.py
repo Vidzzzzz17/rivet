@@ -15,7 +15,7 @@ def main():
             executable = root / name
             c.write_text(emit_c(source), encoding="utf-8")
             subprocess.run(["cc", "-std=c11", "-O1", "-fsanitize=undefined",
-                            "-fno-sanitize-recover=all", str(c), "-o", str(executable)],
+                            "-fno-sanitize-recover=all", "-DRIVET_TRACK_HEAP", str(c), "-o", str(executable)],
                            check=True, timeout=120)
             return subprocess.run([str(executable)], input=data, capture_output=True, timeout=10)
 
@@ -24,6 +24,7 @@ def main():
             ("record", b"", b"1\n2\n0\n255\n"),
             ("byte_filter", bytes(range(256)) * 256, bytes(range(255, -1, -1)) * 256),
             ("borrows", b"", b"100\ntrue\n99\n189\n99\n"),
+            ("heap", b"", b"130\n0\n65536\n8355840\n"),
         ]
         for name, data, expected in cases:
             source = Path(f"examples/systems/{name}.rvt").read_text(encoding="utf-8")

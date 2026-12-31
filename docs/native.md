@@ -40,6 +40,12 @@ compiler. Rivet never downloads or silently installs one.
   storage, return, field borrow or overlapping mutable loans. A mutable
   parameter may reborrow; shared parameters are read-only. Borrows expire
   on return from the call. See [borrowing rules](native-borrows.md).
+- Scoped owned heap byte buffers: `let data: bytes = buffer(n)`; checked
+  dynamic length (0..16 MiB), zero initialization, checked indexing and
+  automatic scope cleanup on normal exits, return, break and continue.
+  Only whole-buffer shared/exclusive loans may be passed to functions; no
+  copying, reassignment, returning, fields or reference escape. See
+  [heap buffer rules](native-heap.md).
 - Statically typed functions (records first, then functions, then statements).
   Each function returns a value on all syntactic paths or diverges; no recursion
   or forward calls yet. `requires` and `ensures` check conditions at runtime,
@@ -74,6 +80,8 @@ python -m rivet build examples/systems/record.rvt -o record
 ./record
 python -m rivet build examples/systems/borrows.rvt -o borrows
 ./borrows
+python -m rivet build examples/systems/heap.rvt -o heap
+./heap
 python -m rivet build examples/systems/byte_filter.rvt -o filter
 ```
 
@@ -82,8 +90,8 @@ binary-safe piping or redirection supported by your shell. Typed syntax and
 record fields are native-only; the VM rejects those annotations rather than
 silently ignoring them. See [native type semantics](native-types.md).
 
-Strings, floats, `/` (the VM returns a float), heap allocation, persistent references,
-heap ownership and general lifetime inference, arbitrary pointers, record methods/invariants, arrays of records,
+Strings, floats, `/` (the VM returns a float), arbitrary heap allocation, persistent references,
+move/transfer semantics and general lifetime inference, arbitrary pointers, record methods/invariants, arrays of records,
 imports, exceptions, closures, recursion, default/rest parameters and the
 dynamic standard library are not available natively. The normal VM and
 interpreter remain available. There is no automatic fallback.

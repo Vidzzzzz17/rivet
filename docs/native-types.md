@@ -1,4 +1,4 @@
-# Native type and value semantics (1.2 alpha 3)
+# Native type and value semantics (1.2 alpha 4)
 
 This document specifies the implemented native subset rather than promises
 about a future full language. The Python-hosted VM and interpreter implement
@@ -15,6 +15,7 @@ the original dynamic language. Native type annotations are accepted by
 | `[T; N]` | fixed length value array, scalar T, 1 <= N <= 1024 | C struct containing an array |
 | Record name | named fields with prior-defined value types | C struct |
 | `&T`, `&mut T` | call-scoped shared or exclusive parameter | C pointer (const for shared) |
+| `bytes` | sole-owner runtime-sized byte buffer; borrow-only parameter | private C allocation descriptor |
 
 Integer literals have i64 type; bool literals have bool type. Byte values
 require explicit checked conversion `u8(i64)`; `i64(u8)` widens. Operations
@@ -33,8 +34,9 @@ must have the same exact type. Names may not shadow other active bindings,
 functions, records or reserved intrinsics. Bindings are lexical and local to
 blocks or functions. Parameters and return values are copied. In particular,
 writing a field or element of a copied array or record cannot mutate its
-original. No raw addresses, persistent pointers, explicit deallocation or heap pointers
-are exposed. Call-scoped references support shared and exclusive access under
+original. No raw addresses, persistent pointers or explicit deallocation are exposed.
+The `bytes` type supports [automatically cleaned owned heap buffers](native-heap.md)
+without exposing allocation pointers. Call-scoped references support shared and exclusive access under
 [restricted borrowing rules](native-borrows.md); reference values cannot
 escape their calls. Stack exhaustion and toolchain defects are still possible;
 this is not a complete ownership/lifetime checker.
@@ -65,7 +67,7 @@ include a source line. Earlier output is not rolled back.
 
 Require clauses run before the function body; ensure clauses run at the
 single return epilogue. `old(parameter)` copies the entry parameter, including
-array/record fields. A failed condition exits nonzero. Pure intrinsics can
+array/record fields. Owned buffers do not support `old(buffer)` snapshots; contracts may read their contents and length. A failed condition exits nonzero. Pure intrinsics can
 appear in contracts; user-defined calls and stdin/stdout effects cannot.
 Runtime checks are never erased on the strength of advisory VM proof reports.
 There is not yet a proof-certificate checker or formal semantics verified

@@ -1,7 +1,7 @@
 # Call-scoped borrowing (Rivet 1.2 alpha 3)
 
 The native subset adds reference **parameters** for a whole local scalar,
-record or fixed array. These references are not first-class values.
+record, fixed array or scoped owned heap buffer. These references are not first-class values.
 A normal parameter receives a copy; `&T` reads the original and
 `&mut T` allows updates to the original.
 
@@ -54,7 +54,7 @@ mutable loans of the same root are rejected. Reference arguments become
 typed C pointers to lexical locals/parameters, with const pointers for
 shared access. This is a deliberately limited static loan checker, not a
 proof of the entire compiler or a complete Rust borrow checker. It does
-not yet handle owned heap allocation, persistent references, field splitting,
+not yet handle ownership transfer, persistent references, field splitting,
 generic lifetimes, recursion, concurrency or foreign pointers.
 
 Try `python -m rivet native-check examples/systems/borrows.rvt` or build

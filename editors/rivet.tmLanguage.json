@@ -57,7 +57,7 @@
       ]
     },
     "native-types": {
-      "patterns": [{ "name": "storage.type.rivet", "match": "\\b(i64|u8|bool)\\b" }]
+      "patterns": [{ "name": "storage.type.rivet", "match": "\\b(i64|u8|bool|bytes)\\b" }]
     },
     "numbers": {
       "patterns": [
