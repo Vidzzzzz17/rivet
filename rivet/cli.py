@@ -1,4 +1,4 @@
-"""Command-line interface for Rivet v1.1."""
+"""Command-line interface for Rivet."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from .errors import RivetError
 from .formatter import format_source
 from .interpreter import Interpreter
 from .lexer import Lexer
+from .native import emit_c, build_native
+from pathlib import Path
 from .parser import Parser
 from .runtime import RivetBuiltin, RivetFunction, format_value
 from .tokens import TokenType
@@ -395,7 +397,7 @@ def cmd_repl(*, engine: str = "vm") -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rivet",
-        description="Rivet v1.1 programming language VM, optimizer, compiler, and contract prover.",
+        description=f"Rivet {__version__}: VM, optimizer, native compiler and advisory contract checker.",
     )
     parser.add_argument("--version", action="version", version=f"Rivet {__version__}")
     parser.add_argument("--engine", choices=("vm", "interp"), default="vm")
@@ -411,6 +413,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_compile.add_argument("file", help="Path to the .rvt file")
     p_compile.add_argument("-o", "--out", default=None, help="Output .rvtc path")
     p_compile.add_argument("--no-opt", action="store_true", help="Disable peephole optimizer")
+
+    p_native = sub.add_parser("build", help="Build a checked native executable (experimental)")
+    p_native.add_argument("file", help="Path to the .rvt source file")
+    p_native.add_argument("-o", "--out", help="New executable path")
+    p_native.add_argument("--cc", help="Installed GCC-compatible compiler executable")
+
+    p_emit = sub.add_parser("emit-c", help="Print experimental checked C11 output")
+    p_emit.add_argument("file", help="Path to the .rvt source file")
 
     p_check = sub.add_parser("check", help="Run static & branch-sensitive contract proofs")
     p_check.add_argument("file", help="Path to the .rvt file")
@@ -447,6 +457,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     known = {
         "run",
         "compile",
+        "build",
+        "emit-c",
         "check",
         "dis",
         "fmt",
@@ -469,6 +481,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return cmd_run(args.file, engine=args.engine, optimize=not args.no_opt, show_time=args.time)
     if args.command == "compile":
         return cmd_compile(args.file, out_path=args.out, optimize=not args.no_opt)
+    if args.command in ("build", "emit-c"):
+        source = _read_file(args.file)
+        if source is None:
+            return 1
+        try:
+            if args.command == "emit-c":
+                print(emit_c(source, filename=args.file), end="")
+            else:
+                suffix = ".exe" if os.name == "nt" else ".native"
+                out = Path(args.out or str(Path(args.file).with_suffix(suffix)))
+                built = build_native(source, out, filename=args.file, compiler=args.cc)
+                print(f"Built native executable: {built}")
+        except RivetError as exc:
+            print(exc.format(), file=sys.stderr)
+            return 1
+        return 0
     if args.command == "check":
         return cmd_check(args.file, show_proofs=args.proofs)
     if args.command == "dis":

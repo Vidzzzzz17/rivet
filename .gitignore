@@ -19,3 +19,7 @@ build/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Native build outputs
+*.native
+*.exe
