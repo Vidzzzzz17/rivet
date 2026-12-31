@@ -18,6 +18,8 @@ compiler. Rivet never downloads or silently installs one.
 
 ## Implemented native systems subset
 
+- Immutable, static-lifetime UTF-8 strings (`str`) with byte indexing, checked code-point boundary slicing, length, equality and output. Owned byte copies and bounded `copy_into` use the existing borrow checker. See [native strings and slices](native-strings.md).
+
 - Explicit native generic functions (1–4 named type parameters), specialized ahead of time and rechecked with concrete types. No runtime dispatch. See [native generics](native-generics.md).
 
 - Named, payload-free enums and exhaustive `match` with same-type equality, lexical branch ownership and imported enums. Recoverable `copy_file_new` returns a typed `FileStatus`, and `exit_status` returns a checked native exit code. See [native enums and Windows CLI](native-enums.md).

@@ -16,7 +16,7 @@ CC = next((x for x in ("clang", "gcc", "cc") if shutil.which(x)), None)
 class NativeTypeTests(unittest.TestCase):
     def test_rejects_unsupported_and_invalid_programs(self):
         programs = [
-            'say "hello"\n', "say [1, 2]\n", "say 1 / 2\n",
+            'say "hello {1}"\n', "say [1, 2]\n", "say 1 / 2\n",
             "say 9223372036854775808\n", "let n = 1\nn = true\n",
             "if 1\n say 1\nend\n", "say true + 1\n",
             "say unknown\n", "say missing(1)\n", "break\n",
