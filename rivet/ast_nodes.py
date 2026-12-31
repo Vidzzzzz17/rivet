@@ -257,6 +257,7 @@ class EnumStmt(Stmt):
     variants: List[str]
     span: SourceSpan
     payload_annotations: List[Optional[str]] = field(default_factory=list)
+    type_params: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -280,6 +281,7 @@ class StructStmt(Stmt):
     methods: List[FnStmt]
     span: SourceSpan
     native_fields: List[NativeField] = field(default_factory=list)
+    type_params: List[str] = field(default_factory=list)
 
 
 @dataclass

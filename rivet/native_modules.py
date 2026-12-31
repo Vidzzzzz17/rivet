@@ -12,6 +12,7 @@ from . import ast_nodes as a
 from .errors import RivetError
 from .lexer import Lexer
 from .parser import Parser
+from .native_type_syntax import split_application
 
 
 class NativeModuleError(RivetError):
@@ -140,6 +141,10 @@ class _Linker:
                 return "&" + annotation(node, typ[1:])
             if typ.startswith("["):
                 return typ  # scalar element type; emitter validates length/type
+            applied=split_application(typ)
+            if applied:
+                name,args=applied
+                return annotation(node,name)+"["+",".join(annotation(node,arg) for arg in args)+"]"
             if "." in typ:
                 alias, name = typ.split(".", 1)
                 return qualified(node, alias, name)
@@ -158,7 +163,7 @@ class _Linker:
                         for arg in pattern.args:
                             if isinstance(arg, a.IdentExpr) and (arg.name in symbols or arg.name in namespaces):
                                 self.fail(arg, f"Native pattern binding cannot shadow module symbol {arg.name!r}")
-            if isinstance(node, a.FnStmt):
+            if isinstance(node, (a.FnStmt,a.StructStmt,a.EnumStmt)):
                 for param in node.type_params:
                     if param in symbols or param in namespaces or param in self.reserved:
                         self.fail(node, f"Generic type parameter shadows module symbol {param!r}")
@@ -166,6 +171,16 @@ class _Linker:
                 name = node.var_name if isinstance(node, a.ForStmt) else node.name
                 if name in symbols or name in namespaces:
                     self.fail(node, f"Native local cannot shadow module symbol {name!r}")
+            if isinstance(node, (a.IndexExpr,a.TypeApplyExpr)):
+                # Resolve only declared module symbols, never a local index.
+                def wrapped(value):
+                    if isinstance(value,a.IdentExpr) and value.name in symbols:
+                        return replace(value,name=symbols[value.name])
+                    return rewrite(value)
+                target=wrapped(node.target)
+                if isinstance(node,a.IndexExpr):
+                    return replace(node,target=target,index=wrapped(node.index))
+                return replace(node,target=target,arguments=[wrapped(x) for x in node.arguments])
             if isinstance(node, a.GetAttrExpr) and isinstance(node.target, a.IdentExpr):
                 if node.target.name in namespaces:
                     return a.IdentExpr(qualified(node, node.target.name, node.name), node.span)

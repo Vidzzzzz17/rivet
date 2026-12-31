@@ -1,0 +1,38 @@
+# The compiler creates distinct static types for each concrete specialization.
+struct Box[T]
+field value:T
+end
+
+enum Option[T]
+Some(T)
+None
+end
+
+struct Pair[A,B]
+field first:A
+field second:B
+end
+
+fn make[T](value:T):Box[T] = Box[T](value)
+
+fn set[T](box:&mut Box[T],value:T):T
+    box.value=value
+    return box.value
+end
+
+let original=make[i64](42)
+let copied=original
+say set[i64](&mut original,7)
+say copied.value
+
+let answer=Option[Box[i64]].Some(copied)
+match answer
+case Option[Box[i64]].Some(box)
+    say box.value
+case Option[Box[i64]].None
+    say 0
+end
+
+let pair=Pair[bool,u8](true,u8(255))
+say pair.first
+say pair.second
