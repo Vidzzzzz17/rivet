@@ -35,7 +35,7 @@ def main():
     if len(wheels)!=1:
         raise RuntimeError("Expected exactly one compiler wheel")
     extension=".exe" if os.name=="nt" else ""
-    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors"):
+    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
     parallel=subprocess.run([str(output/("rivet-parallel"+extension))],capture_output=True,check=True,timeout=20)
@@ -47,6 +47,9 @@ def main():
     vectors=subprocess.run([str(output/("rivet-vectors"+extension))],capture_output=True,check=True,timeout=20)
     if vectors.stdout.splitlines()!=[b"100",b"42",b"43",b"4951",b"7",b"0",b"4"]:
         raise RuntimeError("Packaged vector demo output mismatch")
+    bulk=subprocess.run([str(output/("rivet-bulk-vectors"+extension))],capture_output=True,check=True,timeout=20)
+    if bulk.stdout.splitlines()!=[b"10",b"3",b"31",b"4",b"27",b"5",b"27"]:
+        raise RuntimeError("Packaged bulk vector output mismatch")
     for name in ("recoverable-file","tcp-client"):
         usage=subprocess.run([str(output/("rivet-"+name+extension))],capture_output=True,timeout=20)
         if usage.returncode!=2 or not usage.stdout.startswith(b"Usage:"):

@@ -1,0 +1,15 @@
+let source:Vec[u32]=vec()
+for i in 0..5
+    push(&mut source,u32(i))
+end
+say sum_range(&source,0,len(source))
+say fill_range(&mut source,1,4,u32(9))
+say sum_range(&source,0,5)
+say copy_within(&mut source,1,0,4)
+say sum_range(&source,0,5)
+let other:Vec[u32]=vec()
+for i in 0..5
+    push(&mut other,u32(0))
+end
+say copy_range(&mut other,0,&source,0,5)
+say sum_range(&other,0,5)

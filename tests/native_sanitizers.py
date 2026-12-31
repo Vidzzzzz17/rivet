@@ -35,6 +35,7 @@ def main():
             ("payloads", b"", b"42\n-1\n0\nnegative length\n"),
             ("data_generics", b"", b"7\n42\n42\ntrue\n255\n"),
             ("vectors", b"", b"100\n42\n43\n4951\n7\n0\n4\n"),
+            ("bulk_vectors", b"", b"10\n3\n31\n4\n27\n5\n27\n"),
         ]
         for name, data, expected in cases:
             source = Path(f"examples/systems/{name}.rvt").read_text(encoding="utf-8")

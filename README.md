@@ -1,4 +1,4 @@
-# Rivet v1.2 (development alpha 15)
+# Rivet v1.2 (development alpha 16)
 
 > *"Easier than Python, fastened by proof."*
 
@@ -78,6 +78,16 @@ say scores[0]
 
 Owned, typed collections with checked indexing, amortized growth and explicit moves. [Native vectors](docs/native-vectors.md) explains the limits and contracts.
 
+## Fast checked bulk operations
+
+```rivet
+let samples:Vec[u32]=vec()
+push(&mut samples,u32(42))
+say sum_range(&samples,0,len(samples))
+```
+
+One range check, zero copying, checked numeric semantics. [Bulk native operations](docs/native-bulk.md) explains the proof and benchmarks.
+
 ## Systems tooling
 
 - [Locked local projects](docs/native-projects.md): `init/check/status/lock/verify/build` with starter templates, exact source hashes and a locked snapshot.
@@ -101,7 +111,7 @@ python -m rivet.project --root myapp build
 The two-file starter prints `42`. On Windows, run
 `.\myapp\build\myapp.exe`. Create a new directory; existing projects are
 never overwritten by `init`. A lock made by a previous compiler version
-needs explicit review and `lock --update` before building with Alpha 15.
+needs explicit review and `lock --update` before building with Alpha 16.
 
 ## Quick Start
 
