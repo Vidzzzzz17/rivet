@@ -48,9 +48,18 @@ class _TryHandler:
     catch_var: Optional[str]
     stack_depth: int
     scope_depth: int
+    finally_depth: int
 
 
-_NO_PENDING_RETURN = object()
+@dataclass(frozen=True)
+class _Completion:
+    # A suspended abrupt exit belongs to one executing finally block.
+    kind: str  # "return", "jump", "exception"
+    value: Any = None
+    target_ip: int = 0
+    scope_depth: int = 0
+    try_depth: int = 0
+    finally_depth: int = 0
 
 
 @dataclass
@@ -60,9 +69,8 @@ class _CallFrame:
     ip: int = 0
     try_handlers: List[_TryHandler] = field(default_factory=list)
     scope_depth: int = 0
-    pending_exc: Optional[BaseException] = None
-    pending_return: Any = _NO_PENDING_RETURN
-    in_finally: bool = False
+    finalizers: List[Optional[_Completion]] = field(default_factory=list)
+    entering_finally: Optional[_Completion] = None
     old_values: List[Any] = field(default_factory=list)
     call_span: Optional[SourceSpan] = None
 
@@ -369,6 +377,42 @@ class VirtualMachine:
     # Bytecode execution loop
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _restore_scope(frame: _CallFrame, depth: int) -> None:
+        while frame.scope_depth > depth:
+            if frame.env.parent is not None:
+                frame.env = frame.env.parent
+            frame.scope_depth -= 1
+
+    def _restore_handler(self, frame: _CallFrame, stack: List[Any], handler: _TryHandler) -> None:
+        del stack[handler.stack_depth:]
+        self._restore_scope(frame, handler.scope_depth)
+        # An abrupt exit abandons any currently executing finally blocks
+        # outside the target handler's lexical context, but preserves an
+        # enclosing pending completion when the handler is inside that finally.
+        del frame.finalizers[handler.finally_depth:]
+
+    def _unwind(self, frame: _CallFrame, stack: List[Any], completion: _Completion) -> tuple:
+        """Resume a return or structured jump, entering each intervening finally.
+
+        Return (True, value) only when the whole function has completed.
+        A jump target retains its own loop iterator; the compiler's break
+        landing pad removes that iterator exactly once.
+        """
+        while len(frame.try_handlers) > completion.try_depth:
+            handler = frame.try_handlers.pop()
+            if handler.finally_ip >= 0:
+                self._restore_handler(frame, stack, handler)
+                frame.entering_finally = completion
+                frame.ip = handler.finally_ip
+                return False, None
+        del frame.finalizers[completion.finally_depth:]
+        if completion.kind == "return":
+            return True, completion.value
+        self._restore_scope(frame, completion.scope_depth)
+        frame.ip = completion.target_ip
+        return False, None
+
     def _run_frame(self, frame: _CallFrame, initial_stack: List[Any]) -> Any:
         stack = initial_stack
         ins_list = frame.code.instructions
@@ -451,6 +495,17 @@ class VirtualMachine:
                     self._output(format_value(stack.pop()))
                 elif op == OpCode.JUMP:
                     frame.ip = arg
+                elif op == OpCode.UNWIND_JUMP:
+                    if not isinstance(arg, tuple) or len(arg)!=4 or any(type(x) is not int for x in arg):
+                        raise RivetRuntimeError("Invalid structured jump operand", span=span, source=frame.code.source)
+                    target, scope_depth, try_depth, finally_depth = arg
+                    if not (0 <= target < n and 0 <= scope_depth <= frame.scope_depth
+                            and 0 <= try_depth <= len(frame.try_handlers)
+                            and 0 <= finally_depth <= len(frame.finalizers)):
+                        raise RivetRuntimeError("Invalid structured jump target or depth", span=span, source=frame.code.source)
+                    self._unwind(frame, stack, _Completion(
+                        "jump", target_ip=target, scope_depth=scope_depth,
+                        try_depth=try_depth, finally_depth=finally_depth))
                 elif op == OpCode.JUMP_IF_FALSE:
                     if not is_truthy(stack.pop()):
                         frame.ip = arg
@@ -518,22 +573,9 @@ class VirtualMachine:
                     callee = stack.pop()
                     stack.append(self._call(callee, args, span))
                 elif op == OpCode.RETURN:
-                    ret_val = stack.pop()
-                    # Unwind any enclosing `finally` handlers before returning.
-                    while frame.try_handlers:
-                        handler = frame.try_handlers.pop()
-                        if handler.finally_ip >= 0:
-                            del stack[handler.stack_depth :]
-                            while frame.scope_depth > handler.scope_depth:
-                                if frame.env.parent is not None:
-                                    frame.env = frame.env.parent
-                                frame.scope_depth -= 1
-                            frame.pending_return = ret_val
-                            frame.pending_exc = None
-                            frame.ip = handler.finally_ip
-                            break
-                    else:
-                        return ret_val
+                    done, value = self._unwind(frame, stack, _Completion("return", stack.pop()))
+                    if done:
+                        return value
                 elif op == OpCode.THROW:
                     val = stack.pop()
                     raise UserThrownError(val, format_value(val), span=span, source=frame.code.source)
@@ -546,22 +588,25 @@ class VirtualMachine:
                             catch_var=catch_var,
                             stack_depth=len(stack),
                             scope_depth=frame.scope_depth,
+                            finally_depth=len(frame.finalizers),
                         )
                     )
                 elif op == OpCode.POP_TRY:
                     if frame.try_handlers:
                         frame.try_handlers.pop()
                 elif op == OpCode.BEGIN_FINALLY:
-                    pass
+                    frame.finalizers.append(frame.entering_finally)
+                    frame.entering_finally = None
                 elif op == OpCode.END_FINALLY:
-                    if frame.pending_exc is not None:
-                        exc = frame.pending_exc
-                        frame.pending_exc = None
-                        raise exc
-                    if frame.pending_return is not _NO_PENDING_RETURN:
-                        ret_val = frame.pending_return
-                        frame.pending_return = _NO_PENDING_RETURN
-                        return ret_val
+                    if not frame.finalizers:
+                        raise RivetRuntimeError("Finally stack is empty", span=span, source=frame.code.source)
+                    completion = frame.finalizers.pop()
+                    if completion is not None:
+                        if completion.kind == "exception":
+                            raise completion.value
+                        done, value = self._unwind(frame, stack, completion)
+                        if done:
+                            return value
                 elif op == OpCode.IMPORT:
                     mod_name = stack.pop()
                     mod = self._load_module(mod_name, span)
@@ -583,18 +628,14 @@ class VirtualMachine:
                 if not frame.try_handlers:
                     raise
                 handler = frame.try_handlers.pop()
-                # Unwind stack and lexical scopes back to the try entry state.
-                del stack[handler.stack_depth :]
-                while frame.scope_depth > handler.scope_depth:
-                    if frame.env.parent is not None:
-                        frame.env = frame.env.parent
-                    frame.scope_depth -= 1
-
+                # A catch inside a finally must retain that finally's
+                # suspended return/jump/error; an outer catch replaces it.
+                self._restore_handler(frame, stack, handler)
                 if handler.catch_ip >= 0:
                     stack.append(make_error_map(exc))
                     frame.ip = handler.catch_ip
                 elif handler.finally_ip >= 0:
-                    frame.pending_exc = exc
+                    frame.entering_finally = _Completion("exception", exc)
                     frame.ip = handler.finally_ip
                 else:
                     raise

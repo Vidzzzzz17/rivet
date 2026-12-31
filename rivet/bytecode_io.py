@@ -17,7 +17,7 @@ from .errors import RivetError, SourceSpan
 
 
 RVTC_MAGIC = "RVTC"
-RVTC_FORMAT_VERSION = 1
+RVTC_FORMAT_VERSION = 2
 
 
 def _encode_span(span: SourceSpan) -> List[Any]:
@@ -188,6 +188,6 @@ def load_bytecode(path: str) -> CodeObject:
         raise RivetError(f"`{path}` is not a valid Rivet bytecode (.rvtc) file")
     if payload.get("version") != RVTC_FORMAT_VERSION:
         raise RivetError(
-            f"Incompatible .rvtc format version {payload.get('version')!r} (expected {RVTC_FORMAT_VERSION})"
+            f"Incompatible .rvtc format version {payload.get('version')!r} (expected {RVTC_FORMAT_VERSION}). Recompile from .rvt source."
         )
     return decode_code(payload["code"])

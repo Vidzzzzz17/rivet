@@ -56,6 +56,7 @@ class OpCode(Enum):
     POP_TRY = auto()
     BEGIN_FINALLY = auto()
     END_FINALLY = auto()
+    UNWIND_JUMP = auto()  # (target_ip, scope_depth, try_depth, finally_depth)
 
     IMPORT = auto()
     FROM_IMPORT = auto()
