@@ -27,6 +27,7 @@ def main():
             ("heap", b"", b"130\n0\n65536\n8355840\n"),
             ("moves", b"", b"51\n2\n2\n2\n"),
             ("generics", b"", b"42\ntrue\n255\n12\ntrue\n7\n9\n9\n9\n11\n3\n"),
+            ("strings", b"", "Hello\ncafé\n12\n72\ntrue\n5\n5\n".encode()+b"\0caf\xc3\xa9\0"),
         ]
         for name, data, expected in cases:
             source = Path(f"examples/systems/{name}.rvt").read_text(encoding="utf-8")
@@ -66,6 +67,8 @@ def main():
         print("recoverable file statuses: UBSan and heap balance passed")
 
         failures = [
+            ('say "café"[0..4]\n', b"splits UTF-8"),
+            ('let a=bytes_from("abc")\nlet b=buffer(1)\ncopy_into(&mut b,9223372036854775807,&a,0,0)\n', b"destination slice range"),
             ("let a = [1,2]\nsay a[-1]\n", b"array index out of bounds"),
             ("let a = [1,2]\na[2] = 4\n", b"array index out of bounds"),
             ("say shl(u8(128),1)\n", b"u8 overflow"),

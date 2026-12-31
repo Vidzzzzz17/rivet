@@ -1,0 +1,23 @@
+# Native immutable UTF-8 text and independent, checked binary slices.
+fn identity[T](value:T):T
+    return value
+end
+fn head(value:str):str
+    requires len(value)>=5
+    ensures len(result)==5
+    return value[0..5]
+end
+let greeting:str=identity[str]("Hello, café")
+say head(greeting)
+say greeting[7..12]
+say len(greeting)
+say greeting[0]
+say str_slice(greeting,7,12)=="café"
+let source=bytes_from(greeting)
+let piece=slice_bytes(&source,7,12)
+say len(piece)
+let target=buffer(7)
+say copy_into(&mut target,1,&piece,0,len(piece))
+for i in 0..len(target)
+    write_byte(target[i])
+end

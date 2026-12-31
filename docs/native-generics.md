@@ -36,7 +36,7 @@ say select[i64,bool](true,true,7,9)
 say sum_pair[i64]([5,6])
 ```
 
-The explicit type arguments can name i64, u8, bool, bytes, a declared enum,
+The explicit type arguments can name i64, u8, bool, bytes, str, a declared enum,
 or a declared record, including one imported from a native module. A fixed
 array annotation such as `[T;2]` is valid when T specializes to a supported
 scalar. Generic calls can pass type parameters to earlier generic functions.

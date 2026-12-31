@@ -82,6 +82,49 @@ static void rv_heap_check(void) {
     if (rv_heap_live != 0) rv_fail("unreleased heap buffer", 1);
 #endif
 }
+/* String descriptors borrow only immutable static literal storage. No heap
+   buffer is ever converted to a borrowed string descriptor. */
+typedef struct { const uint8_t *data; int64_t len; } rv_str;
+static int64_t rv_range(int64_t start, int64_t end, int64_t length, int l) {
+    if (start < 0 || end < start || end > length)
+        rv_fail("slice range out of bounds", l);
+    return end - start;
+}
+static rv_str rv_str_slice(rv_str value, int64_t start, int64_t end, int l) {
+    int64_t count = rv_range(start, end, value.len, l);
+    if ((start < value.len && (value.data[start] & 0xc0u) == 0x80u) ||
+        (end < value.len && (value.data[end] & 0xc0u) == 0x80u))
+        rv_fail("string slice splits UTF-8 code point", l);
+    return (rv_str){value.data + start, count};
+}
+static bool rv_str_equal(rv_str left, rv_str right) {
+    return left.len == right.len &&
+           (left.len == 0 || memcmp(left.data, right.data, (size_t)left.len) == 0);
+}
+static void rv_say_str(rv_str value, int l) {
+    if ((value.len && fwrite(value.data, 1, (size_t)value.len, stdout) != (size_t)value.len) ||
+        fputc('\n', stdout) == EOF)
+        rv_fail("output error", l);
+}
+static rv_buffer rv_bytes_from(rv_str value, int l) {
+    rv_buffer result = rv_allocate(value.len, l);
+    if (value.len) memcpy(result.data, value.data, (size_t)value.len);
+    return result;
+}
+static rv_buffer rv_slice_bytes(const rv_buffer *source, int64_t start, int64_t end, int l) {
+    int64_t count = rv_range(start, end, source->len, l);
+    rv_buffer result = rv_allocate(count, l);
+    if (count) memcpy(result.data, source->data + start, (size_t)count);
+    return result;
+}
+static int64_t rv_copy_into(rv_buffer *dest, int64_t offset, const rv_buffer *source,
+                            int64_t start, int64_t end, int l) {
+    int64_t count = rv_range(start, end, source->len, l);
+    if (offset < 0 || offset > dest->len || count > dest->len - offset)
+        rv_fail("destination slice range out of bounds", l);
+    if (count) memcpy(dest->data + offset, source->data + start, (size_t)count);
+    return count;
+}
 static int rv_argc;
 static char **rv_argv;
 static const char *rv_argument(int64_t index, int l) {
@@ -240,10 +283,10 @@ static int64_t rv_mod(int64_t x, int64_t y, int l) {
 }
 """
 
-_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer"}
-_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer"}
+_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "string": "rv_str"}
+_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "str": "string"}
 _INTRINSICS = {"i64", "u8", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into"}
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus"}
 
 
@@ -282,7 +325,7 @@ def _type_label(typ):
         return typ.name
     if isinstance(typ, tuple):
         return f"[{_type_label(typ[0])}; {typ[1]}]"
-    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes"}[typ]
+    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes", "string": "str"}[typ]
 _ARITH = {"+": "rv_add", "-": "rv_sub", "*": "rv_mul", "%": "rv_mod"}
 
 
@@ -398,7 +441,17 @@ class _Emitter:
                 return self.temp("bool", "true" if e.value else "false")
             if type(e.value) is int and -(1 << 63) <= e.value < (1 << 63):
                 return self.temp("int", f"INT64_C({e.value})")
-            self.err(e, "Native literals must be signed 64-bit integers or booleans")
+            if type(e.value) is str:
+                try:
+                    encoded = e.value.encode("utf-8")
+                except UnicodeError:
+                    self.err(e, "Native strings require valid Unicode")
+                if len(encoded) > 16384:
+                    self.err(e, "Native string literal exceeds 16 KiB UTF-8")
+                # Emit only ASCII hex escapes, independent of C source encoding.
+                literal = "".join(f"\\x{byte:02x}" for byte in encoded)
+                return self.temp("string", f'(rv_str){{(const uint8_t *)"{literal}", INT64_C({len(encoded)})}}')
+            self.err(e, "Native literals require signed 64-bit integers, booleans or plain strings")
         if isinstance(e, a.IdentExpr):
             typ, c = self.lookup(e, e.name)
             if typ == 'buffer':
@@ -409,7 +462,7 @@ class _Emitter:
                 self.err(e, "Native arrays require 1..1024 elements")
             items = [self.expr(item) for item in e.elements]
             item_type = items[0][0]
-            if not isinstance(item_type, str) or any(t != item_type for t, _ in items):
+            if item_type not in ("int", "byte", "bool") or any(t != item_type for t, _ in items):
                 self.err(e, "Native array elements must share one scalar type")
             typ = (item_type, len(items))
             return self.temp(typ, "{{" + ", ".join(v for _, v in items) + "}}")
@@ -428,8 +481,15 @@ class _Emitter:
                     self.lookup(e.target, e.target.name)  # index evaluation may transfer an owner
                     return self.temp("byte", f"{c}.data[rv_index({idx}, {c}.len, {e.span.line})]")
             target = self.expr(e.target)
+            if target[0] == "string":
+                if isinstance(e.index, a.BinaryExpr) and e.index.op == "..":
+                    start = self.need(e.index.left, self.expr(e.index.left), "int")
+                    end = self.need(e.index.right, self.expr(e.index.right), "int")
+                    return self.temp("string", f"rv_str_slice({target[1]}, {start}, {end}, {e.span.line})")
+                idx = self.need(e.index, self.expr(e.index), "int")
+                return self.temp("byte", f"{target[1]}.data[rv_index({idx}, {target[1]}.len, {e.span.line})]")
             if not isinstance(target[0], tuple):
-                self.err(e, "Native indexing requires a fixed array")
+                self.err(e, "Native indexing requires a fixed array, string or owned buffer")
             elem, length = target[0]
             idx = self.need(e.index, self.expr(e.index), "int")
             return self.temp(elem, f"{target[1]}.data[rv_index({idx}, {length}, {e.span.line})]")
@@ -541,7 +601,7 @@ class _Emitter:
     def is_owned_expr(self, e):
         if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr):
             name = e.callee.name
-            return name in ("move", "buffer", "arg_bytes", "read_file") or (
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes") or (
                 name in self.functions and self.functions[name][2] == "buffer")
         return False
 
@@ -559,6 +619,28 @@ class _Emitter:
             helper = "rv_allocate" if name == "buffer" else "rv_arg_bytes"
             self.emit(f"rv_buffer {value} = {helper}({size}, {e.span.line});")
             return value
+        if name == "bytes_from":
+            if len(e.args) != 1:
+                self.err(e, "bytes_from requires one str")
+            value = self.need(e, self.expr(e.args[0]), "string")
+            result = self.fresh()
+            self.emit(f"rv_buffer {result} = rv_bytes_from({value}, {e.span.line});")
+            return result
+        if name == "slice_bytes":
+            if len(e.args) != 3:
+                self.err(e, "slice_bytes requires &source, i64 start, i64 end")
+            loans = []
+            try:
+                src = self.borrow_arg(e.args[0], _RefType("buffer", False), loans)
+                start, end = [self.need(arg, self.expr(arg), "int") for arg in e.args[1:]]
+                result = self.fresh()
+                self.emit(f"rv_buffer {result} = rv_slice_bytes({src}, {start}, {end}, {e.span.line});")
+                return result
+            finally:
+                for loan in reversed(loans):
+                    self.active_loans[loan].pop()
+                    if not self.active_loans[loan]:
+                        del self.active_loans[loan]
         if name == "read_file":
             if len(e.args) != 2:
                 self.err(e, "read_file requires &path and i64 limit")
@@ -592,8 +674,31 @@ class _Emitter:
         return f"&({c})"
 
     def intrinsic(self, e, name):
-        if name in ("buffer", "move", "arg_bytes", "read_file"):
+        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
+        if name == "str_slice":
+            if len(e.args) != 3:
+                self.err(e, "str_slice requires str, i64 start, i64 end")
+            value = self.need(e, self.expr(e.args[0]), "string")
+            start, end = [self.need(arg, self.expr(arg), "int") for arg in e.args[1:]]
+            return self.temp("string", f"rv_str_slice({value}, {start}, {end}, {e.span.line})")
+        if name == "copy_into":
+            if self.contract:
+                self.err(e, "Memory writes are not allowed in native contracts")
+            if len(e.args) != 5:
+                self.err(e, "copy_into requires &mut dest, i64 offset, &src, i64 start, i64 end")
+            loans = []
+            try:
+                dest = self.borrow_arg(e.args[0], _RefType("buffer", True), loans)
+                offset = self.need(e, self.expr(e.args[1]), "int")
+                src = self.borrow_arg(e.args[2], _RefType("buffer", False), loans)
+                start, end = [self.need(arg, self.expr(arg), "int") for arg in e.args[3:]]
+                return self.temp("int", f"rv_copy_into({dest}, {offset}, {src}, {start}, {end}, {e.span.line})")
+            finally:
+                for loan in reversed(loans):
+                    self.active_loans[loan].pop()
+                    if not self.active_loans[loan]:
+                        del self.active_loans[loan]
         if name == "exit_status":
             self.err(e, "exit_status is only a standalone statement in the native entry program")
         if name == "copy_file_new":
@@ -644,8 +749,10 @@ class _Emitter:
         args = [self.expr(arg) for arg in e.args]
         line = e.span.line
         if name == "len":
+            if args[0][0] == "string":
+                return self.temp("int", f"{args[0][1]}.len")
             if not isinstance(args[0][0], tuple):
-                self.err(e, "Native len() requires an array")
+                self.err(e, "Native len() requires an array, buffer or string")
             return self.temp("int", f"INT64_C({args[0][0][1]})")
         if name == "u8":
             if args[0][0] == "byte":
@@ -683,8 +790,11 @@ class _Emitter:
             self.need(node, right, "int")
             return self.temp("int", f"{_ARITH[op]}({x}, {y}, {node.span.line})")
         if op in ("==", "!="):
+            if left[0] == right[0] == "string":
+                guard = "!" if op == "!=" else ""
+                return self.temp("bool", f"{guard}rv_str_equal({x}, {y})")
             if left[0] != right[0] or not isinstance(left[0], (str, _EnumType)):
-                self.err(node, "Native equality requires matching scalar or enum types")
+                self.err(node, "Native equality requires matching scalar, string or enum types")
             return self.temp("bool", f"{x} {op} {y}")
         if op in ("<", "<=", ">", ">="):
             if left[0] == right[0] == "byte":
@@ -836,8 +946,11 @@ class _Emitter:
                 self.emit(f'printf("%u\\n", (unsigned){value});')
             elif typ == "bool":
                 self.emit(f'puts({value} ? "true" : "false");')
+            elif typ == "string":
+                self.uses_output = True
+                self.emit(f"rv_say_str({value}, {s.span.line});")
             else:
-                self.err(s, "Native say requires a scalar")
+                self.err(s, "Native say requires a scalar or string")
         elif isinstance(s, a.ExprStmt):
             e = s.expr
             if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr) and e.callee.name == "exit_status":
@@ -1025,7 +1138,7 @@ class _Emitter:
             if field_type == 'buffer':
                 self.err(field, 'Owned heap buffers cannot be record fields')
             size_bound += (field_type.size_bound if isinstance(field_type, _RecordType)
-                           else 8 * field_type[1] if isinstance(field_type, tuple) else 8)
+                           else 8 * field_type[1] if isinstance(field_type, tuple) else 16 if field_type == "string" else 8)
             if size_bound > 16384:
                 self.err(field, "Native record exceeds the conservative 16 KiB value limit")
             member = f"f{len(fields)}"
