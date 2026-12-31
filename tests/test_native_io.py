@@ -134,17 +134,21 @@ end
 
     def test_invalid_network_inputs_and_refused_connection(self):
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as unavailable,tempfile.TemporaryDirectory() as tmp:
-            unavailable.bind(("127.0.0.1",0)) # no listen: no external service contacted
+            unavailable.bind(("127.0.0.1",0)) # reserve an ephemeral loopback endpoint during compilation
             port=unavailable.getsockname()[1]
             source=INPUTS+f'''let host=bytes_from("localhost")
 say tcp_exchange(&host,80,&req,&mut out,8,50)==NetStatus.InvalidAddress
 say tcp_exchange(&p,0,&req,&mut out,8,50)==NetStatus.InvalidPort
 say tcp_exchange(&p,80,&req,&mut out,-1,50)==NetStatus.InvalidLimit
 say tcp_exchange(&p,80,&req,&mut out,8,0)==NetStatus.InvalidTimeout
-say tcp_exchange(&p,{port},&req,&mut out,8,1000)==NetStatus.ConnectError
+say tcp_exchange(&p,{port},&req,&mut out,8,5000)==NetStatus.ConnectError
 say_utf8(&out)
 '''
-            result=subprocess.run([str(self.compile(source,Path(tmp)))],capture_output=True,timeout=8)
+            exe=self.compile(source,Path(tmp))
+            # A bound, non-listening socket may drop SYNs on Windows; test a
+            # genuinely closed loopback port with time for the OS to report refusal.
+            unavailable.close()
+            result=subprocess.run([str(exe)],capture_output=True,timeout=8)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(result.stdout.splitlines(),[b"true"]*5+[b"keep"])
 
