@@ -73,7 +73,7 @@ class VectorExecutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             result = self.run_source(source, Path(tmp))
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout, b"100\n42\n43\n4951\n7\n0\n4\n")
+            self.assertEqual(result.stdout.replace(b"\r\n",b"\n"), b"100\n42\n43\n4951\n7\n0\n4\n")
 
     def test_copyable_generic_records_and_enum_values(self):
         source = """struct Box[T]
@@ -131,7 +131,7 @@ say growth[0]
         with tempfile.TemporaryDirectory() as tmp:
             r=self.run_source(source,Path(tmp))
             self.assertEqual(r.returncode,0,r.stderr)
-            self.assertEqual(r.stdout,b"0\ntrue\n9999\n0\ntrue\n42\n4097\ntrue\n4096\n0\n")
+            self.assertEqual(r.stdout.replace(b"\r\n",b"\n"),b"0\ntrue\n9999\n0\ntrue\n42\n4097\ntrue\n4096\n0\n")
 
     def test_checked_traps_and_index_revalidation(self):
         cases=[
@@ -177,7 +177,7 @@ say worker(10)
             subprocess.run([CC,"-std=c11","-O2","-DRIVET_TRACK_HEAP",str(c),"-o",str(exe)],check=True,timeout=60)
             p=subprocess.run([str(exe)],capture_output=True,timeout=10)
             self.assertEqual(p.returncode,0,p.stderr)
-            self.assertEqual(p.stdout,b"4\n")
+            self.assertEqual(p.stdout.replace(b"\r\n",b"\n"),b"4\n")
 
     def test_native_module_vector_type_and_scoped_reference(self):
         module="struct Item\nfield value:i64\nend\nfn new():Vec[Item]=vec()\nfn insert(x:&mut Vec[Item],v:i64):i64=push(&mut x,Item(v))\n"
@@ -189,4 +189,4 @@ say worker(10)
             entry.write_text(source,encoding="utf-8")
             result=self.run_source(source,root,filename=str(entry),module_root=root)
             self.assertEqual(result.returncode,0,result.stderr)
-            self.assertEqual(result.stdout,b"42\n")
+            self.assertEqual(result.stdout.replace(b"\r\n",b"\n"),b"42\n")
