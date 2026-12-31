@@ -1,0 +1,16 @@
+# Native Rivet: fixed-width arithmetic, checked contracts, no VM required.
+fn advance(balance, amount)
+    requires balance >= 0 and amount >= 0
+    ensures result == old(balance) + amount
+    balance += amount
+    return balance
+end
+
+let balance = 0
+let i = 0
+while i < 10000
+    balance = advance(balance, i % 10)
+    i += 1
+end
+say balance
+say balance == 45000

@@ -1,0 +1,25 @@
+# Native structured parallel pair with checked recursion and numeric widths.
+fn sum(n:i64):i64
+    requires n>=0
+    if n==0
+        return 0
+    end
+    return n+sum(n-1)
+end
+fn work(n:i64):i64
+    return sum(n)
+end
+fn lane(n:i64):i64
+    return worker_lane()
+end
+let answers=parallel_pair(work,10,work,20)
+say answers[0]
+say answers[1]
+let lanes=parallel_pair(lane,0,lane,0)
+say lanes[0]
+say lanes[1]
+let small:i16=i16(-32768)
+let large:u32=u32(4294967295)
+say i64(small)
+say large-u32(1)
+say idiv(i32(-11),i32(3))

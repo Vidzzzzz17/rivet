@@ -1,0 +1,32 @@
+# Recoverable native file copying. Choose a new destination.
+# Exit code 0: copied; 2: usage; 3: path; 4: limit; 5: input open;
+# 6: read; 7: input too large; 8: output create; 9: write.
+fn report(status: FileStatus): i64
+    match status
+        case FileStatus.Ok
+            return 0
+        case FileStatus.InvalidPath
+            return 3
+        case FileStatus.InvalidLimit
+            return 4
+        case FileStatus.InputOpen
+            return 5
+        case FileStatus.ReadError
+            return 6
+        case FileStatus.TooLarge
+            return 7
+        case FileStatus.OutputCreate
+            return 8
+        case FileStatus.WriteError
+            return 9
+    end
+end
+if arg_count() != 2
+    exit_status(2)
+end
+let input=arg_bytes(0)
+let output=arg_bytes(1)
+let status=copy_file_new(&input,&output,16777216)
+let code=report(status)
+say code
+exit_status(code)

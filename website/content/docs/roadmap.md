@@ -1,0 +1,35 @@
+# Rivet systems-language roadmap
+
+**Goal:** preserve approachable Rivet syntax while building a dependable,
+native, contract-oriented systems language. Performance or safety superiority
+must be measured, not announced. The baseline is the existing v1.1
+interpreter and bytecode VM.
+
+| Stage | Scope | Acceptance gate |
+| --- | --- | --- |
+| Native foundation (experimental) | Checked i64/bool C11 backend, functions, control flow, runtime contracts | Native binary execution; differential tests; overflow and failed contracts trap |
+| Typed value memory (alpha 2) | i64/u8/bool, explicit signatures, fixed scalar arrays, named records, binary stream I/O, checked indexing/bit operations | Typed compile-fail tests, copied records and arrays, all-byte binary filter; written semantics |
+| Rich static semantics (next) | Additional widths beyond i16/u16/i32/u32/i64/u8, dynamic owned string type and borrowed slice views, generic data types and constraints, nested destructuring and owned heap variants | Compile-fail tests, no implicit unsafe conversion |
+| Call-scoped loans (alpha 3) | Shared/exclusive reference parameters, reborrowing; no escape or overlapping mutable loans | Real mutation, shared read, compile-fail alias and escape tests |
+| Scoped owned heap memory (alpha 4) | Runtime-sized zeroed byte buffers, checked indexing, one local owner, lexical cleanup and borrow-only calls | Allocation/drop balance, nested break/continue/return and fault tests |
+| Affine owned buffer transfers (alpha 5) | Explicit move, owned params/returns, conservative branch and loan checks | Compile-fail use-after-move, checked bounds, balanced allocation after calls/branches/loops |
+| Native projects and file I/O (alpha 6) | Static bounded local imports, namespaces, argument bytes and exclusive binary file creation | Cross-file type/owner tests, cycle/path escape rejection, binary-copy/no-overwrite tests |
+| Native enums and recoverable I/O (alpha 7) | Named enum values, exhaustive matches, recoverable bounded file copy and exit status | Cross-module enum dispatch, compile-fail variants, exact byte copy, boundary/errors, no overwrite and heap balance |
+| Native generic functions (alpha 8) | Explicit named type arguments, bounded deduplicated specialization, concrete contract/ownership checks, module linking | Native executable using scalar/record/enum/borrow/owned types, rejected mismatches and leaked/moved buffers, specialization cap |
+| Native UTF-8 and checked slices (alpha 9) | Immutable static strings with byte indexing and code-point-safe slicing, owned binary copies, exclusive bounded memory writes | Exact UTF-8 and NUL bytes, bounds/loan violations rejected, independent buffer copies, heap balance |
+| Native runtime and tooling (alpha 10) | Concrete recursion/forward declarations, checked 16/32-bit integers, structured scalar thread pairs, resizable byte buffers, value payload enums, local project locks, stdio language server, bounded affine proof certificates, C/Rust benchmark harness | Exact CLI and OS lane results, recursive moves, numeric and UTF-8 guards, local snapshot and protocol tests, independent certificate rejection |
+| Memory and effects | General lifetimes, borrowed slices, general threads/atomics/async, FFI and richer capability-aware I/O | Alias/use-after-free compile-fail tests, effect checks, documented unsafe boundary |
+| Verification | Verified source-to-IR lowering, richer proof obligations, memory/concurrency proofs, loop invariants and verified backend | Independent checker; reject invalid certificates; preserve runtime checks unless justified |
+| Native optimizer | SSA IR, optimization passes, debug info, fast incremental builds, portable targets | Differential and randomized tests; reproducible build/runtime benchmarks vs Rust and C |
+| Ecosystem | Registry resolver, larger native standard library, packaged IDE extension, project-wide language analysis, debugger and signed releases | Multi-module builds, reproducible packages, cross-platform fixtures |
+
+The verifier for the dynamic VM is currently advisory; `PROVEN` is a
+local static inference label, not a proof certificate. Cases involving
+dynamic calls, aliases and captured state require deeper analysis.
+The new native backend deliberately does not rely on those reports.
+
+Reference points: [Rust language reference](https://doc.rust-lang.org/reference/)
+and [Rattle research compiler](https://github.com/anthropics/rattle).
+Rivet remains an independent implementation. Rattle's machine-checked
+backend and ownership model are major future engineering work, not features
+already delivered in Rivet.

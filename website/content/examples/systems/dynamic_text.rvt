@@ -1,0 +1,13 @@
+# An owned, dynamically assembled UTF-8 byte buffer. No borrowed heap view.
+let text=bytes_from("Hello")
+let suffix=bytes_from(", दुनिया")
+append_bytes(&mut text,&suffix)
+say is_utf8(&text)
+say_utf8(&text)
+let values=buffer(2)
+values[0]=u8(7)
+resize(&mut values,4)
+say values[0]
+say values[2]
+resize(&mut values,1)
+say len(values)
