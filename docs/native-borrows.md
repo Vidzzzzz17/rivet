@@ -59,3 +59,7 @@ generic lifetimes, general shared-memory concurrency or foreign pointers. Bounde
 
 Try `python -m rivet native-check examples/systems/borrows.rvt` or build
 the example with `python -m rivet build examples/systems/borrows.rvt`.
+
+Alpha 19 extends the native loan checker with [lexical borrowed views](native-views.md),
+which hold a whole-root loan in the declaring block. General interprocedural
+reference values and escaping borrows are still unsupported.
