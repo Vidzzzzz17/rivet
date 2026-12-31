@@ -10,14 +10,14 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
 
-        def run(name, source, data=b""):
+        def run(name, source, data=b"", *, filename="<native>", module_root=None, args=(), cwd=None):
             c = root / (name + ".c")
             executable = root / name
-            c.write_text(emit_c(source), encoding="utf-8")
+            c.write_text(emit_c(source, filename=filename, module_root=module_root), encoding="utf-8")
             subprocess.run(["cc", "-std=c11", "-O1", "-fsanitize=undefined",
                             "-fno-sanitize-recover=all", "-DRIVET_TRACK_HEAP", str(c), "-o", str(executable)],
                            check=True, timeout=120)
-            return subprocess.run([str(executable)], input=data, capture_output=True, timeout=10)
+            return subprocess.run([str(executable), *args], input=data, cwd=cwd, capture_output=True, timeout=10)
 
         cases = [
             ("packet", b"", b"100\n189\n10\n99\n"),
@@ -33,6 +33,20 @@ def main():
             if result.returncode or result.stdout != expected or result.stderr:
                 raise RuntimeError(f"{name}: wrong output or sanitizer error: {result.stderr!r}")
             print(f"{name}: UBSan passed ({len(result.stdout)} output bytes)")
+
+        entry = Path("examples/systems/project/main.rvt").resolve()
+        result = run("project", entry.read_text(encoding="utf-8"),
+                     filename=str(entry), module_root=entry.parent)
+        if result.returncode or result.stdout != b"7\n45\n45\n" or result.stderr:
+            raise RuntimeError(f"native project sanitizer failure: {result.stderr!r}")
+        sample = bytes(range(256)) * 256
+        (root / "source.bin").write_bytes(sample)
+        source = Path("examples/systems/file_copy.rvt").read_text(encoding="utf-8")
+        result = run("copy", source, args=("source.bin", "target.bin"), cwd=root)
+        if (result.returncode or result.stdout != b"65536\n" or result.stderr
+                or (root / "target.bin").read_bytes() != sample):
+            raise RuntimeError(f"file copy sanitizer failure: {result.stderr!r}")
+        print("project and 65,536-byte binary copy: UBSan and heap balance passed")
 
         failures = [
             ("let a = [1,2]\nsay a[-1]\n", b"array index out of bounds"),

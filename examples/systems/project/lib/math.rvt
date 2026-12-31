@@ -1,0 +1,7 @@
+fn sum(data: &bytes): i64
+    let total=0
+    for i in 0..len(data)
+        total+=i64(data[i])
+    end
+    return total
+end

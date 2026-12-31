@@ -8,7 +8,7 @@ and a branch-sensitive static contract checker.
 
 from __future__ import annotations
 
-__version__ = "1.2.0a5"
+__version__ = "1.2.0a6"
 __all__ = ["__version__", "run_source", "compile_source", "check_source"]
 
 from typing import Any, Callable, List, Optional, Tuple

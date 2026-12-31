@@ -265,7 +265,10 @@ class Parser:
             size = self._expect(TokenType.INT, "Expected constant array length")
             self._expect(TokenType.RBRACKET, "Expected ']' after native array type")
             return f"[{item.lexeme};{size.literal}]"
-        return self._expect(TokenType.IDENT, "Expected native type name").lexeme
+        name = self._expect(TokenType.IDENT, "Expected native type name").lexeme
+        if self._match(TokenType.DOT):
+            name += "." + self._expect(TokenType.IDENT, "Expected qualified native type name").lexeme
+        return name
 
     def _parse_let(self) -> LetStmt:
         kw = self._advance()

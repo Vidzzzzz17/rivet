@@ -1,0 +1,10 @@
+# Native binary file copy. It refuses an existing output file.
+# Run: file_copy <input path> <new output path>
+if arg_count() == 2
+    let input_path=arg_bytes(0)
+    let output_path=arg_bytes(1)
+    let data=read_file(&input_path,16777216)
+    say write_file_new(&output_path,&data)
+else
+    say -1
+end

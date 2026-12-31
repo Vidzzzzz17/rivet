@@ -418,12 +418,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_native.add_argument("file", help="Path to the .rvt source file")
     p_native.add_argument("-o", "--out", help="New executable path")
     p_native.add_argument("--cc", help="Installed GCC-compatible compiler executable")
+    p_native.add_argument("--project-root", help="Explicit root allowed for native imports")
 
     p_emit = sub.add_parser("emit-c", help="Print experimental checked C11 output")
     p_emit.add_argument("file", help="Path to the .rvt source file")
+    p_emit.add_argument("--project-root", help="Explicit root allowed for native imports")
 
     p_native_check = sub.add_parser("native-check", help="Type-check native source without building or running it")
     p_native_check.add_argument("file", help="Path to the native .rvt source file")
+    p_native_check.add_argument("--project-root", help="Explicit root allowed for native imports")
 
     p_check = sub.add_parser("check", help="Run static & branch-sensitive contract proofs")
     p_check.add_argument("file", help="Path to the .rvt file")
@@ -490,15 +493,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if source is None:
             return 1
         try:
+            root = Path(args.project_root).resolve() if args.project_root else Path(args.file).resolve().parent
             if args.command == "emit-c":
-                print(emit_c(source, filename=args.file), end="")
+                print(emit_c(source, filename=args.file, module_root=root), end="")
             elif args.command == "native-check":
-                emit_c(source, filename=args.file)
+                emit_c(source, filename=args.file, module_root=root)
                 print(f"OK: {args.file} (native type and subset checks passed)")
             else:
                 suffix = ".exe" if os.name == "nt" else ".native"
                 out = Path(args.out or str(Path(args.file).with_suffix(suffix)))
-                built = build_native(source, out, filename=args.file, compiler=args.cc)
+                built = build_native(source, out, filename=args.file, compiler=args.cc, module_root=root)
                 print(f"Built native executable: {built}")
         except RivetError as exc:
             print(exc.format(), file=sys.stderr)

@@ -1,4 +1,4 @@
-# Native type and value semantics (1.2 alpha 5)
+# Native type and value semantics (1.2 alpha 6)
 
 This document specifies the implemented native subset rather than promises
 about a future full language. The Python-hosted VM and interpreter implement
@@ -73,7 +73,5 @@ Runtime checks are never erased on the strength of advisory VM proof reports.
 There is not yet a proof-certificate checker or formal semantics verified
 against machine instructions.
 
-Binary stream intrinsics operate on stdin/stdout only. There is no filesystem,
-network, process, raw pointer or FFI API in the native subset yet. They return
-an explicit EOF sentinel or checked byte; errors abort. The compiler emits
+Binary stream intrinsics operate on stdin/stdout; native OS intrinsics read command arguments and bounded binary files or exclusively create a new file. No network, process, raw pointer or FFI API is available in the native subset yet. See [native OS capabilities](native-os.md). Errors abort. The compiler emits
 C11 and relies on GCC/Clang and the platform runtime.
