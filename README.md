@@ -1,6 +1,8 @@
-# Rivet v1.2 (development alpha 6)
+# Rivet v1.2 (development alpha 7)
 
 > *"Easier than Python, fastened by proof."*
+
+Rivet by Vidit Sharma · [Canonical repository](https://github.com/Vidzzzzz17/rivet)
 
 Rivet (`.rvt`) is an experimental, zero-runtime-dependency programming language written in Python 3.9+ with an **optimizing bytecode compiler, JSON `.rvtc` bytecode serializer, stack-based VM, disassembler, branch-sensitive contract prover, structs with invariants, module/import system, error handling, formatter, test runner, and built-in standard library**.
 
@@ -20,7 +22,7 @@ Rivet (`.rvt`) is an experimental, zero-runtime-dependency programming language 
 
 Rivet is taking its first step beyond its Python-hosted virtual machine. The
 new backend emits checked C11 with explicit scalar types, value records, fixed arrays,
-checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers, native modules, command-line arguments and binary file I/O, and uses an installed GCC or Clang toolchain to
+checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers, native modules, command-line arguments, binary file I/O, typed enums, exhaustive matching and recoverable file-copy status, and uses an installed GCC or Clang toolchain to
 build a real platform executable. The resulting program does not need Python
 or Rivet installed.
 
@@ -34,10 +36,12 @@ python -m rivet build examples/systems/heap.rvt
 python -m rivet build examples/systems/moves.rvt
 python -m rivet build examples/systems/project/main.rvt
 python -m rivet build examples/systems/file_copy.rvt
+python -m rivet build examples/systems/copy_cli.rvt
 ```
 
 Run `examples/native.native` on Linux or macOS, or `examples/native.exe` on
 Windows. Specify a new output path with `-o`. See [the native compiler guide](docs/native.md)
+[native enum and Windows CLI guide](docs/native-enums.md),
 and [systems-language roadmap](docs/roadmap.md). Native compilation is an
 experimental systems-language subset, not Rust or Rattle parity. Static proof reports are
 advisory and do not replace runtime checks. Run only trusted source and bytecode;

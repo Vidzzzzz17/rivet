@@ -1,4 +1,4 @@
-# Native command-line and file capabilities (alpha 6)
+# Native command-line and file capabilities (alpha 7)
 
 The native compiler can build a binary file copier. The resulting platform
 executable needs no Python or Rivet runtime.
@@ -36,3 +36,5 @@ the running process and are not sandboxed. A program may open files chosen by
 its arguments; the caller is responsible for the paths. There is not yet
 directory traversal, arbitrary file handles, networking, subprocesses,
 asynchronous I/O, foreign pointers or general OS system call access.
+
+For recoverable copy errors and explicit process exit statuses, see [native enums](native-enums.md). The earlier trapping APIs above remain unchanged.

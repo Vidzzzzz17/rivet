@@ -18,6 +18,8 @@ compiler. Rivet never downloads or silently installs one.
 
 ## Implemented native systems subset
 
+- Named, payload-free enums and exhaustive `match` with same-type equality, lexical branch ownership and imported enums. Recoverable `copy_file_new` returns a typed `FileStatus`, and `exit_status` returns a checked native exit code. See [native enums and Windows CLI](native-enums.md).
+
 - Scalars: `i64`, `u8`, `bool`. Explicit parameter, return and local type
   annotations plus inferred locals. Unannotated functions retain i64 parameters
   and return values. No implicit numeric conversion; `u8(x)` checks 0..255 and
