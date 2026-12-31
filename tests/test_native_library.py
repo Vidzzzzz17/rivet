@@ -104,12 +104,12 @@ int main(int argc,char**argv){
     if(descend(100,&out)!=RIVET_ABI_TRAP||out!=144)return 16;
     if(square(8,&out)!=RIVET_ABI_OK||out!=64)return 17;
     if(square(1,NULL)!=RIVET_ABI_INVALID)return 18;
-    uint8_t small=99;
-    if(truth(2,&small)!=RIVET_ABI_INVALID||small!=99)return 19;
-    if(truth(1,&small)!=RIVET_ABI_OK||small!=0)return 20;
-    if(inside(10,&small)!=RIVET_ABI_OK||small!=1)return 21;
-    if(narrow(256,&small)!=RIVET_ABI_TRAP||small!=1)return 22;
-    if(narrow(255,&small)!=RIVET_ABI_OK||small!=255)return 23;
+    uint8_t scalar_output=99;
+    if(truth(2,&scalar_output)!=RIVET_ABI_INVALID||scalar_output!=99)return 19;
+    if(truth(1,&scalar_output)!=RIVET_ABI_OK||scalar_output!=0)return 20;
+    if(inside(10,&scalar_output)!=RIVET_ABI_OK||scalar_output!=1)return 21;
+    if(narrow(256,&scalar_output)!=RIVET_ABI_TRAP||scalar_output!=1)return 22;
+    if(narrow(255,&scalar_output)!=RIVET_ABI_OK||scalar_output!=255)return 23;
     CLOSE_LIB(lib);puts("native ABI host passed");return 0;
 }
 ''',encoding="utf-8")
