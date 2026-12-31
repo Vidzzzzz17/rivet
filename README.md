@@ -1,4 +1,4 @@
-# Rivet v1.2 (development alpha 14)
+# Rivet v1.2 (development alpha 15)
 
 > *"Easier than Python, fastened by proof."*
 
@@ -68,6 +68,16 @@ say square(12)
 
 No explicit return or end is needed for named single-expression functions. Both the interpreter/VM and native compiler understand this syntax; the native compiler still checks types. Use normal block functions for contracts and multiple statements.
 
+## Native growable vectors
+
+```rivet
+let scores:Vec[i64]=vec()
+push(&mut scores,42)
+say scores[0]
+```
+
+Owned, typed collections with checked indexing, amortized growth and explicit moves. [Native vectors](docs/native-vectors.md) explains the limits and contracts.
+
 ## Systems tooling
 
 - [Locked local projects](docs/native-projects.md): `init/check/status/lock/verify/build` with starter templates, exact source hashes and a locked snapshot.
@@ -91,7 +101,7 @@ python -m rivet.project --root myapp build
 The two-file starter prints `42`. On Windows, run
 `.\myapp\build\myapp.exe`. Create a new directory; existing projects are
 never overwritten by `init`. A lock made by a previous compiler version
-needs explicit review and `lock --update` before building with Alpha 14.
+needs explicit review and `lock --update` before building with Alpha 15.
 
 ## Quick Start
 
