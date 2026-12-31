@@ -1,4 +1,4 @@
-# Rivet v1.2 (development alpha 16)
+# Rivet v1.2 (development alpha 17)
 
 > *"Easier than Python, fastened by proof."*
 
@@ -111,7 +111,11 @@ python -m rivet.project --root myapp build
 The two-file starter prints `42`. On Windows, run
 `.\myapp\build\myapp.exe`. Create a new directory; existing projects are
 never overwritten by `init`. A lock made by a previous compiler version
-needs explicit review and `lock --update` before building with Alpha 16.
+needs explicit review and `lock --update` before building with Alpha 17.
+
+## Correct cleanup on control-flow exits
+
+The VM now executes nested `finally` blocks when breaking, continuing, returning or throwing. Ordinary loops retain direct jump instructions. [Control-flow semantics](docs/vm-unwinding.md) explains the repair and bytecode format change. Recompile older `.rvtc` files from source.
 
 ## Quick Start
 

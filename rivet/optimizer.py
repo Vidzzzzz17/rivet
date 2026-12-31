@@ -66,6 +66,8 @@ def _collect_jump_targets(instructions: List[Instruction]) -> Set[int]:
     for ins in instructions:
         if ins.op in _JUMP_OPS and isinstance(ins.arg, int):
             targets.add(ins.arg)
+        elif ins.op == OpCode.UNWIND_JUMP and isinstance(ins.arg, tuple):
+            targets.add(ins.arg[0])
         elif ins.op == OpCode.SETUP_TRY and isinstance(ins.arg, tuple):
             catch_ip, finally_ip, _ = ins.arg
             if catch_ip >= 0:
@@ -169,6 +171,9 @@ def _peephole_pass(code: CodeObject) -> bool:
     for ins in new_ins:
         if ins.op in _JUMP_OPS and isinstance(ins.arg, int):
             remapped.append(Instruction(ins.op, ip_map.get(ins.arg, ins.arg), ins.span))
+        elif ins.op == OpCode.UNWIND_JUMP and isinstance(ins.arg, tuple):
+            target, *depths = ins.arg
+            remapped.append(Instruction(ins.op, (ip_map.get(target, target), *depths), ins.span))
         elif ins.op == OpCode.SETUP_TRY and isinstance(ins.arg, tuple):
             catch_ip, finally_ip, catch_var = ins.arg
             new_c = ip_map.get(catch_ip, catch_ip) if catch_ip >= 0 else -1

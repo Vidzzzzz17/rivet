@@ -50,7 +50,7 @@ from .bytecode import (
     Instruction,
     OpCode,
 )
-from .errors import SourceSpan
+from .errors import SourceSpan, StaticCheckError
 
 
 @dataclass
@@ -60,6 +60,7 @@ class _LoopCtx:
     break_jumps: List[int] = field(default_factory=list)
     scope_depth: int = 0
     try_depth: int = 0
+    finally_depth: int = 0
 
 
 def _collect_idents(expr: Expr, seen: List[str]) -> None:
@@ -105,6 +106,8 @@ class Compiler:
         self._loops: List[_LoopCtx] = []
         self._scope_depth = 0
         self._try_depth = 0
+        self._finally_depth = 0
+        self._function_body = False
         self._active_old_exprs: Optional[List[Tuple[str, CodeObject]]] = None
 
     def compile_program(self, program: Program) -> CodeObject:
@@ -144,6 +147,7 @@ class Compiler:
     ) -> CodeObject:
         sub = Compiler(source=self.source, filename=self.filename)
         sub.code.name = name
+        sub._function_body = True
 
         compiled_params: List[CompiledParam] = []
         for p in params:
@@ -193,7 +197,18 @@ class Compiler:
         if target is None:
             target = len(self.code.instructions)
         ins = self.code.instructions[idx]
-        self.code.instructions[idx] = Instruction(op=ins.op, arg=target, span=ins.span)
+        arg = (target, *ins.arg[1:]) if ins.op == OpCode.UNWIND_JUMP else target
+        self.code.instructions[idx] = Instruction(op=ins.op, arg=arg, span=ins.span)
+
+    def _emit_loop_jump(self, loop: _LoopCtx, target: int, span: SourceSpan) -> int:
+        # Normal hot loops keep their direct jump. Crossing a try or an
+        # executing finally needs a structured completion, not POP_TRY.
+        if self._try_depth != loop.try_depth or self._finally_depth != loop.finally_depth:
+            return self._emit(OpCode.UNWIND_JUMP,
+                              (target, loop.scope_depth, loop.try_depth, loop.finally_depth), span)
+        for _ in range(self._scope_depth - loop.scope_depth):
+            self._emit(OpCode.POP_SCOPE, None, span)
+        return self._emit(OpCode.JUMP, target, span)
 
     def _add_const(self, val: Any) -> int:
         # Only deduplicate simple immutable primitives (not CodeObject / bool vs int).
@@ -293,6 +308,8 @@ class Compiler:
             return
 
         if isinstance(stmt, ReturnStmt):
+            if not self._function_body:
+                raise StaticCheckError("`return` used outside of a function", span=stmt.span, source=self.source)
             if stmt.value is not None:
                 self._emit_expr(stmt.value)
             else:
@@ -307,30 +324,18 @@ class Compiler:
 
         if isinstance(stmt, BreakStmt):
             if not self._loops:
-                self._emit(OpCode.THROW, None, stmt.span)
-                return
+                raise StaticCheckError("`break` used outside of a loop", span=stmt.span, source=self.source)
             loop = self._loops[-1]
-            # Unwind scopes/tries inside the loop before jumping out.
-            for _ in range(self._try_depth - loop.try_depth):
-                self._emit(OpCode.POP_TRY, None, stmt.span)
-            for _ in range(self._scope_depth - loop.scope_depth):
-                self._emit(OpCode.POP_SCOPE, None, stmt.span)
-            j = self._emit(OpCode.JUMP, 0, stmt.span)
+            j = self._emit_loop_jump(loop, 0, stmt.span)
             loop.break_jumps.append(j)
             return
 
         if isinstance(stmt, ContinueStmt):
             if not self._loops:
-                return
+                raise StaticCheckError("`continue` used outside of a loop", span=stmt.span, source=self.source)
             loop = self._loops[-1]
-            for _ in range(self._try_depth - loop.try_depth):
-                self._emit(OpCode.POP_TRY, None, stmt.span)
-            for _ in range(self._scope_depth - loop.scope_depth):
-                self._emit(OpCode.POP_SCOPE, None, stmt.span)
-            if loop.continue_target is not None:
-                self._emit(OpCode.JUMP, loop.continue_target, stmt.span)
-            else:
-                j = self._emit(OpCode.JUMP, 0, stmt.span)
+            j = self._emit_loop_jump(loop, loop.continue_target or 0, stmt.span)
+            if loop.continue_target is None:
                 loop.continue_jumps.append(j)
             return
 
@@ -354,6 +359,7 @@ class Compiler:
                 continue_target=loop_start,
                 scope_depth=self._scope_depth,
                 try_depth=self._try_depth,
+                finally_depth=self._finally_depth,
             )
             self._loops.append(ctx)
             self._emit_expr(stmt.condition)
@@ -375,6 +381,7 @@ class Compiler:
                 continue_target=loop_start,
                 scope_depth=self._scope_depth,
                 try_depth=self._try_depth,
+                finally_depth=self._finally_depth,
             )
             self._loops.append(ctx)
             self._emit(OpCode.PUSH_SCOPE, None, stmt.span)
@@ -440,7 +447,9 @@ class Compiler:
                         span=stmt.span,
                     )
                 self._emit(OpCode.BEGIN_FINALLY, None, stmt.span)
+                self._finally_depth += 1
                 self._emit_block(stmt.finally_body, stmt.span)
+                self._finally_depth -= 1
                 self._emit(OpCode.END_FINALLY, None, stmt.span)
             else:
                 self._patch(skip_to_end)

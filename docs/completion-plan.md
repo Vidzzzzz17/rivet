@@ -20,6 +20,6 @@ Windows, Linux and macOS; local-only results are clearly marked.
 
 Current builds are experimental alpha releases. Alpha 12 adds actual bounded
 TCP and recoverable file I/O; Alpha 13 develops checked scalar ABI exports,
-expression functions and explicit, measured optimization modes. Alpha 14 adds nominal, compile-time-specialized generic value records and enums, including nesting and module namespaces. Alpha 15 adds uniquely owned growable vectors of copyable native types, checked borrowing and geometric allocation. Alpha 16 adds checked zero-copy range reductions, fills and range copies, and safe narrowed arithmetic lowering. Nested ownership and general lifetimes remain open. Remaining
+expression functions and explicit, measured optimization modes. Alpha 14 adds nominal, compile-time-specialized generic value records and enums, including nesting and module namespaces. Alpha 15 adds uniquely owned growable vectors of copyable native types, checked borrowing and geometric allocation. Alpha 16 adds checked zero-copy range reductions, fills and range copies, and safe narrowed arithmetic lowering. Alpha 17 repairs the VM's nested cleanup, loop exits and return/exception completion handling; old compiled bytecode requires recompilation. Nested ownership and general lifetimes remain open. Remaining
 features are not claimed as working until they meet their gates. No benchmark
 of a single workload establishes general superiority to Rust, C or Rattle.
