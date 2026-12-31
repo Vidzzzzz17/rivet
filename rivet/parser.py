@@ -586,7 +586,7 @@ class Parser:
                 if not self._match(TokenType.COMMA):
                     break
             self._expect(TokenType.RBRACKET, "Expected ']' after generic parameters")
-        params, contracts, body, return_type = self._parse_fn_tail(kw.span)
+        params, contracts, body, return_type = self._parse_fn_tail(kw.span, allow_expression_body=True)
         self._consume_stmt_end()
         return FnStmt(
             name=name_tok.lexeme,
@@ -599,7 +599,7 @@ class Parser:
         )
 
     def _parse_fn_tail(
-        self, start_span: SourceSpan
+        self, start_span: SourceSpan, *, allow_expression_body: bool = False
     ) -> Tuple[List[Param], List[ContractClause], List[Stmt], Optional[str]]:
         self._expect(TokenType.LPAREN, "Expected `(` after function name/header")
         params: List[Param] = []
@@ -656,6 +656,9 @@ class Parser:
 
         self._expect(TokenType.RPAREN, "Expected `)` after parameter list")
         return_type = self._parse_native_type() if self.native_types and self._match(TokenType.COLON) else None
+        if allow_expression_body and self._match(TokenType.EQUAL):
+            value = self._parse_expr()
+            return params, [], [ReturnStmt(value=value, span=value.span)], return_type
         self._skip_separators()
 
         contracts: List[ContractClause] = []

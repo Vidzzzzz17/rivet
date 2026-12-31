@@ -1,0 +1,16 @@
+# Pure, checked functions for a C-compatible shared library.
+fn square(x:i64):i64
+    requires x>=0
+    return x*x
+end
+fn divide(a:i64,b:i64):i64
+    requires b!=0
+    return idiv(a,b)
+end
+fn in_range(x:i64,low:i64,high:i64):bool
+    requires low<=high
+    return low<=x and x<=high
+end
+fn narrow(x:i64):u8
+    return u8(x)
+end
