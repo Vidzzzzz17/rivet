@@ -1,8 +1,8 @@
-# Native enums and recoverable errors (alpha 7)
+# Native enums and recoverable errors (alpha 10)
 
-Native enums are named, copyable types with 1–64 distinct, payload-free variants.
+Native enums are named, copyable types with 1–64 distinct variants. Variants may be payload-free or carry one explicitly typed copyable value.
 They can be stored in record fields, passed to and returned from functions,
-borrowed, assigned and compared for equality with the same enum type. They
+borrowed, assigned and compared for equality with the same enum type. Payload-free enum equality is supported; payload-bearing enums use pattern matching, not structural equality. They
 cannot be cast to integers or constructed from arbitrary numbers.
 
 ```rivet
@@ -32,9 +32,43 @@ enclosing loop. Enums and records must precede functions and executable
 statements. Enums can be imported through existing native module syntax.
 
 This is a native-only feature: the legacy VM and interpreter do not implement
-enums or match. Payloads, destructuring, generic sum types and persistent
-references remain future work. Exhaustiveness is a static compiler check, not
+enums or match. Generic sum data type declarations, recursive layouts, owned
+heap payloads, persistent references and nested destructuring remain future work. Exhaustiveness is a static compiler check, not
 a formal proof of the generated C or machine code.
+
+## Value-carrying variants
+
+```rivet
+enum Outcome
+    Ok(i64)
+    Error(str)
+    Missing
+end
+
+fn value(item:Outcome):i64
+    match item
+        case Outcome.Ok(number)
+            return number
+        case Outcome.Error(_)
+            return -1
+        case Outcome.Missing
+            return 0
+    end
+end
+say value(Outcome.Ok(42))
+```
+
+A payload constructor requires exactly the declared type. A payload arm
+binds its copyable value to a fresh lexical name, or uses `_` to discard it.
+The emitter checks the tag before accessing the active union member.
+Previously declared value records, enums, scalar arrays and static strings
+can be payloads. Heap buffers and references cannot be payloads yet; recursive
+layouts are forbidden and values are bounded conservatively to 16 KiB.
+A matching arm is required for every variant, regardless of whether its
+payload is used. Payload values can be returned, copied in records,
+imported and passed to generic functions. Multiple or nested patterns,
+arbitrary guards, generic data type declarations and structural comparison
+are not implemented.
 
 ## Recoverable file copy
 

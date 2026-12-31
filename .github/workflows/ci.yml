@@ -33,6 +33,9 @@ jobs:
       - name: Verify native memory and arithmetic with UBSan
         if: matrix.os == 'ubuntu-latest'
         run: PYTHONPATH=. python tests/native_sanitizers.py
+      - name: Compare native checksum with C and available Rust
+        if: matrix.os == 'ubuntu-latest'
+        run: python -m benchmarks.compare --size 1048576 --runs 3
       - name: Install command
         run: python -m pip install .
       - name: Verify installed command
@@ -41,3 +44,11 @@ jobs:
         run: rivet build examples/native.rvt -o native-example.exe
       - name: Run native binary
         run: python -c "import subprocess, pathlib; p=subprocess.run([str(pathlib.Path('native-example.exe').resolve())],check=True,capture_output=True,text=True); assert p.stdout.splitlines()==['45000','true'], p.stdout; print(p.stdout)"
+      - name: Package checksummed preview
+        run: python -m scripts.package_preview --output dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rivet-native-preview-${{ matrix.os }}-py${{ matrix.python }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

@@ -152,6 +152,12 @@ class _Linker:
                 return tuple(rewrite(x) for x in node)
             if not isinstance(node, (a.Node, a.Param, a.ContractClause, a.NativeField)):
                 return node
+            if isinstance(node, a.MatchStmt):
+                for pattern, _ in node.arms:
+                    if isinstance(pattern, a.CallExpr):
+                        for arg in pattern.args:
+                            if isinstance(arg, a.IdentExpr) and (arg.name in symbols or arg.name in namespaces):
+                                self.fail(arg, f"Native pattern binding cannot shadow module symbol {arg.name!r}")
             if isinstance(node, a.FnStmt):
                 for param in node.type_params:
                     if param in symbols or param in namespaces or param in self.reserved:
@@ -188,12 +194,22 @@ class _Linker:
                     callee = a.IdentExpr(qualified(callee, callee.target.name, callee.name), callee.span)
                 else:
                     callee = rewrite(callee)
+                if isinstance(callee, a.IdentExpr) and callee.name == "parallel_pair" and len(node.args) == 4:
+                    operands = []
+                    for index, arg in enumerate(node.args):
+                        if index in (0, 2) and isinstance(arg, a.IdentExpr) and arg.name in symbols:
+                            operands.append(replace(arg, name=symbols[arg.name]))
+                        else:
+                            operands.append(rewrite(arg))
+                    return replace(node, callee=callee, args=operands)
                 return replace(node, callee=callee, args=rewrite(node.args))
             changes = {}
             for field in fields(node):
                 value = getattr(node, field.name)
                 if field.name in ("type_annotation", "return_type"):
                     changes[field.name] = annotation(node, value)
+                elif field.name == "payload_annotations" and isinstance(node, a.EnumStmt):
+                    changes[field.name] = [annotation(node, typ) for typ in value]
                 elif field.name == "name" and isinstance(node, (a.FnStmt, a.StructStmt, a.EnumStmt)):
                     changes[field.name] = exports.get(value, value)
                 elif field.name != "span":

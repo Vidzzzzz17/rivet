@@ -20,7 +20,7 @@ class NativeTypeTests(unittest.TestCase):
             "say 9223372036854775808\n", "let n = 1\nn = true\n",
             "if 1\n say 1\nend\n", "say true + 1\n",
             "say unknown\n", "say missing(1)\n", "break\n",
-            "fn rec(x)\n return rec(x)\nend\n",
+            "fn rec(x)\n return missing(x)\nend\n",
             "fn f(x)\n if x > 0\n return x\n end\nend\n",
             'import "fs"\n',
             "fn f(x)\n ensures old(result) == 0\n return x\nend\n",

@@ -62,7 +62,7 @@ file API, whose printable ASCII path restriction still applies.
 
 This is a native-only, statically backed string type; no dynamic string
 concatenation, interpolation, grapheme iteration, arbitrary bytes-to-string
-conversion or persistent borrowed buffer slices are supported yet. The
+conversion or persistent borrowed buffer slices are supported yet. Alpha 10 provides resizable owned bytes with UTF-8 validation and printing, as described in [native-runtime.md](native-runtime.md). The
 legacy VM/interpreter retain their earlier dynamic string semantics. Runtime
 and static checks remain in place; the compiler and binary are not formally
 verified.

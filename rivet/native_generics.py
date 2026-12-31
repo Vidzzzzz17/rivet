@@ -20,7 +20,7 @@ class _Specializer:
         self.program = program
         self.sources = sources
         self.reserved = reserved
-        self.types = {"i64", "u8", "bool", "bytes", "str", "FileStatus"}
+        self.types = {"i64", "u8", "bool", "bytes", "str", "FileStatus", "i16", "u16", "i32", "u32"}
         self.templates = {}
         self.declared = set()
         self.instances = {}
@@ -99,6 +99,12 @@ class _Specializer:
             return tuple(rw(x) for x in node)
         if not isinstance(node, (a.Node, a.Param, a.ContractClause, a.NativeField)):
             return node
+        if isinstance(node, a.MatchStmt):
+            for pattern, _ in node.arms:
+                if isinstance(pattern, a.CallExpr):
+                    for arg in pattern.args:
+                        if isinstance(arg, a.IdentExpr) and (arg.name in self.generic_names or arg.name in substitutions):
+                            self.fail(arg, f"Native pattern binding cannot shadow generic symbol {arg.name!r}")
         if isinstance(node, (a.Param, a.LetStmt, a.ForStmt)):
             name = node.var_name if isinstance(node, a.ForStmt) else node.name
             if name in self.generic_names or name in substitutions:
@@ -148,7 +154,7 @@ class _Specializer:
                 return known_type(origin, target)
             if typ.startswith("["):
                 item, count = typ[1:-1].split(";")
-                if not 1 <= int(count) <= 1024 or item not in set(params) | {"i64", "u8", "bool"}:
+                if not 1 <= int(count) <= 1024 or item not in set(params) | {"i64", "u8", "bool", "i16", "u16", "i32", "u32"}:
                     self.fail(origin, "Invalid generic fixed array annotation")
                 return
             if typ not in set(params) | self.types:
@@ -193,7 +199,7 @@ class _Specializer:
                         self.validate_template(stmt)
                         self.templates[stmt.name] = (stmt, visible_templates, functions)
                     else:
-                        self.output.append(self.rewrite(stmt, {}, visible_templates, functions))
+                        self.output.append(self.rewrite(stmt, {}, visible_templates, frozenset(self.function_names - self.generic_names)))
                 self.declared.add(stmt.name)
             else:
                 phase = 2

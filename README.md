@@ -1,4 +1,4 @@
-# Rivet v1.2 (development alpha 9)
+# Rivet v1.2 (development alpha 10)
 
 > *"Easier than Python, fastened by proof."*
 
@@ -22,7 +22,7 @@ Rivet (`.rvt`) is an experimental, zero-runtime-dependency programming language 
 
 Rivet is taking its first step beyond its Python-hosted virtual machine. The
 new backend emits checked C11 with explicit scalar types, value records, fixed arrays,
-checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers, native modules, command-line arguments, binary file I/O, typed enums, exhaustive matching, recoverable file-copy status, statically specialized generic functions, immutable UTF-8 strings and checked binary slicing, and uses an installed GCC or Clang toolchain to
+checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers, native modules, command-line arguments, binary file I/O, typed enums with value payloads, exhaustive pattern binding, recoverable file-copy status, statically specialized generic functions, immutable UTF-8 strings, checked binary slicing, bounded recursion, additional integer widths, resizable owned memory and structured native thread pairs, and uses an installed GCC or Clang toolchain to
 build a real platform executable. The resulting program does not need Python
 or Rivet installed.
 
@@ -39,6 +39,9 @@ python -m rivet build examples/systems/file_copy.rvt
 python -m rivet build examples/systems/copy_cli.rvt
 python -m rivet build examples/systems/generics.rvt
 python -m rivet build examples/systems/strings.rvt
+python -m rivet build examples/systems/parallel.rvt
+python -m rivet build examples/systems/dynamic_text.rvt
+python -m rivet build examples/systems/payloads.rvt
 ```
 
 Run `examples/native.native` on Linux or macOS, or `examples/native.exe` on
@@ -46,10 +49,19 @@ Windows. Specify a new output path with `-o`. See [the native compiler guide](do
 [native enum and Windows CLI guide](docs/native-enums.md),
 [native generics](docs/native-generics.md),
 [native strings and slices](docs/native-strings.md),
+[native systems runtime](docs/native-runtime.md),
 and [systems-language roadmap](docs/roadmap.md). Native compilation is an
 experimental systems-language subset, not Rust or Rattle parity. Static proof reports are
 advisory and do not replace runtime checks. Run only trusted source and bytecode;
 the VM's standard library can access the filesystem and network.
+
+## Systems tooling
+
+- [Locked local projects](docs/native-projects.md): `python -m rivet.project lock/verify/build` with exact source hashes and a locked snapshot.
+- [Language server](docs/language-server.md): `python -m rivet.lsp` for stdio LSP diagnostics and declaration symbols.
+- [Independent affine proof certificates](docs/proof-certificates.md): `python -m rivet.proof_certificate prove/check` over explicit bounded IR, not the compiled machine code.
+- [Unsigned preview packages](docs/native-runtime.md#preview-distribution): compiler wheel, native demo executables and SHA-256 manifests.
+- [Native benchmark](docs/native-runtime.md#benchmark): `python -m benchmarks.compare` compares a single checksum workload against C and Rust if installed; no broad performance claim.
 
 ## Quick Start
 

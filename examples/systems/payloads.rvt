@@ -1,0 +1,38 @@
+# Value-carrying enums with exhaustive pattern binding.
+struct Header
+    field size: i64
+end
+enum Result
+    Ok(Header)
+    Error(str)
+    Missing
+end
+fn parse(length:i64):Result
+    if length<0
+        return Result.Error("negative length")
+    elif length==0
+        return Result.Missing
+    end
+    return Result.Ok(Header(length))
+end
+fn report(value:Result):i64
+    match value
+        case Result.Ok(header)
+            return header.size
+        case Result.Error(_)
+            return -1
+        case Result.Missing
+            return 0
+    end
+end
+say report(parse(42))
+say report(parse(-1))
+say report(parse(0))
+match parse(-5)
+case Result.Ok(header)
+    say header.size
+case Result.Error(message)
+    say message
+case Result.Missing
+    say 0
+end

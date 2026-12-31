@@ -1,0 +1,297 @@
+"""Manifest-driven, offline native Rivet project builds.
+
+The manifest explicitly enumerates every allowed source. A lock pins exact
+source bytes and compiler version. The native compiler only reads a private
+snapshot, rather than resolving imports again in the original project.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+from typing import Dict, Sequence
+
+from . import __version__
+from .errors import RivetError
+from .native import build_native, emit_c
+
+MANIFEST = "rivet.json"
+LOCK = "rivet.lock"
+MAX_METADATA = 64 * 1024
+MAX_FILES = 64
+MAX_SOURCE = 1024 * 1024
+MAX_TOTAL = 8 * 1024 * 1024
+_COMPONENT = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[A-Za-z0-9.-]+)?$")
+_RESERVED_WINDOWS = {"CON", "PRN", "AUX", "NUL"} | {
+    f"{prefix}{n}" for prefix in ("COM", "LPT") for n in range(1, 10)
+}
+
+
+class ProjectError(RivetError):
+    kind = "ProjectError"
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _path(value: object) -> str:
+    """Accept a small portable subset of project-relative pathnames."""
+    if not isinstance(value, str) or not value or len(value) > 512:
+        raise ProjectError("Expected a portable project-relative path")
+    parts = value.split("/")
+    if any(
+        not _COMPONENT.fullmatch(part)
+        or part in {".", ".."}
+        or part.endswith(".")
+        or part.split(".")[0].upper() in _RESERVED_WINDOWS
+        for part in parts
+    ):
+        raise ProjectError(f"Invalid project-relative path: {value!r}")
+    return value
+
+
+def _is_link(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    # Junctions and other Windows reparse points must not redirect a build.
+    try:
+        attrs = getattr(path.lstat(), "st_file_attributes", 0)
+    except FileNotFoundError:
+        return False
+    return bool(attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
+def _inside(root: Path, relative: str) -> Path:
+    path = root
+    for part in _path(relative).split("/"):
+        path = path / part
+        if _is_link(path):
+            raise ProjectError(f"Links and reparse points are not allowed: {relative!r}")
+    try:
+        path.resolve().relative_to(root)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise ProjectError(f"Path escapes project: {relative!r}") from exc
+    return path
+
+
+def _read(root: Path, relative: str, limit: int) -> bytes:
+    path = _inside(root, relative)
+    if not path.is_file():
+        raise ProjectError(f"Expected a regular file: {relative!r}")
+    # O_NOFOLLOW protects the final component where the platform provides it.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ProjectError(f"Expected a regular file: {relative!r}")
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ProjectError(f"File exceeds project size limit: {relative!r}")
+    return data
+
+
+def _decode(data: bytes) -> dict:
+    def pairs(items):
+        obj = {}
+        for key, value in items:
+            if key in obj:
+                raise ProjectError(f"Duplicate manifest key: {key!r}")
+            obj[key] = value
+        return obj
+
+    try:
+        parsed = json.loads(data.decode("utf-8"), object_pairs_hook=pairs)
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise ProjectError("Manifest must be valid UTF-8 JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ProjectError("Manifest must be a JSON object")
+    return parsed
+
+
+def _root(path: Path) -> Path:
+    result = Path(path).resolve(strict=True)
+    if not result.is_dir():
+        raise ProjectError("Project root must be an existing directory")
+    return result
+
+
+def _manifest(root: Path):
+    raw = _read(root, MANIFEST, MAX_METADATA)
+    doc = _decode(raw)
+    if set(doc) != {"schema", "name", "version", "entry", "sources", "output"}:
+        raise ProjectError("Manifest requires exactly schema, name, version, entry, sources and output")
+    if type(doc["schema"]) is not int or doc["schema"] != 1:
+        raise ProjectError("Unsupported manifest schema")
+    name, version = doc["name"], doc["version"]
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise ProjectError("Invalid project name")
+    if not isinstance(version, str) or len(version) > 64 or not _VERSION.fullmatch(version):
+        raise ProjectError("Version must use major.minor.patch with optional prerelease")
+    entry = _path(doc["entry"])
+    source_list = doc["sources"]
+    if not isinstance(source_list, list) or not 1 <= len(source_list) <= MAX_FILES:
+        raise ProjectError("Manifest requires 1..64 explicit source files")
+    sources = [_path(item) for item in source_list]
+    if any(not item.endswith(".rvt") for item in sources):
+        raise ProjectError("Source files must have .rvt extension")
+    if len({item.lower() for item in sources}) != len(sources):
+        raise ProjectError("Duplicate or case-colliding source paths")
+    # Avoid directory case collisions on case-insensitive filesystems.
+    prefixes = {}
+    for item in sources:
+        parts = item.split("/")
+        if parts[0].lower() == "build":
+            raise ProjectError("Sources may not be stored in the build directory")
+        for i in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:i])
+            previous = prefixes.setdefault(prefix.lower(), prefix)
+            if previous != prefix:
+                raise ProjectError("Case-colliding source directories")
+    if entry not in sources:
+        raise ProjectError("Entry must be an explicitly listed source")
+    output = _path(doc["output"])
+    if len(output.split("/")) != 2 or not output.startswith("build/"):
+        raise ProjectError("Output must be one file directly inside build/")
+    # Avoid writing source files or metadata through an output alias.
+    if output.lower().endswith((".rvt", ".json", ".lock")):
+        raise ProjectError("Output may not use a source or metadata extension")
+    return raw, doc, sorted(sources)
+
+
+def _collect(root: Path):
+    raw, doc, names = _manifest(root)
+    files: Dict[str, bytes] = {}
+    total = 0
+    for name in names:
+        data = _read(root, name, MAX_SOURCE)
+        total += len(data)
+        if total > MAX_TOTAL:
+            raise ProjectError("Project sources exceed 8 MiB")
+        try:
+            data.decode("utf-8")
+        except UnicodeError as exc:
+            raise ProjectError(f"Source is not valid UTF-8: {name!r}") from exc
+        files[name] = data
+    lock = {
+        "schema": 1,
+        "rivet": __version__,
+        "manifest_sha256": _sha(raw),
+        "sources": [
+            {"path": name, "sha256": _sha(files[name]), "size": len(files[name])}
+            for name in names
+        ],
+    }
+    encoded = (json.dumps(lock, sort_keys=True, indent=2, ensure_ascii=True) + "\n").encode("utf-8")
+    return doc, files, encoded
+
+
+@contextmanager
+def _snapshot(files: Dict[str, bytes]):
+    with tempfile.TemporaryDirectory(prefix="rivet-project-") as tmp:
+        root = Path(tmp)
+        for name, data in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        yield root
+
+
+def _check_lock(root: Path, expected: bytes) -> None:
+    if not (root / LOCK).exists() and not _is_link(root / LOCK):
+        raise ProjectError("No rivet.lock; run the lock command first")
+    if _read(root, LOCK, MAX_METADATA) != expected:
+        raise ProjectError("Project lock is stale or invalid; review sources and run lock --update")
+
+
+def lock_project(path: Path, update: bool = False) -> Path:
+    root = _root(path)
+    doc, files, encoded = _collect(root)
+    # A lock must be usable: imports can only resolve to listed files.
+    with _snapshot(files) as snapshot:
+        emit_c(files[doc["entry"]].decode("utf-8"),
+               filename=str(snapshot / doc["entry"]), module_root=snapshot)
+    dest = _inside(root, LOCK)
+    existing = dest.exists()
+    if existing:
+        if _read(root, LOCK, MAX_METADATA) == encoded:
+            return dest
+        if not update:
+            raise ProjectError("Project lock differs; use lock --update after reviewing changes")
+    with tempfile.TemporaryDirectory(prefix=".rivet-lock-", dir=root) as tmp:
+        staged = Path(tmp) / LOCK
+        staged.write_bytes(encoded)
+        if existing:
+            # Explicit refresh only; refuse links again before replacement.
+            _inside(root, LOCK)
+            os.replace(staged, dest)
+        else:
+            # Exclusive publication does not clobber a newly created lock.
+            os.link(staged, dest)
+    return dest
+
+
+def verify_project(path: Path) -> None:
+    root = _root(path)
+    doc, files, encoded = _collect(root)
+    _check_lock(root, encoded)
+    with _snapshot(files) as snapshot:
+        emit_c(files[doc["entry"]].decode("utf-8"),
+               filename=str(snapshot / doc["entry"]), module_root=snapshot)
+
+
+def build_project(path: Path, compiler: str = None) -> Path:
+    root = _root(path)
+    doc, files, encoded = _collect(root)
+    _check_lock(root, encoded)
+    output_name = doc["output"]
+    if os.name == "nt" and not output_name.lower().endswith(".exe"):
+        output_name += ".exe"
+    output = _inside(root, output_name)
+    if output.exists():
+        raise ProjectError(f"Output already exists: {output}")
+    # No files are read from project during compilation. A changed source
+    # after the snapshot cannot change the executable selected by this lock.
+    with _snapshot(files) as snapshot:
+        output.parent.mkdir(exist_ok=True)
+        output = _inside(root, output_name)
+        return build_native(files[doc["entry"]].decode("utf-8"), output,
+                            filename=str(snapshot / doc["entry"]),
+                            compiler=compiler, module_root=snapshot)
+
+
+def main(argv: Sequence[str] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="explicit project directory")
+    commands = parser.add_subparsers(dest="command", required=True)
+    lock = commands.add_parser("lock", help="check sources and create deterministic lock")
+    lock.add_argument("--update", action="store_true", help="explicitly replace stale lock")
+    commands.add_parser("verify", help="verify lock and native source")
+    build = commands.add_parser("build", help="compile locked sources with installed C compiler")
+    build.add_argument("--cc", help="local GCC-compatible compiler (default: clang/gcc/cc)")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "lock":
+            print(f"Locked {lock_project(args.root, args.update)}")
+        elif args.command == "verify":
+            verify_project(args.root)
+            print("Project lock verified")
+        else:
+            print(f"Built {build_project(args.root, args.cc)}")
+    except (RivetError, OSError, ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

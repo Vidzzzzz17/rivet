@@ -256,6 +256,7 @@ class EnumStmt(Stmt):
     name: str
     variants: List[str]
     span: SourceSpan
+    payload_annotations: List[Optional[str]] = field(default_factory=list)
 
 
 @dataclass
