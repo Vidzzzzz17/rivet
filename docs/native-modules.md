@@ -39,7 +39,7 @@ define the same names. A diamond dependency is linked once.
   root; absolute paths, external symlinks and path escapes are rejected.
 - The linker rejects cycles, missing exports, conflicting aliases, and local
   bindings that shadow visible module symbols. Imported functions keep their
-  original declaration order (forward and recursive calls remain unsupported).
+  declarations before entry code. Concrete functions support forward and recursive calls; generic specialization remains declaration-ordered.
 - Source limit: 64 files including entry, 1 MiB per file, 8 MiB total.
   Source text is UTF-8; error diagnostics identify the source file and line.
 - The Python library API requires an explicit `module_root` argument for

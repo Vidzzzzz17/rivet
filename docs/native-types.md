@@ -1,4 +1,4 @@
-# Native type and value semantics (1.2 alpha 6)
+# Native type and value semantics (1.2 alpha 10)
 
 This document specifies the implemented native subset rather than promises
 about a future full language. The Python-hosted VM and interpreter implement
@@ -11,6 +11,9 @@ the original dynamic language. Native type annotations are accepted by
 | --- | --- | --- |
 | `i64` | signed 64-bit integer | C int64_t |
 | `u8` | unsigned 8-bit integer | C uint8_t |
+| `i16`, `i32`, `u16`, `u32` | checked fixed-width integers | corresponding stdint C types |
+| `str` | immutable static UTF-8 string | private static descriptor |
+| Enum name | named tag, optional copyable payload | C enum or tagged union |
 | `bool` | true or false | C bool |
 | `[T; N]` | fixed length value array, scalar T, 1 <= N <= 1024 | C struct containing an array |
 | Record name | named fields with prior-defined value types | C struct |

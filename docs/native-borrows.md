@@ -55,7 +55,7 @@ typed C pointers to lexical locals/parameters, with const pointers for
 shared access. This is a deliberately limited static loan checker, not a
 proof of the entire compiler or a complete Rust borrow checker. It does
 not yet handle general ownership/lifetime inference, persistent references, field splitting,
-generic lifetimes, recursion, concurrency or foreign pointers.
+generic lifetimes, general shared-memory concurrency or foreign pointers. Bounded concrete recursion and isolated scalar thread pairs are described in [native-runtime.md](native-runtime.md).
 
 Try `python -m rivet native-check examples/systems/borrows.rvt` or build
 the example with `python -m rivet build examples/systems/borrows.rvt`.

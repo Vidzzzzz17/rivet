@@ -36,7 +36,7 @@ say select[i64,bool](true,true,7,9)
 say sum_pair[i64]([5,6])
 ```
 
-The explicit type arguments can name i64, u8, bool, bytes, str, a declared enum,
+The explicit type arguments can name i64, i16, i32, u8, u16, u32, bool, bytes, str, a declared enum,
 or a declared record, including one imported from a native module. A fixed
 array annotation such as `[T;2]` is valid when T specializes to a supported
 scalar. Generic calls can pass type parameters to earlier generic functions.
@@ -72,8 +72,9 @@ original after the transfer is rejected.
 
 Declare generic functions before their uses. Both namespace and explicit
 symbol imports work, for example `utils.identity[types.Header](value)`.
-Generics can invoke earlier generic or ordinary functions; forward calls
-and recursion are not supported. The compiler bounds specialization to 128
+Generics can invoke earlier generic or ordinary functions. Ordinary functions
+support forward and recursive calls; generic forward calls and recursive
+specialization remain unsupported. The compiler bounds specialization to 128
 distinct concrete instances, 24 nested instantiations, and a 250,000-visit
 AST expansion budget. Names must not shadow existing declared types or
 symbols. The ordinary native compiler performs all concrete type checks and

@@ -18,13 +18,15 @@ compiler. Rivet never downloads or silently installs one.
 
 ## Implemented native systems subset
 
+- Checked i16/u16/i32/u32 arithmetic; bounded recursion and forward calls; isolated structured parallel pairs; resizable owned bytes with UTF-8 validation. See [native systems runtime](native-runtime.md).
+
 - Immutable, static-lifetime UTF-8 strings (`str`) with byte indexing, checked code-point boundary slicing, length, equality and output. Owned byte copies and bounded `copy_into` use the existing borrow checker. See [native strings and slices](native-strings.md).
 
 - Explicit native generic functions (1–4 named type parameters), specialized ahead of time and rechecked with concrete types. No runtime dispatch. See [native generics](native-generics.md).
 
-- Named, payload-free enums and exhaustive `match` with same-type equality, lexical branch ownership and imported enums. Recoverable `copy_file_new` returns a typed `FileStatus`, and `exit_status` returns a checked native exit code. See [native enums and Windows CLI](native-enums.md).
+- Named enums with optional single copyable payload and lexical pattern binding and exhaustive `match` with same-type equality, lexical branch ownership and imported enums. Recoverable `copy_file_new` returns a typed `FileStatus`, and `exit_status` returns a checked native exit code. See [native enums and Windows CLI](native-enums.md).
 
-- Scalars: `i64`, `u8`, `bool`. Explicit parameter, return and local type
+- Scalars: `i64`, `i16`, `i32`, `u8`, `u16`, `u32`, `bool`. Explicit parameter, return and local type
   annotations plus inferred locals. Unannotated functions retain i64 parameters
   and return values. No implicit numeric conversion; `u8(x)` checks 0..255 and
   `i64(x)` widens a byte.
@@ -54,8 +56,8 @@ compiler. Rivet never downloads or silently installs one.
   reassignment, buffer fields and reference escape are rejected. See
   [heap buffer rules](native-heap.md).
 - Statically typed functions (records first, then functions, then statements).
-  Each function returns a value on all syntactic paths or diverges; no recursion
-  or forward calls yet. `requires` and `ensures` check conditions at runtime,
+  Each function returns a value on all syntactic paths or diverges; concrete
+  functions support forward calls and recursion bounded to 64 active calls per thread. `requires` and `ensures` check conditions at runtime,
   including `result` and entry-value `old(parameter)`. Pure native intrinsics
   are permitted in contracts; I/O and user functions are not.
 - Project-local native modules: namespace imports and explicit `from` imports,
@@ -110,7 +112,7 @@ silently ignoring them. See [native type semantics](native-types.md).
 
 Strings, floats, `/` (the VM returns a float), arbitrary heap allocation, persistent references,
 general lifetime inference and persistent/conditional relocation, arbitrary pointers, record methods/invariants, arrays of records,
-dynamic imports, exceptions, closures, recursion, default/rest parameters and the
+dynamic imports, exceptions, closures, recursive generic specialization, default/rest parameters and the
 dynamic standard library are not available natively. The normal VM and
 interpreter remain available. There is no automatic fallback.
 

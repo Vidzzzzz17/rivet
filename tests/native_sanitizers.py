@@ -14,7 +14,7 @@ def main():
             c = root / (name + ".c")
             executable = root / name
             c.write_text(emit_c(source, filename=filename, module_root=module_root), encoding="utf-8")
-            subprocess.run(["cc", "-std=c11", "-O1", "-fsanitize=undefined",
+            subprocess.run(["cc", "-std=c11", "-O1", "-pthread", "-fsanitize=undefined",
                             "-fno-sanitize-recover=all", "-DRIVET_TRACK_HEAP", str(c), "-o", str(executable)],
                            check=True, timeout=120)
             return subprocess.run([str(executable), *args], input=data, cwd=cwd, capture_output=True, timeout=10)
@@ -28,6 +28,9 @@ def main():
             ("moves", b"", b"51\n2\n2\n2\n"),
             ("generics", b"", b"42\ntrue\n255\n12\ntrue\n7\n9\n9\n9\n11\n3\n"),
             ("strings", b"", "Hello\ncafé\n12\n72\ntrue\n5\n5\n".encode()+b"\0caf\xc3\xa9\0"),
+            ("parallel", b"", b"55\n210\n1\n0\n-32768\n4294967294\n-3\n"),
+            ("dynamic_text", b"", "true\nHello, दुनिया\n7\n0\n1\n".encode("utf-8")),
+            ("payloads", b"", b"42\n-1\n0\nnegative length\n"),
         ]
         for name, data, expected in cases:
             source = Path(f"examples/systems/{name}.rvt").read_text(encoding="utf-8")
@@ -67,6 +70,8 @@ def main():
         print("recoverable file statuses: UBSan and heap balance passed")
 
         failures = [
+            ('let b=buffer(1)\nb[0]=u8(resize(&mut b,0))\n', b"index out of bounds"),
+            ('fn f(n:i64):i64\nreturn f(n+1)\nend\nsay f(0)\n', b"call depth limit"),
             ('say "café"[0..4]\n', b"splits UTF-8"),
             ('let a=bytes_from("abc")\nlet b=buffer(1)\ncopy_into(&mut b,9223372036854775807,&a,0,0)\n', b"destination slice range"),
             ("let a = [1,2]\nsay a[-1]\n", b"array index out of bounds"),

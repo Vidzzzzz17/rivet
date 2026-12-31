@@ -266,12 +266,18 @@ class Parser:
         name = self._expect(TokenType.IDENT, "Expected enum name")
         self._consume_stmt_end()
         variants = []
+        payloads = []
         while not self._at_end() and not self._check(TokenType.END):
             variants.append(self._expect(TokenType.IDENT, "Expected enum variant").lexeme)
+            payload = None
+            if self._match(TokenType.LPAREN):
+                payload = self._parse_native_type()
+                self._expect(TokenType.RPAREN, "Expected ')' after enum payload type")
+            payloads.append(payload)
             self._consume_stmt_end()
         self._expect(TokenType.END, "Expected end after enum")
         self._consume_stmt_end()
-        return EnumStmt(name.lexeme, variants, kw.span)
+        return EnumStmt(name.lexeme, variants, kw.span, payloads)
 
     def _parse_native_match(self):
         kw = self._advance()

@@ -64,7 +64,7 @@ class GenericTypeTests(unittest.TestCase):
 
     def test_deduplicated_specialization(self):
         c=emit_c(IDENTITY+"say identity[i64](1)\nsay identity[i64](2)\nsay identity[u8](u8(3))\n")
-        self.assertEqual(len(re.findall(r"static (?:int64_t|uint8_t) rv_v\d+\(",c)),2)
+        self.assertEqual(len(re.findall(r"static (?:int64_t|uint8_t) rv_v\d+\([^;{}]*\) \{",c)),2)
 
     def test_specialization_limit(self):
         # 4^4 possible combinations, cap at 128; no C compilation required.
