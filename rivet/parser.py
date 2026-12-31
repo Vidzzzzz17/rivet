@@ -25,6 +25,7 @@ from .ast_nodes import (
     ImportStmt,
     IndexAssignStmt,
     IndexExpr,
+    TypeApplyExpr,
     InterpStringExpr,
     LetStmt,
     ListExpr,
@@ -572,6 +573,13 @@ class Parser:
     def _parse_fn_stmt(self) -> FnStmt:
         kw = self._advance()  # 'fn'
         name_tok = self._expect(TokenType.IDENT, "Expected function name after `fn`")
+        type_params = []
+        if self.native_types and self._match(TokenType.LBRACKET):
+            while True:
+                type_params.append(self._expect(TokenType.IDENT, "Expected generic type parameter").lexeme)
+                if not self._match(TokenType.COMMA):
+                    break
+            self._expect(TokenType.RBRACKET, "Expected ']' after generic parameters")
         params, contracts, body, return_type = self._parse_fn_tail(kw.span)
         self._consume_stmt_end()
         return FnStmt(
@@ -581,6 +589,7 @@ class Parser:
             body=body,
             span=kw.span,
             return_type=return_type,
+            type_params=type_params,
         )
 
     def _parse_fn_tail(
@@ -843,8 +852,19 @@ class Parser:
                 self._skip_newlines()
                 index = self._parse_expr()
                 self._skip_newlines()
-                self._expect(TokenType.RBRACKET, "Expected `]` after index expression")
-                expr = IndexExpr(target=expr, index=index, span=lb.span)
+                if self.native_types and self._match(TokenType.COMMA):
+                    arguments = [index]
+                    while True:
+                        self._skip_newlines()
+                        arguments.append(self._parse_expr())
+                        self._skip_newlines()
+                        if not self._match(TokenType.COMMA):
+                            break
+                    self._expect(TokenType.RBRACKET, "Expected ']' after generic type arguments")
+                    expr = TypeApplyExpr(target=expr, arguments=arguments, span=lb.span)
+                else:
+                    self._expect(TokenType.RBRACKET, "Expected `]` after index expression")
+                    expr = IndexExpr(target=expr, index=index, span=lb.span)
                 continue
 
             if self._match(TokenType.DOT):

@@ -26,6 +26,7 @@ def main():
             ("borrows", b"", b"100\ntrue\n99\n189\n99\n"),
             ("heap", b"", b"130\n0\n65536\n8355840\n"),
             ("moves", b"", b"51\n2\n2\n2\n"),
+            ("generics", b"", b"42\ntrue\n255\n12\ntrue\n7\n9\n9\n9\n11\n3\n"),
         ]
         for name, data, expected in cases:
             source = Path(f"examples/systems/{name}.rvt").read_text(encoding="utf-8")

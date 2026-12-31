@@ -1,0 +1,49 @@
+# Generic functions are fully specialized before C11 generation.
+struct Header
+    field length: i64
+end
+enum Mode
+    Idle
+    Ready
+end
+
+fn identity[T](value:T):T
+    return value
+end
+
+fn choose[T,U](key:U,expected:U,left:T,right:T):T
+    if key == expected
+        return left
+    end
+    return right
+end
+
+fn replace[T](target:&mut T,value:T):T
+    target=value
+    return target
+end
+
+fn sum_pair[T](pair:[T;2]):T
+    return pair[0]+pair[1]
+end
+
+fn transfer[T](owner:T):T
+    return move(owner)
+end
+
+say identity[i64](42)
+say identity[bool](true)
+say identity[u8](u8(255))
+let header=identity[Header](Header(12))
+say header.length
+let mode=identity[Mode](Mode.Ready)
+say mode==Mode.Ready
+say choose[i64,bool](true,true,7,9)
+say choose[u8,i64](2,1,u8(7),u8(9))
+let value=4
+say replace[i64](&mut value,9)
+say value
+say sum_pair[i64]([5,6])
+let buffer1=buffer(3)
+let buffer2=transfer[bytes](move(buffer1))
+say len(buffer2)
