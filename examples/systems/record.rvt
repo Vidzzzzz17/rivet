@@ -1,0 +1,24 @@
+# Native named records own their values, including fixed buffers.
+struct Header
+    field kind: u8
+    field length: i64
+end
+struct Frame
+    field header: Header
+    field payload: [u8; 4]
+end
+
+fn change(frame: Frame): Frame
+    ensures result.header.length == old(frame).header.length
+    ensures result.payload[0] == u8(255)
+    frame.header.kind = u8(2)
+    frame.payload[0] = u8(255)
+    return frame
+end
+
+let original = Frame(Header(u8(1), 4), [u8(0), u8(1), u8(2), u8(3)])
+let revised = change(original)
+say original.header.kind
+say revised.header.kind
+say original.payload[0]
+say revised.payload[0]

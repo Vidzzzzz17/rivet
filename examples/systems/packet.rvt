@@ -1,0 +1,24 @@
+# Value-safe fixed buffers and typed functions.
+fn checksum(packet: [u8; 4]): i64
+    requires len(packet) == 4
+    ensures result >= 0 and result <= 1020
+    let total: i64 = 0
+    for index in 0..len(packet)
+        total += i64(packet[index])
+    end
+    return total
+end
+
+fn set_first(packet: [u8; 4], value: u8): [u8; 4]
+    ensures result[0] == value
+    ensures result[1] == old(packet)[1]
+    packet[0] = value
+    return packet
+end
+
+let header: [u8; 4] = [u8(10), u8(20), u8(30), u8(40)]
+let updated = set_first(header, u8(99))
+say checksum(header)
+say checksum(updated)
+say header[0]
+say updated[0]

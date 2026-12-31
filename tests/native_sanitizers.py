@@ -1,0 +1,49 @@
+"""Run generated native programs under GCC/Clang undefined-behavior sanitizer."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+from rivet.native import emit_c
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def run(name, source, data=b""):
+            c = root / (name + ".c")
+            executable = root / name
+            c.write_text(emit_c(source), encoding="utf-8")
+            subprocess.run(["cc", "-std=c11", "-O1", "-fsanitize=undefined",
+                            "-fno-sanitize-recover=all", str(c), "-o", str(executable)],
+                           check=True, timeout=120)
+            return subprocess.run([str(executable)], input=data, capture_output=True, timeout=10)
+
+        cases = [
+            ("packet", b"", b"100\n189\n10\n99\n"),
+            ("record", b"", b"1\n2\n0\n255\n"),
+            ("byte_filter", bytes(range(256)) * 256, bytes(range(255, -1, -1)) * 256),
+        ]
+        for name, data, expected in cases:
+            source = Path(f"examples/systems/{name}.rvt").read_text(encoding="utf-8")
+            result = run(name, source, data)
+            if result.returncode or result.stdout != expected or result.stderr:
+                raise RuntimeError(f"{name}: wrong output or sanitizer error: {result.stderr!r}")
+            print(f"{name}: UBSan passed ({len(result.stdout)} output bytes)")
+
+        failures = [
+            ("let a = [1,2]\nsay a[-1]\n", b"array index out of bounds"),
+            ("let a = [1,2]\na[2] = 4\n", b"array index out of bounds"),
+            ("say shl(u8(128),1)\n", b"u8 overflow"),
+            ("say idiv(-9223372036854775808,-1)\n", b"integer overflow"),
+        ]
+        for i, (source, expected) in enumerate(failures):
+            result = run(f"fault_{i}", source)
+            if (result.returncode != 1 or expected not in result.stderr
+                    or b"runtime error:" in result.stderr):
+                raise RuntimeError(f"fault {i}: {result.stderr!r}")
+            print(f"fault {i}: checked trap, no UBSan error")
+
+
+if __name__ == "__main__":
+    main()

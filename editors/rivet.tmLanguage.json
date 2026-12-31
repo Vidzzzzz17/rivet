@@ -9,6 +9,7 @@
     { "include": "#contracts" },
     { "include": "#keywords" },
     { "include": "#constants" },
+    { "include": "#native-types" },
     { "include": "#numbers" },
     { "include": "#operators" },
     { "include": "#functions" }
@@ -46,7 +47,7 @@
       "patterns": [
         {
           "name": "keyword.control.rivet",
-          "match": "\\b(let|say|fn|struct|return|end|if|elif|else|while|for|in|break|continue|try|catch|finally|throw|import|from|as|and|or|not)\\b"
+          "match": "\\b(let|say|fn|struct|field|return|end|if|elif|else|while|for|in|break|continue|try|catch|finally|throw|import|from|as|and|or|not)\\b"
         }
       ]
     },
@@ -54,6 +55,9 @@
       "patterns": [
         { "name": "constant.language.rivet", "match": "\\b(true|false|none|self)\\b" }
       ]
+    },
+    "native-types": {
+      "patterns": [{ "name": "storage.type.rivet", "match": "\\b(i64|u8|bool)\\b" }]
     },
     "numbers": {
       "patterns": [

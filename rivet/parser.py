@@ -29,6 +29,7 @@ from .ast_nodes import (
     ListExpr,
     LiteralExpr,
     MapExpr,
+    NativeField,
     Param,
     Program,
     ReturnStmt,
@@ -91,12 +92,15 @@ class Parser:
         tokens: List[Token],
         source: str = "",
         filename: str = "<stdin>",
+        *,
+        native_types: bool = False,
     ) -> None:
         self.tokens = tokens
         self.source = source
         self.source_lines = source.splitlines()
         self.filename = filename
         self.pos = 0
+        self.native_types = native_types
 
     def parse(self) -> Program:
         statements: List[Stmt] = []
@@ -245,6 +249,16 @@ class Parser:
 
         return self._parse_expr_or_assign()
 
+    def _parse_native_type(self) -> str:
+        """Read an explicit native-only scalar or fixed-size array type."""
+        if self._match(TokenType.LBRACKET):
+            item = self._expect(TokenType.IDENT, "Expected native array element type")
+            self._expect(TokenType.SEMICOLON, "Expected ';' before array length")
+            size = self._expect(TokenType.INT, "Expected constant array length")
+            self._expect(TokenType.RBRACKET, "Expected ']' after native array type")
+            return f"[{item.lexeme};{size.literal}]"
+        return self._expect(TokenType.IDENT, "Expected native type name").lexeme
+
     def _parse_let(self) -> LetStmt:
         kw = self._advance()
         name_tok = self._expect(
@@ -252,6 +266,7 @@ class Parser:
             "Expected variable name after `let`",
             hint="Example: let count = 0",
         )
+        annotation = self._parse_native_type() if self.native_types and self._match(TokenType.COLON) else None
         self._expect(
             TokenType.EQUAL,
             f"Expected `=` after `let {name_tok.lexeme}`",
@@ -259,7 +274,7 @@ class Parser:
         )
         value = self._parse_expr()
         self._consume_stmt_end()
-        return LetStmt(name=name_tok.lexeme, value=value, span=kw.span)
+        return LetStmt(name=name_tok.lexeme, value=value, span=kw.span, type_annotation=annotation)
 
     def _parse_say(self) -> SayStmt:
         kw = self._advance()
@@ -455,8 +470,18 @@ class Parser:
         invariants: List[ContractClause] = []
         methods: List[FnStmt] = []
         seen_methods: set = set()
+        native_fields: List[NativeField] = []
 
         while not self._at_end() and not self._check(TokenType.END):
+            if self.native_types and self._check(TokenType.IDENT) and self._peek().lexeme == "field":
+                self._advance()
+                fld = self._expect(TokenType.IDENT, "Expected native field name")
+                self._expect(TokenType.COLON, "Expected ':' before native field type")
+                annotation = self._parse_native_type()
+                self._consume_stmt_end()
+                native_fields.append(NativeField(fld.lexeme, annotation, fld.span))
+                self._skip_separators()
+                continue
             if self._check(TokenType.INVARIANT):
                 invariants.append(self._parse_contract())
                 self._skip_separators()
@@ -490,12 +515,13 @@ class Parser:
             invariants=invariants,
             methods=methods,
             span=kw.span,
+            native_fields=native_fields,
         )
 
     def _parse_fn_stmt(self) -> FnStmt:
         kw = self._advance()  # 'fn'
         name_tok = self._expect(TokenType.IDENT, "Expected function name after `fn`")
-        params, contracts, body = self._parse_fn_tail(kw.span)
+        params, contracts, body, return_type = self._parse_fn_tail(kw.span)
         self._consume_stmt_end()
         return FnStmt(
             name=name_tok.lexeme,
@@ -503,11 +529,12 @@ class Parser:
             contracts=contracts,
             body=body,
             span=kw.span,
+            return_type=return_type,
         )
 
     def _parse_fn_tail(
         self, start_span: SourceSpan
-    ) -> Tuple[List[Param], List[ContractClause], List[Stmt]]:
+    ) -> Tuple[List[Param], List[ContractClause], List[Stmt], Optional[str]]:
         self._expect(TokenType.LPAREN, "Expected `(` after function name/header")
         params: List[Param] = []
         seen_names: set = set()
@@ -533,6 +560,7 @@ class Parser:
                     )
                 seen_names.add(p_tok.lexeme)
 
+                annotation = self._parse_native_type() if self.native_types and self._match(TokenType.COLON) else None
                 default: Optional[Expr] = None
                 if is_rest:
                     seen_rest = True
@@ -552,7 +580,7 @@ class Parser:
                         source=self.source,
                     )
 
-                params.append(Param(name=p_tok.lexeme, default=default, is_rest=is_rest, span=p_tok.span))
+                params.append(Param(name=p_tok.lexeme, default=default, is_rest=is_rest, span=p_tok.span, type_annotation=annotation))
                 self._skip_newlines()
                 if not self._match(TokenType.COMMA):
                     break
@@ -561,6 +589,7 @@ class Parser:
                     break
 
         self._expect(TokenType.RPAREN, "Expected `)` after parameter list")
+        return_type = self._parse_native_type() if self.native_types and self._match(TokenType.COLON) else None
         self._skip_separators()
 
         contracts: List[ContractClause] = []
@@ -574,7 +603,7 @@ class Parser:
             "Expected `end` to close `fn` block",
             hint=f"Close the function started at line {start_span.line} with `end`.",
         )
-        return params, contracts, body
+        return params, contracts, body, return_type
 
     def _parse_contract(self) -> ContractClause:
         kw = self._advance()  # 'requires', 'ensures', or 'invariant'
@@ -811,7 +840,9 @@ class Parser:
 
         if tok.type == TokenType.FN:
             self._advance()
-            params, contracts, body = self._parse_fn_tail(tok.span)
+            params, contracts, body, return_type = self._parse_fn_tail(tok.span)
+            if return_type is not None or any(p.type_annotation for p in params):
+                raise ParseError('Native typed anonymous functions are not supported', span=tok.span, source=self.source)
             return FnExpr(params=params, contracts=contracts, body=body, span=tok.span)
 
         raise ParseError(

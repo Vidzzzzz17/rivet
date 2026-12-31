@@ -1,4 +1,4 @@
-# Rivet v1.2 (development alpha)
+# Rivet v1.2 (development alpha 2)
 
 > *"Easier than Python, fastened by proof."*
 
@@ -19,19 +19,22 @@ Rivet (`.rvt`) is an experimental, zero-runtime-dependency programming language 
 ## Experimental native compiler
 
 Rivet is taking its first step beyond its Python-hosted virtual machine. The
-new backend emits checked C11 and uses an installed GCC or Clang toolchain to
+new backend emits checked C11 with explicit scalar types, value records, fixed arrays,
+checked indexing and binary streams, and uses an installed GCC or Clang toolchain to
 build a real platform executable. The resulting program does not need Python
 or Rivet installed.
 
 ```sh
 python -m rivet build examples/native.rvt
 python -m rivet emit-c examples/native.rvt
+python -m rivet native-check examples/systems/record.rvt
+python -m rivet build examples/systems/record.rvt
 ```
 
 Run `examples/native.native` on Linux or macOS, or `examples/native.exe` on
 Windows. Specify a new output path with `-o`. See [the native compiler guide](docs/native.md)
 and [systems-language roadmap](docs/roadmap.md). Native compilation is an
-experimental subset, not Rust or Rattle parity. Static proof reports are
+experimental systems-language subset, not Rust or Rattle parity. Static proof reports are
 advisory and do not replace runtime checks. Run only trusted source and bytecode;
 the VM's standard library can access the filesystem and network.
 
