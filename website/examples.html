@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f8f8f8"><meta name="description" content="Examples — Rivet programming language, experimental native systems compiler and reference."><title>Examples · Rivet</title><link rel="icon" href="assets/rivet-logo.png"><link rel="stylesheet" href="style.css"><script src="search-index.js" defer></script><script src="site.js" defer></script></head><body><a class="skip" href="#main">Skip to content</a><header class="site-header"><div class="nav-shell"><a class="brand" href="index.html" aria-label="Rivet home"><img src="assets/rivet-logo.png" width="1392" height="685" alt="Rivet"></a><nav class="top-nav" aria-label="Primary navigation"><a class="roll" href="learn.html" aria-label="Learn">Learn</a><a class="roll" href="language.html" aria-label="Language">Language</a><a class="roll" href="tooling.html" aria-label="Tooling">Tooling</a><a class="roll" href="verification.html" aria-label="Research">Research</a><a class="roll" href="benchmarks.html" aria-label="Benchmarks">Benchmarks</a></nav><div class="header-end"><button class="search-button" type="button" data-search aria-label="Search Rivet documentation"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><span>Search</span><kbd>Ctrl K</kbd></button><a class="button dark header-download" href="downloads.html">Download</a><details class="mobile-nav"><summary aria-label="Open navigation">Menu</summary><div><a href="index.html">Home</a><a href="learn.html">Get started</a><a href="language.html">Language</a><a href="types.html">Types & generics</a><a href="memory.html">Memory</a><a href="runtime.html">Runtime</a><a href="architecture.html">Architecture</a><a href="examples.html">Examples</a><a href="tooling.html">Tooling</a><a href="verification.html">Verification</a><a href="benchmarks.html">Benchmarks</a><a href="downloads.html">Downloads</a><a href="roadmap.html">Roadmap</a></div></details></div></div><div class="progressive"></div></header><main id="main" class="doc-main"><div class="doc-ambient" aria-hidden="true"></div><div class="doc-layout"><aside class="sidebar"><nav aria-label="Reference navigation"><div class="sidebar-group"><span>Start</span><a href="learn.html">Get started</a><a href="downloads.html">Downloads</a></div><div class="sidebar-group"><span>Language</span><a href="language.html">Language</a><a href="types.html">Types & generics</a><a href="memory.html">Memory</a><a href="runtime.html">Runtime</a><a href="examples.html" aria-current="page">Examples</a></div><div class="sidebar-group"><span>Development</span><a href="architecture.html">Architecture</a><a href="tooling.html">Tooling</a><a href="verification.html">Verification</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div></nav></aside><details class="mobile-sidebar"><summary>Reference navigation</summary><nav><div class="sidebar-group"><span>Start</span><a href="learn.html">Get started</a><a href="downloads.html">Downloads</a></div><div class="sidebar-group"><span>Language</span><a href="language.html">Language</a><a href="types.html">Types & generics</a><a href="memory.html">Memory</a><a href="runtime.html">Runtime</a><a href="examples.html" aria-current="page">Examples</a></div><div class="sidebar-group"><span>Development</span><a href="architecture.html">Architecture</a><a href="tooling.html">Tooling</a><a href="verification.html">Verification</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div></nav></details><article class="article"><div class="page-kicker">Rivet reference / Alpha 10</div><h1>Examples</h1><p class="lede">Native code you can build and inspect on your own machine.</p><div class="doc-rule"></div><p>These are source examples from the Alpha 10 repository. The displayed output is expected from compilation and execution, not a live browser interpreter.</p><h2 id="checked-arithmetic">Checked arithmetic</h2><div class="code-block"><div class="code-toolbar"><span>native.rvt</span><button class="copy" data-copy type="button" aria-label="Copy code"><span class="copy-text">Copy</span><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6" width="10" height="12" rx="2"/><path d="M13 6V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><pre><code data-language="rivet"># Native Rivet: fixed-width arithmetic, checked contracts, no VM required.
+fn advance(balance, amount)
+    requires balance &gt;= 0 and amount &gt;= 0
+    ensures result == old(balance) + amount
+    balance += amount
+    return balance
+end
+
+let balance = 0
+let i = 0
+while i &lt; 10000
+    balance = advance(balance, i % 10)
+    i += 1
+end
+say balance
+say balance == 45000</code></pre></div><div class="sample-output"><span>Expected output</span><pre>45000
+true</pre></div><p><a href="https://github.com/Vidzzzzz17/rivet/blob/2944fa4bbd4fb1161b5044ccaa72cee33374f690/examples/native.rvt">Source fixture</a></p><h2 id="generic-specialization">Generic specialization</h2><div class="code-block"><div class="code-toolbar"><span>generics.rvt</span><button class="copy" data-copy type="button" aria-label="Copy code"><span class="copy-text">Copy</span><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6" width="10" height="12" rx="2"/><path d="M13 6V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><pre><code data-language="rivet"># Generic functions are fully specialized before C11 generation.
+struct Header
+    field length: i64
+end
+enum Mode
+    Idle
+    Ready
+end
+
+fn identity[T](value:T):T
+    return value
+end
+
+fn choose[T,U](key:U,expected:U,left:T,right:T):T
+    if key == expected
+        return left
+    end
+    return right
+end
+
+fn replace[T](target:&amp;mut T,value:T):T
+    target=value
+    return target
+end
+
+fn sum_pair[T](pair:[T;2]):T
+    return pair[0]+pair[1]
+end
+
+fn transfer[T](owner:T):T
+    return move(owner)
+end
+
+say identity[i64](42)
+say identity[bool](true)
+say identity[u8](u8(255))
+let header=identity[Header](Header(12))
+say header.length
+let mode=identity[Mode](Mode.Ready)
+say mode==Mode.Ready
+say choose[i64,bool](true,true,7,9)
+say choose[u8,i64](2,1,u8(7),u8(9))
+let value=4
+say replace[i64](&amp;mut value,9)
+say value
+say sum_pair[i64]([5,6])
+let buffer1=buffer(3)
+let buffer2=transfer[bytes](move(buffer1))
+say len(buffer2)</code></pre></div><div class="sample-output"><span>Expected output</span><pre>42
+true
+255
+12
+true
+7
+9
+9
+9
+11
+3</pre></div><p><a href="https://github.com/Vidzzzzz17/rivet/blob/2944fa4bbd4fb1161b5044ccaa72cee33374f690/examples/systems/generics.rvt">Source fixture</a></p><h2 id="real-structured-thread-pair">Real structured thread pair</h2><div class="code-block"><div class="code-toolbar"><span>parallel.rvt</span><button class="copy" data-copy type="button" aria-label="Copy code"><span class="copy-text">Copy</span><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6" width="10" height="12" rx="2"/><path d="M13 6V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><pre><code data-language="rivet"># Native structured parallel pair with checked recursion and numeric widths.
+fn sum(n:i64):i64
+    requires n&gt;=0
+    if n==0
+        return 0
+    end
+    return n+sum(n-1)
+end
+fn work(n:i64):i64
+    return sum(n)
+end
+fn lane(n:i64):i64
+    return worker_lane()
+end
+let answers=parallel_pair(work,10,work,20)
+say answers[0]
+say answers[1]
+let lanes=parallel_pair(lane,0,lane,0)
+say lanes[0]
+say lanes[1]
+let small:i16=i16(-32768)
+let large:u32=u32(4294967295)
+say i64(small)
+say large-u32(1)
+say idiv(i32(-11),i32(3))</code></pre></div><div class="sample-output"><span>Expected output</span><pre>55
+210
+1
+0
+-32768
+4294967294
+-3</pre></div><p><a href="https://github.com/Vidzzzzz17/rivet/blob/2944fa4bbd4fb1161b5044ccaa72cee33374f690/examples/systems/parallel.rvt">Source fixture</a></p><h2 id="payload-carrying-enum">Payload-carrying enum</h2><div class="code-block"><div class="code-toolbar"><span>payloads.rvt</span><button class="copy" data-copy type="button" aria-label="Copy code"><span class="copy-text">Copy</span><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6" width="10" height="12" rx="2"/><path d="M13 6V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><pre><code data-language="rivet"># Value-carrying enums with exhaustive pattern binding.
+struct Header
+    field size: i64
+end
+enum Result
+    Ok(Header)
+    Error(str)
+    Missing
+end
+fn parse(length:i64):Result
+    if length&lt;0
+        return Result.Error(&quot;negative length&quot;)
+    elif length==0
+        return Result.Missing
+    end
+    return Result.Ok(Header(length))
+end
+fn report(value:Result):i64
+    match value
+        case Result.Ok(header)
+            return header.size
+        case Result.Error(_)
+            return -1
+        case Result.Missing
+            return 0
+    end
+end
+say report(parse(42))
+say report(parse(-1))
+say report(parse(0))
+match parse(-5)
+case Result.Ok(header)
+    say header.size
+case Result.Error(message)
+    say message
+case Result.Missing
+    say 0
+end</code></pre></div><div class="sample-output"><span>Expected output</span><pre>42
+-1
+0
+negative length</pre></div><p><a href="https://github.com/Vidzzzzz17/rivet/blob/2944fa4bbd4fb1161b5044ccaa72cee33374f690/examples/systems/payloads.rvt">Source fixture</a></p><h2 id="resizable-byte-memory">Resizable byte memory</h2><div class="code-block"><div class="code-toolbar"><span>dynamic_text.rvt</span><button class="copy" data-copy type="button" aria-label="Copy code"><span class="copy-text">Copy</span><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6" width="10" height="12" rx="2"/><path d="M13 6V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><pre><code data-language="rivet"># An owned, dynamically assembled UTF-8 byte buffer. No borrowed heap view.
+let text=bytes_from(&quot;Hello&quot;)
+let suffix=bytes_from(&quot;, दुनिया&quot;)
+append_bytes(&amp;mut text,&amp;suffix)
+say is_utf8(&amp;text)
+say_utf8(&amp;text)
+let values=buffer(2)
+values[0]=u8(7)
+resize(&amp;mut values,4)
+say values[0]
+say values[2]
+resize(&amp;mut values,1)
+say len(values)</code></pre></div><div class="sample-output"><span>Expected output</span><pre>true
+Hello, दुनिया
+7
+0
+1</pre></div><p><a href="https://github.com/Vidzzzzz17/rivet/blob/2944fa4bbd4fb1161b5044ccaa72cee33374f690/examples/systems/dynamic_text.rvt">Source fixture</a></p><h2 id="recoverable-binary-copy">Recoverable binary copy</h2><div class="code-block"><div class="code-toolbar"><span>copy_cli.rvt</span><button class="copy" data-copy type="button" aria-label="Copy code"><span class="copy-text">Copy</span><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6" width="10" height="12" rx="2"/><path d="M13 6V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></div><pre><code data-language="rivet"># Recoverable native file copying. Choose a new destination.
+# Exit code 0: copied; 2: usage; 3: path; 4: limit; 5: input open;
+# 6: read; 7: input too large; 8: output create; 9: write.
+fn report(status: FileStatus): i64
+    match status
+        case FileStatus.Ok
+            return 0
+        case FileStatus.InvalidPath
+            return 3
+        case FileStatus.InvalidLimit
+            return 4
+        case FileStatus.InputOpen
+            return 5
+        case FileStatus.ReadError
+            return 6
+        case FileStatus.TooLarge
+            return 7
+        case FileStatus.OutputCreate
+            return 8
+        case FileStatus.WriteError
+            return 9
+    end
+end
+if arg_count() != 2
+    exit_status(2)
+end
+let input=arg_bytes(0)
+let output=arg_bytes(1)
+let status=copy_file_new(&amp;input,&amp;output,16777216)
+let code=report(status)
+say code
+exit_status(code)</code></pre></div><div class="sample-output"><span>Expected output</span><pre>Requires two path arguments. A successful copy prints 0 and exits 0.</pre></div><p><a href="https://github.com/Vidzzzzz17/rivet/blob/2944fa4bbd4fb1161b5044ccaa72cee33374f690/examples/systems/copy_cli.rvt">Source fixture</a></p><div class="doc-end"><span>Versioned reference: 1.2 alpha 10</span><a href="https://github.com/Vidzzzzz17/rivet/tree/2944fa4bbd4fb1161b5044ccaa72cee33374f690/docs">Read the source documentation</a></div></article></div></main><footer class="site-footer"><div class="footer-main"><a class="footer-brand" href="index.html"><img src="assets/rivet-logo.png" width="1392" height="685" alt="Rivet"><span>Substrate · Vidit Sharma</span></a><div class="footer-column"><strong>Language</strong><a href="learn.html">Getting started</a><a href="types.html">Types and generics</a><a href="memory.html">Memory</a><a href="examples.html">Examples</a></div><div class="footer-column"><strong>Project</strong><a href="architecture.html">Architecture</a><a href="verification.html">Verification</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div class="footer-column"><strong>Resources</strong><a href="downloads.html">Downloads</a><a href="https://github.com/Vidzzzzz17/rivet">GitHub</a><a href="https://github.com/Vidzzzzz17/rivet/actions/runs/52943541719">CI and artifacts</a><a href="tooling.html">Tooling</a></div></div><div class="footer-bottom"><span>Rivet 1.2 · Development alpha 10</span><span>Motion adapted from <a href="https://www.skiper-ui.com/v1/skiper58">Skiper UI Text Roll</a>, <a href="https://www.skiper-ui.com/v1/skiper41">Progressive Blur</a> and <a href="https://skiper-ui.com/v1/skiper31">Text Scroll</a>.</span></div></footer><dialog id="search-dialog"><form method="dialog" class="search-head"><span>Search the reference</span><button value="cancel" aria-label="Close search">Esc</button></form><label class="visually-hidden" for="search-input">Search pages and sections</label><input id="search-input" placeholder="Search memory, contracts, build…" autocomplete="off"><div id="search-results" aria-live="polite"></div></dialog><div id="toast" role="status" aria-live="polite" hidden></div></body></html>
