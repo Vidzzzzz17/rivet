@@ -47,7 +47,7 @@
       "patterns": [
         {
           "name": "keyword.control.rivet",
-          "match": "\\b(let|say|fn|struct|field|return|end|if|elif|else|while|for|in|break|continue|try|catch|finally|throw|import|from|as|and|or|not)\\b"
+          "match": "\\b(let|say|fn|struct|field|mut|return|end|if|elif|else|while|for|in|break|continue|try|catch|finally|throw|import|from|as|and|or|not)\\b"
         }
       ]
     },
@@ -57,7 +57,7 @@
       ]
     },
     "native-types": {
-      "patterns": [{ "name": "storage.type.rivet", "match": "\\b(i64|u8|bool)\\b" }]
+      "patterns": [{ "name": "storage.type.rivet", "match": "\\b(i64|u8|bool|bytes)\\b" }]
     },
     "numbers": {
       "patterns": [
@@ -67,7 +67,7 @@
     },
     "operators": {
       "patterns": [
-        { "name": "keyword.operator.rivet", "match": "\\.\\.|==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|[+\\-*/%=<>]" }
+        { "name": "keyword.operator.rivet", "match": "\\.\\.|==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|[+\\-*/%=<>&]" }
       ]
     },
     "functions": {

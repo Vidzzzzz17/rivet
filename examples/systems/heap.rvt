@@ -1,0 +1,42 @@
+# One owner per runtime-sized, zero-initialized heap buffer.
+fn checksum(data: &bytes): i64
+    let total = 0
+    for i in 0..len(data)
+        total += i64(data[i])
+    end
+    return total
+end
+
+fn fill(data: &mut bytes): i64
+    for i in 0..len(data)
+        data[i] = u8(i % 256)
+    end
+    return len(data)
+end
+
+fn exercise(): i64
+    let permanent: bytes = buffer(16)
+    fill(&mut permanent)
+    for i in 0..4
+        let temporary = buffer(1024)
+        if i == 1
+            continue
+        elif i == 2
+            break
+        end
+        temporary[0] = u8(99)
+    end
+    if len(permanent) == 16
+        let early = buffer(64)
+        early[0] = u8(10)
+        return checksum(&permanent) + i64(early[0])
+    end
+    return 0
+end
+
+say exercise()
+let zero = buffer(0)
+say len(zero)
+let large = buffer(65536)
+say fill(&mut large)
+say checksum(&large)

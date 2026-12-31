@@ -43,6 +43,36 @@ static size_t rv_index(int64_t index, int64_t length, int l) {
     if (index < 0 || index >= length) rv_fail("array index out of bounds", l);
     return (size_t)index;
 }
+typedef struct { uint8_t *data; int64_t len; } rv_buffer;
+#ifdef RIVET_TRACK_HEAP
+static size_t rv_heap_live = 0;
+#endif
+static rv_buffer rv_allocate(int64_t length, int l) {
+    if (length < 0 || length > INT64_C(16777216)) rv_fail("buffer length out of range", l);
+    rv_buffer value;
+    value.len = length;
+    value.data = (uint8_t *)calloc((size_t)(length ? length : 1), 1);
+    if (value.data == NULL) rv_fail("buffer allocation failed", l);
+#ifdef RIVET_TRACK_HEAP
+    ++rv_heap_live;
+#endif
+    return value;
+}
+static void rv_drop(rv_buffer *value) {
+    if (value->data == NULL) rv_fail("invalid buffer drop", 1);
+#ifdef RIVET_TRACK_HEAP
+    if (rv_heap_live == 0) rv_fail("unbalanced heap drop", 1);
+    --rv_heap_live;
+#endif
+    free(value->data);
+    value->data = NULL;
+    value->len = 0;
+}
+static void rv_heap_check(void) {
+#ifdef RIVET_TRACK_HEAP
+    if (rv_heap_live != 0) rv_fail("unreleased heap buffer", 1);
+#endif
+}
 static uint8_t rv_u8(int64_t value, int l) {
     if (value < 0 || value > UINT8_MAX) rv_fail("u8 overflow", l);
     return (uint8_t)value;
@@ -106,11 +136,17 @@ static int64_t rv_mod(int64_t x, int64_t y, int l) {
 }
 """
 
-_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t"}
-_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte"}
+_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer"}
+_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer"}
 _INTRINSICS = {"i64", "u8", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte"}
-_RESERVED = _INTRINSICS | {"old", "result"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer"}
+_RESERVED = _INTRINSICS | {"old", "result", "mut"}
+
+
+@dataclass(frozen=True)
+class _RefType:
+    target: object
+    mutable: bool
 
 
 @dataclass(frozen=True)
@@ -121,11 +157,13 @@ class _RecordType:
 
 
 def _type_label(typ):
+    if isinstance(typ, _RefType):
+        return ("&mut " if typ.mutable else "&") + _type_label(typ.target)
     if isinstance(typ, _RecordType):
         return typ.name
     if isinstance(typ, tuple):
         return f"[{_type_label(typ[0])}; {typ[1]}]"
-    return {"int": "i64", "byte": "u8", "bool": "bool"}[typ]
+    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes"}[typ]
 _ARITH = {"+": "rv_add", "-": "rv_sub", "*": "rv_mul", "%": "rv_mod"}
 
 
@@ -148,6 +186,10 @@ class _Emitter:
         self.return_type = None
         self.uses_input = False
         self.uses_output = False
+        self.ref_params = {}
+        self.active_loans = {}
+        self.owner_scopes = [[]]
+        self.loop_scopes = []
 
     def err(self, node, message):
         raise NativeError(message, span=node.span, source=self.source,
@@ -161,6 +203,8 @@ class _Emitter:
         return "rv_v" + str(self.serial)
 
     def ctype(self, typ):
+        if isinstance(typ, _RefType):
+            return ('' if typ.mutable else 'const ') + self.ctype(typ.target) + ' *'
         if isinstance(typ, _RecordType):
             return typ.c_name
         if isinstance(typ, tuple):
@@ -174,19 +218,35 @@ class _Emitter:
         if annotation.startswith("["):
             item, count = annotation[1:-1].split(";")
             size = int(count)
-            if item not in _ANNOTATIONS or not 1 <= size <= 1024:
+            if item not in ('i64', 'u8', 'bool') or not 1 <= size <= 1024:
                 self.err(node, "Native arrays require scalar elements and length 1..1024")
             return (_ANNOTATIONS[item], size)
         if annotation in self.records:
             return self.records[annotation][0]
         self.err(node, f"Unknown native type {annotation!r}")
 
+    def parameter_type(self, node, annotation):
+        if annotation and annotation.startswith("&"):
+            mutable = annotation.startswith("&mut ")
+            target = annotation[5:] if mutable else annotation[1:]
+            if target.startswith("&"):
+                self.err(node, "Nested reference types are not supported")
+            return _RefType(self.annotation(node, target), mutable)
+        typ = self.annotation(node, annotation) if annotation else "int"
+        if typ == "buffer":
+            self.err(node, "Heap buffers may be passed only by reference")
+        return typ
+
     def temp(self, typ, expression):
+        if typ == 'buffer':
+            raise NativeError('Internal error: heap buffer values are not copyable')
         name = self.fresh()
         self.emit(f"{self.ctype(typ)} {name} = {expression};")
         return typ, name
 
-    def lookup(self, node, name):
+    def lookup(self, node, name, *, borrowing=False):
+        if not borrowing and any(self.active_loans.get(name, ())):
+            self.err(node, f"Cannot access {name!r} while exclusively borrowed by another argument")
         for scope in reversed(self.scopes):
             if name in scope:
                 return scope[name]
@@ -207,6 +267,8 @@ class _Emitter:
         return value[1]
 
     def expr(self, e):
+        if isinstance(e, a.BorrowExpr):
+            self.err(e, 'Borrows are allowed only as direct reference arguments')
         if isinstance(e, a.LiteralExpr):
             if type(e.value) is bool:
                 return self.temp("bool", "true" if e.value else "false")
@@ -215,6 +277,8 @@ class _Emitter:
             self.err(e, "Native literals must be signed 64-bit integers or booleans")
         if isinstance(e, a.IdentExpr):
             typ, c = self.lookup(e, e.name)
+            if typ == 'buffer':
+                self.err(e, 'Owned heap buffers cannot be copied; borrow them or access elements')
             return self.temp(typ, c)
         if isinstance(e, a.ListExpr):
             if not 1 <= len(e.elements) <= 1024:
@@ -230,6 +294,11 @@ class _Emitter:
             member_type, c_member = self.field(e, typ, e.name)
             return self.temp(member_type, f"{value}.{c_member}")
         if isinstance(e, a.IndexExpr):
+            if isinstance(e.target, a.IdentExpr):
+                typ, c = self.lookup(e.target, e.target.name)
+                if typ == "buffer":
+                    idx = self.need(e.index, self.expr(e.index), "int")
+                    return self.temp("byte", f"{c}.data[rv_index({idx}, {c}.len, {e.span.line})]")
             target = self.expr(e.target)
             if not isinstance(target[0], tuple):
                 self.err(e, "Native indexing requires a fixed array")
@@ -289,11 +358,44 @@ class _Emitter:
             c, param_types, result_type = self.functions[name]
             if len(e.args) != len(param_types):
                 self.err(e, f"{name} expects {len(param_types)} arguments")
-            args = [self.need(arg, self.expr(arg), typ) for arg, typ in zip(e.args, param_types)]
-            return self.temp(result_type, f"{c}({', '.join(args)})")
+            args = []
+            loans = []
+            try:
+                for arg, typ in zip(e.args, param_types):
+                    if isinstance(typ, _RefType):
+                        args.append(self.borrow_arg(arg, typ, loans))
+                    else:
+                        args.append(self.need(arg, self.expr(arg), typ))
+                return self.temp(result_type, f"{c}({', '.join(args)})")
+            finally:
+                for name in reversed(loans):
+                    self.active_loans[name].pop()
+                    if not self.active_loans[name]:
+                        del self.active_loans[name]
         self.err(e, f"Unsupported native expression: {type(e).__name__}")
 
+    def borrow_arg(self, arg, expected, loans):
+        if not isinstance(arg, a.BorrowExpr) or arg.mutable != expected.mutable:
+            self.err(arg, f"Expected explicit {_type_label(expected)} borrow")
+        typ, c = self.lookup(arg, arg.name, borrowing=True)
+        if typ != expected.target:
+            self.err(arg, f"Borrow type mismatch: expected {_type_label(expected.target)}, got {_type_label(typ)}")
+        if arg.mutable and self.ref_params.get(arg.name) is False:
+            self.err(arg, f"Cannot mutably borrow shared reference {arg.name!r}")
+        existing = self.active_loans.get(arg.name, [])
+        if existing and (arg.mutable or any(existing)):
+            self.err(arg, f"Conflicting loans of {arg.name!r}: exclusive borrow requires unique access")
+        self.active_loans.setdefault(arg.name, []).append(arg.mutable)
+        loans.append(arg.name)
+        return f"&({c})"
+
     def intrinsic(self, e, name):
+        if name == "buffer":
+            self.err(e, "Heap buffers must be created directly in a local let binding")
+        if name == "len" and len(e.args) == 1 and isinstance(e.args[0], a.IdentExpr):
+            typ, c = self.lookup(e.args[0], e.args[0].name)
+            if typ == "buffer":
+                return self.temp("int", f"{c}.len")
         if name in ("read_byte", "write_byte") and self.contract:
             self.err(e, "I/O is not allowed in native contracts")
         arity = 0 if name == "read_byte" else 1 if name in (
@@ -353,13 +455,28 @@ class _Emitter:
             return self.temp("bool", f"{x} {op} {y}")
         self.err(node, f"Unsupported native operator {op!r}")
 
-    def block(self, body):
+    def enter_scope(self):
         self.scopes.append({})
+        self.owner_scopes.append([])
+
+    def cleanup(self, first):
+        # Reverse declaration order; called before every explicit scope exit.
+        for scope in reversed(self.owner_scopes[first:]):
+            for owner in reversed(scope):
+                self.emit(f"rv_drop(&{owner});")
+
+    def leave_scope(self):
+        self.cleanup(len(self.owner_scopes) - 1)
+        self.owner_scopes.pop()
+        self.scopes.pop()
+
+    def block(self, body):
+        self.enter_scope()
         self.depth += 1
         for stmt in body:
             self.stmt(stmt)
+        self.leave_scope()
         self.depth -= 1
-        self.scopes.pop()
 
     def branches(self, branches, otherwise):
         if not branches:
@@ -382,6 +499,16 @@ class _Emitter:
 
     def stmt(self, s):
         if isinstance(s, a.LetStmt):
+            if (isinstance(s.value, a.CallExpr) and isinstance(s.value.callee, a.IdentExpr)
+                    and s.value.callee.name == "buffer"):
+                if len(s.value.args) != 1:
+                    self.err(s, "buffer() expects exactly one i64 length")
+                if s.type_annotation is not None and s.type_annotation != "bytes":
+                    self.err(s, "Heap buffer initializer requires bytes type")
+                size = self.need(s, self.expr(s.value.args[0]), "int")
+                c = self.define(s, s.name, "buffer", f"rv_allocate({size}, {s.span.line})")
+                self.owner_scopes[-1].append(c)
+                return
             typ, value = self.expr(s.value)
             if s.type_annotation is not None:
                 declared = self.annotation(s, s.type_annotation)
@@ -399,7 +526,11 @@ class _Emitter:
             self.emit(f"{place} = {value};")
         elif isinstance(s, (a.AssignStmt, a.CompoundAssignStmt)):
             if isinstance(s, a.AssignStmt):
+                if self.ref_params.get(s.name) is False:
+                    self.err(s, f"Cannot write through shared reference {s.name!r}")
                 typ, c = self.lookup(s, s.name)
+                if typ == 'buffer':
+                    self.err(s, 'Owned heap buffers cannot be reassigned')
                 val = self.expr(s.value)
             else:
                 if isinstance(s.target, a.IndexExpr):
@@ -432,7 +563,9 @@ class _Emitter:
             self.emit(f"if (!{cond}) break;")
             self.depth -= 1
             self.loop += 1
+            self.loop_scopes.append(len(self.scopes))
             self.block(s.body)
+            self.loop_scopes.pop()
             self.loop -= 1
             self.emit("}")
         elif isinstance(s, a.ForStmt):
@@ -443,23 +576,27 @@ class _Emitter:
             iterator = self.fresh()
             self.emit(f"for (int64_t {iterator} = {start}; {iterator} < {stop}; ++{iterator}) {{")
             self.depth += 1
-            self.scopes.append({})
+            self.loop_scopes.append(len(self.scopes))
+            self.enter_scope()
             self.define(s, s.var_name, "int", iterator)
             self.loop += 1
             for stmt in s.body:
                 self.stmt(stmt)
             self.loop -= 1
-            self.scopes.pop()
+            self.leave_scope()
+            self.loop_scopes.pop()
             self.depth -= 1
             self.emit("}")
         elif isinstance(s, (a.BreakStmt, a.ContinueStmt)):
             if not self.loop:
                 self.err(s, "Loop control outside loop")
+            self.cleanup(self.loop_scopes[-1])
             self.emit("break;" if isinstance(s, a.BreakStmt) else "continue;")
         elif isinstance(s, a.ReturnStmt):
             if not self.in_function or s.value is None:
                 self.err(s, "Native return requires a value in a function")
             self.emit(f"rv_result = {self.need(s, self.expr(s.value), self.return_type)};")
+            self.cleanup(1)
             self.emit("goto rv_done;")
         else:
             self.err(s, f"Unsupported native statement: {type(s).__name__}")
@@ -471,6 +608,8 @@ class _Emitter:
 
     def place(self, target):
         if isinstance(target, a.IdentExpr):
+            if self.ref_params.get(target.name) is False:
+                self.err(target, f"Cannot write through shared reference {target.name!r}")
             return self.lookup(target, target.name)
         if isinstance(target, a.GetAttrExpr):
             owner_type, owner = self.place(target.target)
@@ -480,9 +619,12 @@ class _Emitter:
 
     def array_lvalue(self, node, target, index):
         typ, c = self.place(target)
-        if not isinstance(typ, tuple):
-            self.err(node, "Native array writes require a fixed array")
-        elem, length = typ
+        if typ == 'buffer':
+            elem, length = "byte", f"{c}.len"
+        elif isinstance(typ, tuple):
+            elem, length = typ
+        else:
+            self.err(node, "Native indexed writes require a fixed array or owned buffer")
         idx = self.need(index, self.expr(index), "int")
         checked = self.fresh()
         self.emit(f"size_t {checked} = rv_index({idx}, {length}, {node.span.line});")
@@ -507,23 +649,32 @@ class _Emitter:
             self.err(s, "Native functions must return a value on every path")
         c = self.fresh()
         self.scopes = [{}]
+        self.owner_scopes = [[]]
         self.in_function = True
+        self.ref_params = {}
         self.return_type = self.annotation(s, s.return_type) if s.return_type else "int"
+        if self.return_type == "buffer":
+            self.err(s, "Owned heap buffers cannot be returned")
         params = []
         param_types = []
         for p in s.params:
             if p.is_rest or p.default is not None:
                 self.err(p, "Native functions do not support default or variadic parameters")
-            typ = self.annotation(p, p.type_annotation) if p.type_annotation else "int"
+            typ = self.parameter_type(p, p.type_annotation)
             param_types.append(typ)
-            params.append(self.ctype(typ) + " " + self.define(p, p.name, typ))
+            c_param = self.define(p, p.name, typ)
+            params.append(self.ctype(typ) + " " + c_param)
+            if isinstance(typ, _RefType):
+                self.ref_params[p.name] = typ.mutable
+                self.scopes[0][p.name] = (typ.target, f"(*{c_param})")
         # A function becomes callable only after its definition: no recursion.
         self.emit(f"static {self.ctype(self.return_type)} {c}({', '.join(params) or 'void'}) {{")
         self.depth += 1
         self.old = {}
         for p in s.params:
             typ, value = self.lookup(p, p.name)
-            self.old[p.name] = self.temp(typ, value)
+            if typ != 'buffer':
+                self.old[p.name] = self.temp(typ, value)
         self.emit(f"{self.ctype(self.return_type)} rv_result = {{0}};")
         for clause in s.contracts:
             if clause.kind == "requires":
@@ -543,7 +694,9 @@ class _Emitter:
         self.return_type = None
         self.in_function = False
         self.scopes = [{}]
+        self.owner_scopes = [[]]
         self.old = {}
+        self.ref_params = {}
 
     def record(self, s):
         if (s.name in self.records or s.name in self.functions
@@ -560,6 +713,8 @@ class _Emitter:
             if field.name in fields:
                 self.err(field, f"Duplicate field {field.name!r}")
             field_type = self.annotation(field, field.type_annotation)
+            if field_type == 'buffer':
+                self.err(field, 'Owned heap buffers cannot be record fields')
             size_bound += (field_type.size_bound if isinstance(field_type, _RecordType)
                            else 8 * field_type[1] if isinstance(field_type, tuple) else 8)
             if size_bound > 16384:
@@ -590,6 +745,7 @@ class _Emitter:
         self.emit("    rv_binary_stdio(false, false);")
         self.block(main)
         self.lines[mode_line] = f"    rv_binary_stdio({str(self.uses_input).lower()}, {str(self.uses_output).lower()});"
+        self.emit('    rv_heap_check();')
         self.emit('    if (fflush(stdout) == EOF || ferror(stdout)) rv_fail("output error", 1);')
         self.emit("    return 0;")
         self.emit("}")

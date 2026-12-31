@@ -88,6 +88,14 @@ class MapExpr(Expr):
 
 
 @dataclass
+class BorrowExpr(Expr):
+    """Native-only call-scoped borrow of an entire local binding."""
+    name: str
+    mutable: bool
+    span: SourceSpan
+
+
+@dataclass
 class UnaryExpr(Expr):
     op: str  # "-", "+", "not"
     operand: Expr
