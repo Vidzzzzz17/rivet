@@ -1,0 +1,35 @@
+# Slice parameters are borrowed descriptors; no copies of the backing data.
+fn first[T](items:&Slice[T]):T
+    requires len(items)>0
+    return items[0]
+end
+fn add(items:&mut Slice[i64], value:i64):i64
+    requires len(items)>0
+    ensures items[0]==result
+    items[0]+=value
+    return items[0]
+end
+fn change_tail(items:&mut Slice[i64]):i64
+    requires len(items)>=2
+    let n=len(items)
+    return add(view(&mut items,1,n),5)
+end
+let values:Vec[i64]=vec()
+push(&mut values,10)
+push(&mut values,20)
+push(&mut values,30)
+say change_tail(view(&mut values,0,3))
+say first[i64](view(&values,1,2))
+if true
+    let all=view(&mut values,0,3)
+    say first[i64](&all)
+    if true
+        let tail=view(&mut all,1,3)
+        say add(&mut tail,7)
+    end
+    say all[1]
+end
+push(&mut values,40)
+say len(values)
+let bytes=bytes_from("abc")
+say first[u8](view(&bytes,1,3))

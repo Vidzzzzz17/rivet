@@ -1,4 +1,4 @@
-# Lexical borrowed views (Alpha 19)
+# Native borrowed views (Alpha 19–20)
 
 Native Rivet now supports **non-owning, zero-copy slices** of local fixed arrays,
 owned bytes and vectors. A view is tied to the lexical block that creates it.
@@ -35,16 +35,17 @@ indexed assignment and compound assignment without resizing the root.
   access the exclusively borrowed root before creating the view.
 - Views may be created from a call-scoped shared or exclusive reference,
   subject to the existing mutability and alias rules.
-- A view is a local descriptor only: it cannot be copied, reassigned, returned,
-  passed to an ordinary function, stored in a record/vector, or used as the root
-  of a second view. No explicit view type annotation is needed or allowed.
+- A view cannot be copied, reassigned, returned, stored in a record/vector, or
+  passed by ordinary value. Alpha 20 allows explicit reborrows into slice
+  parameters and nested subviews, as described below. Local view types are
+  inferred; do not annotate local values with Slice[T].
 - Lexical scopes release loans automatically. After the block, owners can
   again be moved, resized or mutably borrowed. Nested blocks, loops and early
   returns do not extend a view beyond its lifetime.
 
-This is an actual lexical loan mechanism, not generalized lifetime inference,
-persistent references between arbitrary functions, or field-splitting
-analysis. All loans conservatively cover the whole root, even disjoint slices.
+This is lexical and call-scoped lifetime checking, not generalized lifetime
+inference, returning references, or field-splitting analysis. Loans
+conservatively cover the whole immediate source, even disjoint slices.
 The compiler still rejects unsupported escaping aliases. The native C11
 backend emits const or mutable data/length descriptors. Empty views have no
 dereferenceable pointer. This is not a formal proof of the whole compiler.
@@ -53,3 +54,58 @@ Try `python -m rivet build examples/systems/views.rvt -o views.exe` on Windows,
 or use `-o views` on Linux/macOS. Tests cover successful mutation, read-only
 access, conflicting aliases/resize/move, escape attempts, bounds, early loop
 exits and UBSan/heap balance.
+
+## Alpha 20: views across functions
+
+Declare `&Slice[T]` for shared access or `&mut Slice[T]` for exclusive access.
+T is a copyable named element type, including concrete nominal values.
+Slice parameters are non-owning data/length descriptors valid for the call.
+They may be reborrowed to another native function, including generic and
+module-linked functions.
+
+```rivet
+fn first[T](items: &Slice[T]): T
+    requires len(items) > 0
+    return items[0]
+end
+
+fn increment(items: &mut Slice[i64]): i64
+    requires len(items) > 0
+    items[0] += 1
+    return items[0]
+end
+
+let data = [10, 20, 30]
+say increment(view(&mut data, 1, 3))
+if true
+    let part = view(&data, 0, 2)
+    say first[i64](&part)
+end
+say data[1]
+```
+
+Output: 21, 10, 21. A direct view argument holds its source loan only until
+the call completes, with all later arguments checked while that loan is
+active. A named lexical view passed using `&part` or `&mut part` retains its
+original block lifetime. A mutable parent may be reborrowed as shared; a
+shared view cannot be reborrowed as mutable. The compiler rejects mismatched
+element types, implicit descriptor copies, conflicting argument aliases,
+root resizing/moves and escaping references.
+
+Subview syntax `view(&part, start, end)` or `view(&mut part, start, end)`
+selects an initialized subrange of an existing view. The subview holds a
+loan on its immediate parent and cannot outlive it. Nested reborrows remain
+conservative: simultaneous mutable views of disjoint ranges of the same
+parent are not supported. Compute any length needed from an exclusive
+source before borrowing it.
+
+Slice parameters can be read in native contracts, but whole-slice
+`old(slice)` snapshots are not available. Slice values cannot escape through
+return types, fields, enum payloads, owned collections, arbitrary C ABI
+exports or isolated parallel workers. Copying individual elements remains
+valid.
+
+Run `python -m rivet build examples/systems/view_params.rvt -o view_params.exe`
+on Windows. The dedicated regression suite exercises generic functions,
+module linking, nested reborrowing, left-to-right argument evaluation,
+runtime bounds, and compile-time rejection of aliasing or escaping slices.
