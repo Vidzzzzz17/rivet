@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import difflib
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
@@ -75,91 +76,138 @@ def is_truthy(value: Any) -> bool:
         return value != 0
     if isinstance(value, (str, list)):
         return len(value) > 0
-    if isinstance(value, (RivetMap, RivetRange)):
+    if isinstance(value, RivetRange):
+        return value.length() > 0
+    if isinstance(value, RivetMap):
         return len(value) > 0
     return True
 
 
+# Bound structural recursion before Python's own stack limit. Repeated
+# references are normal; a cycle is not a host-language exception.
+MAX_VALUE_DEPTH = 100
+MAX_RANGE_SLICE_ITEMS = 1_000_000
+
+
+def _check_value_depth(depth: int) -> None:
+    if depth > MAX_VALUE_DEPTH:
+        raise RivetRuntimeError("Nested value exceeds the structural operation depth limit")
+
+
 def values_equal(left: Any, right: Any) -> bool:
-    if isinstance(left, bool) or isinstance(right, bool):
-        return type(left) is type(right) and left == right
-    if is_number(left) and is_number(right):
-        return left == right
-    if isinstance(left, list) and isinstance(right, list):
-        if len(left) != len(right):
-            return False
-        return all(values_equal(a, b) for a, b in zip(left, right))
-    if isinstance(left, RivetMap) and isinstance(right, RivetMap):
-        if len(left) != len(right):
-            return False
-        for k, v in left.items():
-            if not right.has_key(k):
+    seen = set()
+
+    def equal(l: Any, r: Any, depth: int) -> bool:
+        _check_value_depth(depth)
+        if isinstance(l, bool) or isinstance(r, bool):
+            return type(l) is type(r) and l == r
+        if is_number(l) and is_number(r):
+            return l == r
+        if isinstance(l, RivetInstance):
+            l.validate()
+        if isinstance(r, RivetInstance) and r is not l:
+            r.validate()
+        if isinstance(l, (list, RivetMap, RivetInstance)):
+            if l is r:
+                return True
+            if type(l) is not type(r):
                 return False
-            if not values_equal(v, right.get(k)):
-                return False
-        return True
-    if isinstance(left, RivetRange) and isinstance(right, RivetRange):
-        return (left.start, left.stop, left.step) == (right.start, right.stop, right.step)
-    if isinstance(left, RivetInstance) and isinstance(right, RivetInstance):
-        if left is right:
-            return True
-        return left.struct is right.struct and left.fields == right.fields
-    return left == right
+            pair = (id(l), id(r))
+            if pair in seen:
+                return True
+            seen.add(pair)
+            if isinstance(l, list):
+                return len(l) == len(r) and all(equal(x, y, depth + 1) for x, y in zip(l, r))
+            if isinstance(l, RivetMap):
+                return len(l) == len(r) and all(r.has_key(k) and equal(v, r.get(k), depth + 1) for k, v in l.items())
+            return l.struct is r.struct and l.fields.keys() == r.fields.keys() and all(
+                equal(v, r.fields[k], depth + 1) for k, v in l.fields.items())
+        if isinstance(r, (list, RivetMap, RivetInstance)):
+            return False
+        if isinstance(l, RivetRange) and isinstance(r, RivetRange):
+            return (l.start, l.stop, l.step) == (r.start, r.stop, r.step)
+        # Callable and module objects carry environments, not value graphs.
+        if isinstance(l, (RivetFunction, RivetBuiltin, RivetBoundMethod, RivetStruct, RivetModule)) or hasattr(l, "closure"):
+            return l is r
+        return l == r
+
+    return equal(left, right, 0)
 
 
 def format_value(value: Any, *, repr_strings: bool = False) -> str:
-    if value is None:
-        return "none"
-    if value is True:
-        return "true"
-    if value is False:
-        return "false"
-    if isinstance(value, str):
-        return repr(value) if repr_strings else value
-    if isinstance(value, list):
-        inner = ", ".join(format_value(v, repr_strings=True) for v in value)
-        return f"[{inner}]"
-    if isinstance(value, RivetMap):
-        pairs = ", ".join(
-            f"{format_value(k, repr_strings=True)}: {format_value(v, repr_strings=True)}"
-            for k, v in value.items()
-        )
-        return "{" + pairs + "}"
-    if isinstance(value, RivetRange):
-        if value.step == 1:
-            return f"{value.start}..{value.stop}"
-        return f"range({value.start}, {value.stop}, {value.step})"
-    if isinstance(value, RivetStruct):
-        return f"<struct {value.name}>"
-    if isinstance(value, RivetInstance):
-        fields_str = ", ".join(
-            f"{k}: {format_value(v, repr_strings=True)}" for k, v in value.fields.items()
-        )
-        return f"{value.struct.name}{{{fields_str}}}"
-    if isinstance(value, RivetModule):
-        return f"<module {value.name}>"
-    if isinstance(value, RivetBoundMethod):
-        return f"<method {value.instance.struct.name}.{value.method.name}>"
-    if isinstance(value, RivetFunction):
-        return f"<fn {value.name}>"
-    if isinstance(value, RivetBuiltin):
-        return f"<builtin fn {value.name}>"
-    return str(value)
+    active = set()
+
+    def render(v: Any, quoted: bool, depth: int) -> str:
+        _check_value_depth(depth)
+        if v is None:
+            return "none"
+        if v is True:
+            return "true"
+        if v is False:
+            return "false"
+        if isinstance(v, str):
+            return repr(v) if quoted else v
+        if isinstance(v, (list, RivetMap, RivetInstance)):
+            ident = id(v)
+            if ident in active:
+                return "<cycle>"
+            active.add(ident)
+            try:
+                if isinstance(v, list):
+                    return "[" + ", ".join(render(x, True, depth + 1) for x in v) + "]"
+                if isinstance(v, RivetMap):
+                    return "{" + ", ".join(f"{render(k, True, depth + 1)}: {render(x, True, depth + 1)}" for k, x in v.items()) + "}"
+                v.validate()
+                return v.struct.name + "{" + ", ".join(f"{k}: {render(x, True, depth + 1)}" for k, x in v.fields.items()) + "}"
+            finally:
+                active.remove(ident)
+        if isinstance(v, RivetRange):
+            if v.step == 1:
+                return f"{v.start}..{v.stop}"
+            return f"range({v.start}, {v.stop}, {v.step})"
+        if isinstance(v, RivetStruct):
+            return f"<struct {v.name}>"
+        if isinstance(v, RivetModule):
+            return f"<module {v.name}>"
+        if isinstance(v, RivetBoundMethod):
+            return f"<method {v.instance.struct.name}.{v.method.name}>"
+        if isinstance(v, RivetFunction):
+            return f"<fn {v.name}>"
+        if isinstance(v, RivetBuiltin):
+            return f"<builtin fn {v.name}>"
+        return str(v)
+
+    return render(value, repr_strings, 0)
 
 
 def snapshot_value(value: Any) -> Any:
-    """Create a deep value snapshot for ``old(...)`` contract expressions."""
-    if isinstance(value, list):
-        return [snapshot_value(item) for item in value]
-    if isinstance(value, RivetMap):
-        snap = RivetMap()
-        for k, v in value.items():
-            snap.set(k, snapshot_value(v))
-        return snap
-    if isinstance(value, RivetInstance):
-        snap_fields = {k: snapshot_value(v) for k, v in value.fields.items()}
-        return RivetInstance(struct=value.struct, fields=snap_fields)
-    return value
+    """Snapshot old() values without losing cycles or shared references."""
+    memo: Dict[int, Any] = {}
+
+    def copy(v: Any, depth: int) -> Any:
+        _check_value_depth(depth)
+        if not isinstance(v, (list, RivetMap, RivetInstance)):
+            return v
+        ident = id(v)
+        if ident in memo:
+            return memo[ident]
+        if isinstance(v, list):
+            result: Any = []
+            memo[ident] = result
+            result.extend(copy(x, depth + 1) for x in v)
+        elif isinstance(v, RivetMap):
+            result = RivetMap()
+            memo[ident] = result
+            for k, x in v.items():
+                result.set(k, copy(x, depth + 1))
+        else:
+            v.validate()
+            result = RivetInstance(struct=v.struct)
+            memo[ident] = result
+            result.fields.update({k: copy(x, depth + 1) for k, x in v.fields.items()})
+        return result
+
+    return copy(value, 0)
 
 
 def eval_binary_op(
@@ -285,7 +333,13 @@ def eval_index(
     if isinstance(target, (list, str, RivetRange)):
         if isinstance(index, RivetRange):
             if isinstance(target, RivetRange):
-                return list(target)[index.start : index.stop : index.step]
+                selected = target._range[index.start : index.stop : index.step]
+                selected_range = RivetRange(selected.start, selected.stop, selected.step)
+                if selected_range.length() > MAX_RANGE_SLICE_ITEMS:
+                    raise RivetRuntimeError(
+                        f"Range slice exceeds {MAX_RANGE_SLICE_ITEMS} materialized elements",
+                        span=span, source=source)
+                return list(selected_range)
             return target[index.start : index.stop : index.step]
         if not (isinstance(index, int) and not isinstance(index, bool)):
             raise RivetRuntimeError(
@@ -293,9 +347,10 @@ def eval_index(
                 span=span,
                 source=source,
             )
-        if index < -len(target) or index >= len(target):
+        length = target.length() if isinstance(target, RivetRange) else len(target)
+        if index < -length or index >= length:
             raise RivetRuntimeError(
-                f"Index {index} out of bounds for `{type_name(target)}` of length {len(target)}",
+                f"Index {index} out of bounds for `{type_name(target)}` of length {length}",
                 span=span,
                 source=source,
             )
@@ -456,12 +511,24 @@ class RivetRange:
     def __iter__(self) -> Iterator[int]:
         return iter(self._range)
 
+    def length(self) -> int:
+        if self.step > 0:
+            return max(0, (self.stop - self.start + self.step - 1) // self.step)
+        step = -self.step
+        return max(0, (self.start - self.stop + step - 1) // step)
+
     def __len__(self) -> int:
-        return len(self._range)
+        # Python's length protocol is limited to ssize_t. Rivet language
+        # operations use length() directly and retain arbitrary precision.
+        return self.length()
 
     def __contains__(self, item: object) -> bool:
         if not is_number(item):
             return False
+        if isinstance(item, float):
+            if not item.is_integer():
+                return False
+            item = int(item)
         return item in self._range
 
     def __getitem__(self, index: int) -> int:
@@ -501,6 +568,42 @@ class RivetStruct:
 class RivetInstance:
     struct: RivetStruct
     fields: Dict[str, Any] = field(default_factory=dict)
+    _validator: Optional[Callable[["RivetInstance"], None]] = field(default=None, repr=False, compare=False)
+    _mutation_depth: int = field(default=0, init=False, repr=False, compare=False)
+    _checking: bool = field(default=False, init=False, repr=False, compare=False)
+
+    def validate(self) -> None:
+        if self._validator is None or self._mutation_depth or self._checking:
+            return
+        self._checking = True
+        try:
+            self._validator(self)
+        finally:
+            self._checking = False
+
+    @contextmanager
+    def mutation(self, *, constructing: bool = False):
+        # Nested methods share one mutation boundary. A failed boundary rolls
+        # back direct field bindings, not side effects on aliased objects.
+        if self._checking:
+            raise RivetRuntimeError("Cannot mutate an instance while checking its invariant")
+        outer = self._mutation_depth == 0 and self._validator is not None
+        if outer and not constructing:
+            self.validate()
+        prior = dict(self.fields) if outer else None
+        self._mutation_depth += 1
+        try:
+            try:
+                yield
+            finally:
+                self._mutation_depth -= 1
+            if outer:
+                self.validate()
+        except BaseException:
+            if prior is not None:
+                self.fields.clear()
+                self.fields.update(prior)
+            raise
 
 
 @dataclass

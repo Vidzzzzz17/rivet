@@ -583,23 +583,27 @@ class Interpreter:
                 raise
 
         if isinstance(callee, RivetStruct):
-            inst = RivetInstance(struct=callee)
-            init_fn = callee.methods.get("init")
-            if init_fn is not None:
-                self._call_function(init_fn, args, call_span, self_instance=inst)
-            elif args:
-                raise RivetRuntimeError(
-                    f"`{callee.name}()` expects 0 argument(s), got {len(args)}",
-                    span=call_span,
-                    source=self.source,
-                )
-            self._check_invariants(inst)
+            inst = RivetInstance(struct=callee,
+                                 _validator=self._check_invariants if callee.invariants else None)
+            with inst.mutation(constructing=True):
+                init_fn = callee.methods.get("init")
+                if init_fn is not None:
+                    self._call_function(init_fn, args, call_span, self_instance=inst)
+                elif args:
+                    raise RivetRuntimeError(
+                        f"`{callee.name}()` expects 0 argument(s), got {len(args)}",
+                        span=call_span,
+                        source=self.source,
+                    )
             return inst
 
         if isinstance(callee, RivetBoundMethod):
-            result = self._call_function(callee.method, args, call_span, self_instance=callee.instance)
-            self._check_invariants(callee.instance)
-            return result
+            # Read-only helpers may be used by invariant expressions; writes
+            # from those helpers are still rejected by set_attribute.
+            if callee.instance._checking:
+                return self._call_function(callee.method, args, call_span, self_instance=callee.instance)
+            with callee.instance.mutation():
+                return self._call_function(callee.method, args, call_span, self_instance=callee.instance)
 
         if isinstance(callee, RivetFunction):
             return self._call_function(callee, args, call_span)

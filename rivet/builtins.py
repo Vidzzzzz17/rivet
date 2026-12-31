@@ -94,7 +94,9 @@ def create_builtins() -> Dict[str, RivetBuiltin]:
     def b_len(args: List[Any], span: SourceSpan, source: str) -> int:
         _arity("len", args, 1, span, source)
         val = args[0]
-        if isinstance(val, (str, list, RivetMap, RivetRange)):
+        if isinstance(val, RivetRange):
+            return val.length()
+        if isinstance(val, (str, list, RivetMap)):
             return len(val)
         raise RivetRuntimeError(
             f"`len()` does not support type `{type_name(val)}`",

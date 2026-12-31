@@ -110,6 +110,9 @@ def cmd_run(
         except RivetError as exc:
             print(exc.format(), file=sys.stderr)
             return 1
+        except (IndexError, KeyError, TypeError, AttributeError, ValueError, OverflowError) as exc:
+            print(f"Error: Invalid or failed compiled bytecode ({type(exc).__name__})", file=sys.stderr)
+            return 1
         return 0
 
     source = _read_file(path)
