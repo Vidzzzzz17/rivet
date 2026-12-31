@@ -127,7 +127,7 @@ python -m scripts.package_preview --output dist --offline
 Use `--offline` when the build tools are already installed; omit it to let
 pip use its normal build isolation. The output directory must be new. The
 script emits one compiler wheel, four native executables (parallel, copy
-CLI, recoverable file and TCP client), a size/SHA-256 manifest and SHA256SUMS. It executes the packaged
+CLI, recoverable file and TCP client), a checked scalar shared library and C header, a size/SHA-256 manifest and SHA256SUMS. It executes the packaged
 parallel demo before recording hashes. GitHub Actions produces these
 unsigned preview artifacts on Windows, Linux and macOS. The compiler wheel
 requires Python and installed C tooling to build new executables; the built

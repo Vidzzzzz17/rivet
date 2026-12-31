@@ -36,6 +36,9 @@ jobs:
       - name: Compare native checksum with C and available Rust
         if: matrix.os == 'ubuntu-latest'
         run: python -m benchmarks.compare --size 1048576 --runs 3
+      - name: Compare checked CPU recurrence versus C and Rust
+        if: matrix.os == 'ubuntu-latest'
+        run: python -m benchmarks.compute --iterations 5000000 --runs 5 --require-rust
       - name: Install command
         run: python -m pip install .
       - name: Verify installed command

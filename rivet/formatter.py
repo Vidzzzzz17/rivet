@@ -38,6 +38,27 @@ def _strip_comments_and_strings(line: str) -> str:
     return "".join(out)
 
 
+def _expression_function(code: str) -> bool:
+    """Recognize a named expression-bodied function after its complete header.
+    Equals signs in default arguments or strings do not close a block.
+    """
+    if not re.match(r"^fn\s+[^\W\d]\w*\s*(?:\[|\()",code):
+        return False
+    depth=0
+    seen_params=False
+    for i,ch in enumerate(code):
+        if ch in "([{":
+            if ch=="(" and depth==0:
+                seen_params=True
+            depth+=1
+        elif ch in ")]}":
+            depth=max(0,depth-1)
+        elif ch=="=" and seen_params and depth==0:
+            if (i==0 or code[i-1] not in "=!<>") and (i+1==len(code) or code[i+1]!="="):
+                return True
+    return False
+
+
 def _net_block_delta(line: str) -> int:
     code = _strip_comments_and_strings(line)
     tokens = re.findall(r"\b(?:fn|if|while|for|struct|try|end)\b", code)
@@ -47,7 +68,7 @@ def _net_block_delta(line: str) -> int:
             delta -= 1
         else:
             delta += 1
-    return delta
+    return delta - (1 if _expression_function(code) else 0)
 
 
 def format_source(source: str, *, indent_size: int = 4) -> str:

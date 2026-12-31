@@ -16,7 +16,7 @@ from .errors import RivetError
 from .formatter import format_source
 from .interpreter import Interpreter
 from .lexer import Lexer
-from .native import emit_c, build_native
+from .native import emit_c, build_native, emit_library, build_library, library_suffix
 from pathlib import Path
 from .parser import Parser
 from .runtime import RivetBuiltin, RivetFunction, format_value
@@ -418,7 +418,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_native.add_argument("file", help="Path to the .rvt source file")
     p_native.add_argument("-o", "--out", help="New executable path")
     p_native.add_argument("--cc", help="Installed GCC-compatible compiler executable")
+    p_native.add_argument("--opt-level",choices=("0","1","2","3","s"),default="2",help="C optimizer level; checked semantics retained")
+    p_native.add_argument("--intrinsic-checks",action="store_true",help="Experimental compiler overflow intrinsics, benchmark on your workload")
     p_native.add_argument("--project-root", help="Explicit root allowed for native imports")
+
+    p_library = sub.add_parser("build-lib", help="Build a checked native scalar C ABI library")
+    p_library.add_argument("file", help="Path to declarations-only .rvt source")
+    p_library.add_argument("--export", action="append", required=True, help="Explicit concrete function name (repeatable)")
+    p_library.add_argument("-o", "--out", help="New .dll, .so or .dylib path")
+    p_library.add_argument("--cc", help="Installed GCC-compatible compiler")
+    p_library.add_argument("--opt-level",choices=("0","1","2","3","s"),default="2")
+    p_library.add_argument("--intrinsic-checks",action="store_true")
+    p_library.add_argument("--project-root", help="Explicit root allowed for native imports")
+    p_header = sub.add_parser("abi-header", help="Print the matching C ABI header; does not compile or run")
+    p_header.add_argument("file", help="Path to declarations-only .rvt source")
+    p_header.add_argument("--export", action="append", required=True, help="Explicit concrete function name (repeatable)")
+    p_header.add_argument("--project-root", help="Explicit root allowed for native imports")
 
     p_emit = sub.add_parser("emit-c", help="Print experimental checked C11 output")
     p_emit.add_argument("file", help="Path to the .rvt source file")
@@ -464,6 +479,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "run",
         "compile",
         "build",
+        "build-lib",
+        "abi-header",
         "emit-c",
         "native-check",
         "check",
@@ -488,6 +505,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return cmd_run(args.file, engine=args.engine, optimize=not args.no_opt, show_time=args.time)
     if args.command == "compile":
         return cmd_compile(args.file, out_path=args.out, optimize=not args.no_opt)
+    if args.command in ("build-lib", "abi-header"):
+        source = _read_file(args.file)
+        if source is None:
+            return 1
+        try:
+            root = Path(args.project_root).resolve() if args.project_root else Path(args.file).resolve().parent
+            if args.command == "abi-header":
+                _, header = emit_library(source, args.export, filename=args.file, module_root=root)
+                print(header, end="")
+            else:
+                out = Path(args.out or str(Path(args.file).with_suffix(library_suffix())))
+                built = build_library(source, out, args.export, filename=args.file, compiler=args.cc, module_root=root,opt_level=args.opt_level,intrinsic_checks=args.intrinsic_checks)
+                print(f"Built native library: {built}")
+        except RivetError as exc:
+            print(exc.format(), file=sys.stderr)
+            return 1
+        return 0
     if args.command in ("build", "emit-c", "native-check"):
         source = _read_file(args.file)
         if source is None:
@@ -502,7 +536,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             else:
                 suffix = ".exe" if os.name == "nt" else ".native"
                 out = Path(args.out or str(Path(args.file).with_suffix(suffix)))
-                built = build_native(source, out, filename=args.file, compiler=args.cc, module_root=root)
+                built = build_native(source, out, filename=args.file, compiler=args.cc, module_root=root,opt_level=args.opt_level,intrinsic_checks=args.intrinsic_checks)
                 print(f"Built native executable: {built}")
         except RivetError as exc:
             print(exc.format(), file=sys.stderr)

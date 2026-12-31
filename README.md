@@ -1,4 +1,4 @@
-# Rivet v1.2 (development alpha 12)
+# Rivet v1.2 (development alpha 13)
 
 > *"Easier than Python, fastened by proof."*
 
@@ -58,9 +58,20 @@ experimental systems-language subset, not Rust or Rattle parity. Static proof re
 advisory and do not replace runtime checks. Run only trusted source and bytecode;
 the VM's standard library can access the filesystem and network.
 
+## Simple expression functions
+
+```rivet
+fn square(x) = x*x
+say square(12)
+```
+
+No explicit return or end is needed for named single-expression functions. Both the interpreter/VM and native compiler understand this syntax; the native compiler still checks types. Use normal block functions for contracts and multiple statements.
+
 ## Systems tooling
 
 - [Locked local projects](docs/native-projects.md): `init/check/status/lock/verify/build` with starter templates, exact source hashes and a locked snapshot.
+- [Checked native C ABI libraries and optimization modes](docs/native-abi.md): build a scalar DLL/shared library and generate the matching C header, contain checked contract failures, benchmark explicit optimizer modes.
+- [Completion plan](docs/completion-plan.md): the single-project milestones and production-release gates.
 - [Language server](docs/language-server.md): `python -m rivet.lsp` for stdio LSP diagnostics and declaration symbols.
 - [Independent affine proof certificates](docs/proof-certificates.md): `python -m rivet.proof_certificate prove/check` over explicit bounded IR, not the compiled machine code.
 - [Unsigned preview packages](docs/native-runtime.md#preview-distribution): compiler wheel, native demo executables and SHA-256 manifests.
@@ -79,7 +90,7 @@ python -m rivet.project --root myapp build
 The two-file starter prints `42`. On Windows, run
 `.\myapp\build\myapp.exe`. Create a new directory; existing projects are
 never overwritten by `init`. A lock made by a previous compiler version
-needs explicit review and `lock --update` before building with Alpha 12.
+needs explicit review and `lock --update` before building with Alpha 13.
 
 ## Quick Start
 

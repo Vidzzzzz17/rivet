@@ -332,7 +332,7 @@ def verify_project(path: Path) -> None:
                filename=str(snapshot / doc["entry"]), module_root=snapshot)
 
 
-def build_project(path: Path, compiler: str = None) -> Path:
+def build_project(path: Path, compiler: str = None, *, opt_level="2", intrinsic_checks=False) -> Path:
     root = _root(path)
     doc, files, encoded = _collect(root)
     _check_lock(root, encoded)
@@ -349,7 +349,7 @@ def build_project(path: Path, compiler: str = None) -> Path:
         output = _inside(root, output_name)
         return build_native(files[doc["entry"]].decode("utf-8"), output,
                             filename=str(snapshot / doc["entry"]),
-                            compiler=compiler, module_root=snapshot)
+                            compiler=compiler, module_root=snapshot,opt_level=opt_level,intrinsic_checks=intrinsic_checks)
 
 
 def main(argv: Sequence[str] = None) -> int:
@@ -367,6 +367,8 @@ def main(argv: Sequence[str] = None) -> int:
     commands.add_parser("verify", help="verify lock and native source")
     build = commands.add_parser("build", help="compile locked sources with installed C compiler")
     build.add_argument("--cc", help="local GCC-compatible compiler (default: clang/gcc/cc)")
+    build.add_argument("--opt-level", choices=("0","1","2","3","s"),default="2")
+    build.add_argument("--intrinsic-checks",action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "init":
@@ -390,7 +392,7 @@ def main(argv: Sequence[str] = None) -> int:
             verify_project(args.root)
             print("Project lock verified")
         else:
-            print(f"Built {build_project(args.root, args.cc)}")
+            print(f"Built {build_project(args.root, args.cc,opt_level=args.opt_level,intrinsic_checks=args.intrinsic_checks)}")
     except (RivetError, OSError, ValueError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

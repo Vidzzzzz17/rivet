@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from rivet import __version__
-from rivet.native import build_native
+from rivet.native import build_native, build_library, emit_library, library_suffix
 
 def digest(path):
     with path.open("rb") as file:
@@ -45,6 +45,21 @@ def main():
         usage=subprocess.run([str(output/("rivet-"+name+extension))],capture_output=True,timeout=20)
         if usage.returncode!=2 or not usage.stdout.startswith(b"Usage:"):
             raise RuntimeError("Packaged native utility usage check failed: "+name)
+    library_source=(root/"examples"/"systems"/"checked_library.rvt").read_text(encoding="utf-8")
+    exports=["square","divide","in_range","narrow"]
+    library=build_library(library_source,output/("rivet-checked"+library_suffix()),exports)
+    _,header=emit_library(library_source,exports)
+    (output/"rivet-checked.h").write_text(header,encoding="utf-8")
+    # Child process drops the Windows DLL handle before the artifact is archived.
+    check="""import ctypes as c,sys
+lib=c.CDLL(sys.argv[1]);f=lib.rivet_square
+f.argtypes=[c.c_int64,c.POINTER(c.c_int64)];f.restype=c.c_int32
+out=c.c_int64(0)
+assert f(12,c.byref(out))==0 and out.value==144
+assert f(-1,c.byref(out))==2 and out.value==144
+assert f(8,c.byref(out))==0 and out.value==64
+"""
+    subprocess.run([sys.executable,"-c",check,str(library)],check=True,timeout=20)
     files=[{"name":path.name,"bytes":path.stat().st_size,"sha256":digest(path)} for path in sorted(output.iterdir()) if path.is_file()]
     manifest={"rivet":__version__,"system":platform.system(),"machine":platform.machine(),"python":platform.python_version(),
               "signed":False,"preview":True,"assets":files}
