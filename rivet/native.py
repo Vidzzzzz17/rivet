@@ -110,7 +110,13 @@ _TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t"}
 _ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte"}
 _INTRINSICS = {"i64", "u8", "len", "idiv", "bit_and", "bit_or", "bit_xor",
                "bit_not", "shl", "shr", "read_byte", "write_byte"}
-_RESERVED = _INTRINSICS | {"old", "result"}
+_RESERVED = _INTRINSICS | {"old", "result", "mut"}
+
+
+@dataclass(frozen=True)
+class _RefType:
+    target: object
+    mutable: bool
 
 
 @dataclass(frozen=True)
@@ -121,6 +127,8 @@ class _RecordType:
 
 
 def _type_label(typ):
+    if isinstance(typ, _RefType):
+        return ("&mut " if typ.mutable else "&") + _type_label(typ.target)
     if isinstance(typ, _RecordType):
         return typ.name
     if isinstance(typ, tuple):
@@ -148,6 +156,8 @@ class _Emitter:
         self.return_type = None
         self.uses_input = False
         self.uses_output = False
+        self.ref_params = {}
+        self.active_loans = {}
 
     def err(self, node, message):
         raise NativeError(message, span=node.span, source=self.source,
@@ -161,6 +171,8 @@ class _Emitter:
         return "rv_v" + str(self.serial)
 
     def ctype(self, typ):
+        if isinstance(typ, _RefType):
+            return ('' if typ.mutable else 'const ') + self.ctype(typ.target) + ' *'
         if isinstance(typ, _RecordType):
             return typ.c_name
         if isinstance(typ, tuple):
@@ -181,12 +193,23 @@ class _Emitter:
             return self.records[annotation][0]
         self.err(node, f"Unknown native type {annotation!r}")
 
+    def parameter_type(self, node, annotation):
+        if annotation and annotation.startswith("&"):
+            mutable = annotation.startswith("&mut ")
+            target = annotation[5:] if mutable else annotation[1:]
+            if target.startswith("&"):
+                self.err(node, "Nested reference types are not supported")
+            return _RefType(self.annotation(node, target), mutable)
+        return self.annotation(node, annotation) if annotation else "int"
+
     def temp(self, typ, expression):
         name = self.fresh()
         self.emit(f"{self.ctype(typ)} {name} = {expression};")
         return typ, name
 
-    def lookup(self, node, name):
+    def lookup(self, node, name, *, borrowing=False):
+        if not borrowing and any(self.active_loans.get(name, ())):
+            self.err(node, f"Cannot access {name!r} while exclusively borrowed by another argument")
         for scope in reversed(self.scopes):
             if name in scope:
                 return scope[name]
@@ -207,6 +230,8 @@ class _Emitter:
         return value[1]
 
     def expr(self, e):
+        if isinstance(e, a.BorrowExpr):
+            self.err(e, 'Borrows are allowed only as direct reference arguments')
         if isinstance(e, a.LiteralExpr):
             if type(e.value) is bool:
                 return self.temp("bool", "true" if e.value else "false")
@@ -289,9 +314,36 @@ class _Emitter:
             c, param_types, result_type = self.functions[name]
             if len(e.args) != len(param_types):
                 self.err(e, f"{name} expects {len(param_types)} arguments")
-            args = [self.need(arg, self.expr(arg), typ) for arg, typ in zip(e.args, param_types)]
-            return self.temp(result_type, f"{c}({', '.join(args)})")
+            args = []
+            loans = []
+            try:
+                for arg, typ in zip(e.args, param_types):
+                    if isinstance(typ, _RefType):
+                        args.append(self.borrow_arg(arg, typ, loans))
+                    else:
+                        args.append(self.need(arg, self.expr(arg), typ))
+                return self.temp(result_type, f"{c}({', '.join(args)})")
+            finally:
+                for name in reversed(loans):
+                    self.active_loans[name].pop()
+                    if not self.active_loans[name]:
+                        del self.active_loans[name]
         self.err(e, f"Unsupported native expression: {type(e).__name__}")
+
+    def borrow_arg(self, arg, expected, loans):
+        if not isinstance(arg, a.BorrowExpr) or arg.mutable != expected.mutable:
+            self.err(arg, f"Expected explicit {_type_label(expected)} borrow")
+        typ, c = self.lookup(arg, arg.name, borrowing=True)
+        if typ != expected.target:
+            self.err(arg, f"Borrow type mismatch: expected {_type_label(expected.target)}, got {_type_label(typ)}")
+        if arg.mutable and self.ref_params.get(arg.name) is False:
+            self.err(arg, f"Cannot mutably borrow shared reference {arg.name!r}")
+        existing = self.active_loans.get(arg.name, [])
+        if existing and (arg.mutable or any(existing)):
+            self.err(arg, f"Conflicting loans of {arg.name!r}: exclusive borrow requires unique access")
+        self.active_loans.setdefault(arg.name, []).append(arg.mutable)
+        loans.append(arg.name)
+        return f"&({c})"
 
     def intrinsic(self, e, name):
         if name in ("read_byte", "write_byte") and self.contract:
@@ -399,6 +451,8 @@ class _Emitter:
             self.emit(f"{place} = {value};")
         elif isinstance(s, (a.AssignStmt, a.CompoundAssignStmt)):
             if isinstance(s, a.AssignStmt):
+                if self.ref_params.get(s.name) is False:
+                    self.err(s, f"Cannot write through shared reference {s.name!r}")
                 typ, c = self.lookup(s, s.name)
                 val = self.expr(s.value)
             else:
@@ -471,6 +525,8 @@ class _Emitter:
 
     def place(self, target):
         if isinstance(target, a.IdentExpr):
+            if self.ref_params.get(target.name) is False:
+                self.err(target, f"Cannot write through shared reference {target.name!r}")
             return self.lookup(target, target.name)
         if isinstance(target, a.GetAttrExpr):
             owner_type, owner = self.place(target.target)
@@ -508,15 +564,20 @@ class _Emitter:
         c = self.fresh()
         self.scopes = [{}]
         self.in_function = True
+        self.ref_params = {}
         self.return_type = self.annotation(s, s.return_type) if s.return_type else "int"
         params = []
         param_types = []
         for p in s.params:
             if p.is_rest or p.default is not None:
                 self.err(p, "Native functions do not support default or variadic parameters")
-            typ = self.annotation(p, p.type_annotation) if p.type_annotation else "int"
+            typ = self.parameter_type(p, p.type_annotation)
             param_types.append(typ)
-            params.append(self.ctype(typ) + " " + self.define(p, p.name, typ))
+            c_param = self.define(p, p.name, typ)
+            params.append(self.ctype(typ) + " " + c_param)
+            if isinstance(typ, _RefType):
+                self.ref_params[p.name] = typ.mutable
+                self.scopes[0][p.name] = (typ.target, f"(*{c_param})")
         # A function becomes callable only after its definition: no recursion.
         self.emit(f"static {self.ctype(self.return_type)} {c}({', '.join(params) or 'void'}) {{")
         self.depth += 1
@@ -544,6 +605,7 @@ class _Emitter:
         self.in_function = False
         self.scopes = [{}]
         self.old = {}
+        self.ref_params = {}
 
     def record(self, s):
         if (s.name in self.records or s.name in self.functions

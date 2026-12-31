@@ -8,6 +8,7 @@ from .ast_nodes import (
     AssignStmt,
     BinaryExpr,
     BreakStmt,
+    BorrowExpr,
     CallExpr,
     CompoundAssignStmt,
     ContinueStmt,
@@ -250,7 +251,14 @@ class Parser:
         return self._parse_expr_or_assign()
 
     def _parse_native_type(self) -> str:
-        """Read an explicit native-only scalar or fixed-size array type."""
+        """Read an explicit native-only value or call-scoped reference type."""
+        if self._match(TokenType.AMPERSAND):
+            mutable = self._check(TokenType.IDENT) and self._peek().lexeme == "mut"
+            if mutable:
+                self._advance()
+            if self._check(TokenType.AMPERSAND):
+                raise ParseError("Nested reference types are not supported", span=self._peek().span, source=self.source)
+            return ("&mut " if mutable else "&") + self._parse_native_type()
         if self._match(TokenType.LBRACKET):
             item = self._expect(TokenType.IDENT, "Expected native array element type")
             self._expect(TokenType.SEMICOLON, "Expected ';' before array length")
@@ -754,6 +762,13 @@ class Parser:
         return expr
 
     def _parse_unary(self) -> Expr:
+        if self.native_types and self._match(TokenType.AMPERSAND):
+            tok = self._prev()
+            mutable = self._check(TokenType.IDENT) and self._peek().lexeme == "mut"
+            if mutable:
+                self._advance()
+            name = self._expect(TokenType.IDENT, "Native borrow requires a whole local variable")
+            return BorrowExpr(name=name.lexeme, mutable=mutable, span=tok.span)
         if self._peek().type in (TokenType.MINUS, TokenType.PLUS):
             op_tok = self._advance()
             operand = self._parse_unary()

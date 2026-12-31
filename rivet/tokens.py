@@ -86,6 +86,7 @@ class TokenType(Enum):
     COMMA = auto()
     COLON = auto()
     SEMICOLON = auto()
+    AMPERSAND = auto()
 
     # Structure
     NEWLINE = auto()

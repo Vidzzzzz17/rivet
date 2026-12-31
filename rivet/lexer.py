@@ -27,6 +27,7 @@ _SINGLE_CHAR_TOKENS = {
     ",": TokenType.COMMA,
     ":": TokenType.COLON,
     ";": TokenType.SEMICOLON,
+    "&": TokenType.AMPERSAND,
 }
 
 _COMPOUND_OPS = {

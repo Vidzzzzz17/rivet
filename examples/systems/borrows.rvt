@@ -1,0 +1,36 @@
+# Shared references can coexist; mutable references are exclusive during calls.
+struct Packet
+    field bytes: [u8; 4]
+    field length: i64
+end
+
+fn checksum(packet: &Packet): i64
+    let result_value = 0
+    for i in 0..len(packet.bytes)
+        result_value += i64(packet.bytes[i])
+    end
+    return result_value
+end
+
+fn set_prefix(packet: &mut Packet, value: u8): i64
+    requires packet.length == 4
+    ensures packet.bytes[0] == value
+    ensures packet.bytes[1] == old(packet).bytes[1]
+    packet.bytes[0] = value
+    return i64(value)
+end
+
+fn update(packet: &mut Packet): i64
+    return set_prefix(&mut packet, u8(99))
+end
+
+fn compare(a: &Packet, b: &Packet): bool
+    return a.bytes[0] == b.bytes[0]
+end
+
+let packet = Packet([u8(10),u8(20),u8(30),u8(40)],4)
+say checksum(&packet)
+say compare(&packet, &packet)
+say update(&mut packet)
+say checksum(&packet)
+say packet.bytes[0]
