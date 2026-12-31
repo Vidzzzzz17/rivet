@@ -42,3 +42,4 @@ html,body{overflow-x:clip}
 .starter-run>div{min-width:0}
 .starter-run>div>span{display:block;color:var(--muted);font-size:.86rem;font-weight:600}
 @media(max-width:700px){.starter-run{grid-template-columns:minmax(0,1fr)}.starter>summary{padding:.9rem}.starter-content{padding:.75rem}}
+.starter-run .code-block pre{white-space:pre-wrap;overflow-wrap:anywhere}

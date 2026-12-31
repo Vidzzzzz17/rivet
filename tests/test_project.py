@@ -44,7 +44,7 @@ class ProjectTests(unittest.TestCase):
         ):
             with self.subTest(template=template):
                 target = self.root / template
-                self.assertEqual(init_project(target, template=template), target)
+                self.assertEqual(init_project(target, template=template), target.resolve())
                 manifest = json.loads((target / "rivet.json").read_bytes())
                 self.assertEqual(manifest["name"], template)
                 self.assertEqual(manifest["sources"], names)
