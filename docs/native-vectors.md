@@ -75,3 +75,7 @@ A local Linux GCC 14.2 run of 1,000,000 items (seven samples) produced checksum
 499999500000, with median fresh-process times of Rivet O2 8.08 ms, O3 8.79 ms
 and C O2 8.70 ms; Rust was not installed locally. One workload and one
 machine do not establish language-wide superiority.
+
+Alpha 19 also supports [lexical zero-copy vector views](native-views.md).
+The entire vector remains borrowed until the declaring block ends, preventing
+reallocation, mutation or transfer that could invalidate its elements.

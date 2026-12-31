@@ -145,6 +145,9 @@ static size_t rv_index(int64_t index, int64_t length, int l) {
     return (size_t)index;
 }
 typedef struct { uint8_t *data; int64_t len; int64_t cap; } rv_buffer;
+/* Non-owning, lexical slice descriptors: never allocated or freed. */
+typedef struct { const void *data; int64_t len; } rv_slice;
+typedef struct { void *data; int64_t len; } rv_mut_slice;
 #ifdef RIVET_TRACK_HEAP
 static size_t rv_heap_live = 0;
 #endif
@@ -730,7 +733,7 @@ _SCALARS = _NUMBERS | {"bool"}
 _TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "string": "rv_str", **_WIDTHS}
 _ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "str": "string", **{name: name for name in _WIDTHS}}
 _INTRINSICS = {"i64", "u8", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within"} | set(_WIDTHS)
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view"} | set(_WIDTHS)
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus", "Vec"}
 
 
@@ -743,6 +746,12 @@ class _RefType:
 @dataclass(frozen=True)
 class _VectorType:
     element: object
+
+
+@dataclass(frozen=True)
+class _SliceType:
+    element: object
+    mutable: bool
 
 
 def _owned(typ):
@@ -791,6 +800,8 @@ def _type_label(typ):
         return ("&mut " if typ.mutable else "&") + _type_label(typ.target)
     if isinstance(typ, _VectorType):
         return f"Vec[{_type_label(typ.element)}]"
+    if isinstance(typ, _SliceType):
+        return ("mutable " if typ.mutable else "shared ") + f"view[{_type_label(typ.element)}]"
     if isinstance(typ, (_RecordType, _EnumType)):
         return typ.name
     if isinstance(typ, tuple):
@@ -826,6 +837,7 @@ class _Emitter:
         self.uses_output = False
         self.ref_params = {}
         self.active_loans = {}
+        self.loan_scopes = [[]]
         self.owner_scopes = [[]]
         self.loop_scopes = []
         self.moved = set()
@@ -846,6 +858,8 @@ class _Emitter:
             return ('' if typ.mutable else 'const ') + self.ctype(typ.target) + ' *'
         if isinstance(typ, _VectorType):
             return "rv_buffer"
+        if isinstance(typ, _SliceType):
+            return "rv_mut_slice" if typ.mutable else "rv_slice"
         if isinstance(typ, (_RecordType, _EnumType)):
             return typ.c_name
         if isinstance(typ, tuple):
@@ -887,8 +901,8 @@ class _Emitter:
         return self.annotation(node, annotation) if annotation else "int"
 
     def temp(self, typ, expression):
-        if _owned(typ):
-            raise NativeError('Internal error: heap buffer values are not copyable')
+        if _owned(typ) or isinstance(typ, _SliceType):
+            raise NativeError('Internal error: heap buffers and lexical views are not copyable')
         name = self.fresh()
         self.emit(f"{self.ctype(typ)} {name} = {expression};")
         return typ, name
@@ -941,6 +955,8 @@ class _Emitter:
             typ, c = self.lookup(e, e.name)
             if _owned(typ):
                 self.err(e, 'Owned heap buffers and vectors cannot be copied; borrow them or access elements')
+            if isinstance(typ, _SliceType):
+                self.err(e, 'A lexical view cannot be copied or escape its scope; use indexing or len()')
             return self.temp(typ, c)
         if isinstance(e, a.ListExpr):
             if not 1 <= len(e.elements) <= 1024:
@@ -965,6 +981,9 @@ class _Emitter:
         if isinstance(e, a.IndexExpr):
             if isinstance(e.target, a.IdentExpr):
                 typ, c = self.lookup(e.target, e.target.name)
+                if isinstance(typ, _SliceType):
+                    idx = self.need(e.index, self.expr(e.index), "int")
+                    return self.temp(typ.element, f"((const {self.ctype(typ.element)} *){c}.data)[rv_index({idx}, {c}.len, {e.span.line})]")
                 if _owned(typ):
                     idx = self.need(e.index, self.expr(e.index), "int")
                     self.lookup(e.target, e.target.name)  # index evaluation may transfer an owner
@@ -1222,6 +1241,8 @@ class _Emitter:
         visit(self.function_nodes[name].contracts)
 
     def intrinsic(self, e, name):
+        if name == "view":
+            self.err(e, "view() must be bound directly to a lexical let; views cannot escape")
         if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
         if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
@@ -1441,7 +1462,7 @@ class _Emitter:
                         del self.active_loans[loan]
         if name == "len" and len(e.args) == 1 and isinstance(e.args[0], a.IdentExpr):
             typ, c = self.lookup(e.args[0], e.args[0].name)
-            if _owned(typ):
+            if _owned(typ) or isinstance(typ, _SliceType):
                 return self.temp("int", f"{c}.len")
         if name in ("read_byte", "write_byte") and self.contract:
             self.err(e, "I/O is not allowed in native contracts")
@@ -1525,6 +1546,7 @@ class _Emitter:
     def enter_scope(self):
         self.scopes.append({})
         self.owner_scopes.append([])
+        self.loan_scopes.append([])
 
     def cleanup(self, first):
         # Reverse declaration order; called before every explicit scope exit.
@@ -1533,6 +1555,11 @@ class _Emitter:
                 self.emit(f"rv_drop(&{owner});")
 
     def leave_scope(self):
+        # A lexical view borrows for its entire block, even after last use.
+        for root in reversed(self.loan_scopes.pop()):
+            self.active_loans[root].pop()
+            if not self.active_loans[root]:
+                del self.active_loans[root]
         self.cleanup(len(self.owner_scopes) - 1)
         for owner in self.owner_scopes[-1]:
             self.moved.discard(owner)
@@ -1636,8 +1663,43 @@ class _Emitter:
         self.emit(f'else {{ rv_fail("invalid enum tag", {s.span.line}); }}')
         self.moved = merged
 
+    def bind_view(self, statement, call):
+        if statement.type_annotation is not None:
+            self.err(statement, "Lexical view types are inferred; view() cannot be converted")
+        if len(call.args) != 3 or not isinstance(call.args[0], a.BorrowExpr):
+            self.err(call, "view() requires an explicit &root or &mut root, start, end")
+        arg, start_expr, end_expr = call.args
+        root_type, root = self.lookup(arg, arg.name, borrowing=True)
+        if isinstance(root_type, _VectorType):
+            element = root_type.element
+        elif root_type == "buffer":
+            element = "byte"
+        elif isinstance(root_type, tuple):
+            element = root_type[0]
+        else:
+            self.err(arg, "view() requires a whole local array, bytes or Vec[T]")
+        # Register the loan BEFORE evaluating bounds, exactly like a call.
+        # A later bound expression cannot resize, mutate or move the root.
+        self.borrow_arg(arg, _RefType(root_type, arg.mutable), self.loan_scopes[-1])
+        start = self.need(start_expr, self.expr(start_expr), "int")
+        end = self.need(end_expr, self.expr(end_expr), "int")
+        length = str(root_type[1]) if isinstance(root_type, tuple) else f"{root}.len"
+        count = self.fresh()
+        self.emit(f"int64_t {count} = rv_range({start}, {end}, {length}, {call.span.line});")
+        typ = _SliceType(element, arg.mutable)
+        # Empty views use NULL, avoiding pointer arithmetic on empty vector
+        # storage. Nonempty views point at an already initialized element.
+        qualifier = "" if arg.mutable else "const "
+        pointer = f"(({qualifier}{self.ctype(element)} *){root}.data + {start})"
+        self.define(statement, statement.name, typ,
+                    f"({self.ctype(typ)}){{{count} ? {pointer} : NULL, {count}}}")
+
     def stmt(self, s):
         if isinstance(s, a.LetStmt):
+            if (isinstance(s.value, a.CallExpr) and isinstance(s.value.callee, a.IdentExpr)
+                    and s.value.callee.name == "view"):
+                self.bind_view(s, s.value)
+                return
             if self.is_owned_expr(s.value):
                 declared = self.annotation(s, s.type_annotation) if s.type_annotation is not None else None
                 typ, transferred = self.owned_expr(s.value, declared)
@@ -1669,9 +1731,9 @@ class _Emitter:
             if isinstance(s, a.AssignStmt):
                 if self.ref_params.get(s.name) is False:
                     self.err(s, f"Cannot write through shared reference {s.name!r}")
-                typ, c = self.lookup(s, s.name)
-                if _owned(typ):
-                    self.err(s, 'Owned heap buffers and vectors cannot be reassigned')
+                typ, c = self.place(a.IdentExpr(name=s.name, span=s.span))
+                if _owned(typ) or isinstance(typ, _SliceType):
+                    self.err(s, "Owned heap buffers, vectors and lexical views cannot be reassigned")
                 val = self.expr(s.value)
             else:
                 recheck = None
@@ -1778,7 +1840,12 @@ class _Emitter:
         if isinstance(target, a.IdentExpr):
             if self.ref_params.get(target.name) is False:
                 self.err(target, f"Cannot write through shared reference {target.name!r}")
-            return self.lookup(target, target.name)
+            if self.active_loans.get(target.name):
+                self.err(target, f"Cannot write {target.name!r} during an active loan")
+            typ, c = self.lookup(target, target.name)
+            if isinstance(typ, _SliceType) and not typ.mutable:
+                self.err(target, f"Cannot write through shared view {target.name!r}")
+            return typ, c
         if isinstance(target, a.GetAttrExpr):
             owner_type, owner = self.place(target.target)
             field_type, member = self.field(target, owner_type, target.name)
@@ -1787,7 +1854,9 @@ class _Emitter:
 
     def array_lvalue(self, node, target, index):
         typ, c = self.place(target)
-        if _owned(typ):
+        if isinstance(typ, _SliceType):
+            elem, length = typ.element, f"{c}.len"
+        elif _owned(typ):
             elem, length = (typ.element if isinstance(typ, _VectorType) else "byte"), f"{c}.len"
         elif isinstance(typ, tuple):
             elem, length = typ
@@ -1801,7 +1870,7 @@ class _Emitter:
         # A RHS call may resize an owned buffer after the original index check.
         # Revalidate against the current length without evaluating the index twice.
         recheck = f"(void)rv_index((int64_t){checked}, {c}.len, {node.span.line});" if _owned(typ) else None
-        data = f"(({self.ctype(elem)} *){c}.data)" if isinstance(typ, _VectorType) else f"{c}.data"
+        data = f"(({self.ctype(elem)} *){c}.data)" if isinstance(typ, (_VectorType, _SliceType)) else f"{c}.data"
         return elem, f"{data}[{checked}]", recheck
 
     def returns(self, body):
@@ -1839,6 +1908,8 @@ class _Emitter:
         c, param_types, result = self.functions[s.name]
         self.scopes = [{}]
         self.owner_scopes = [[]]
+        self.loan_scopes = [[]]
+        self.active_loans = {}
         self.in_function = True
         self.ref_params = {}
         self.moved = set()
@@ -1881,6 +1952,8 @@ class _Emitter:
         self.in_function = False
         self.scopes = [{}]
         self.owner_scopes = [[]]
+        self.loan_scopes = [[]]
+        self.active_loans = {}
         self.old = {}
         self.ref_params = {}
         self.moved = set()
