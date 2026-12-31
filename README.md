@@ -1,12 +1,12 @@
-# Rivet v1.1
+# Rivet v1.2 (development alpha)
 
 > *"Easier than Python, fastened by proof."*
 
-Rivet (`.rvt`) is a complete, zero-dependency programming language written in Python 3.9+ with an **optimizing bytecode compiler, safe `.rvtc` bytecode serializer, stack-based VM, disassembler, branch-sensitive contract prover, structs with invariants, module/import system, error handling, formatter, test runner, and built-in standard library**.
+Rivet (`.rvt`) is an experimental, zero-runtime-dependency programming language written in Python 3.9+ with an **optimizing bytecode compiler, JSON `.rvtc` bytecode serializer, stack-based VM, disassembler, branch-sensitive contract prover, structs with invariants, module/import system, error handling, formatter, test runner, and built-in standard library**.
 
 ## Highlights
 
-- **Optimizing Bytecode VM + `.rvtc` Compilation** — peephole optimizer (constant folding, dead literal removal, redundant jump elimination), safe JSON `.rvtc` bytecode cache (`rivet compile`), `--time` profiling, and `rivet dis` disassembly (`--engine vm` or `--engine interp`)
+- **Optimizing Bytecode VM + `.rvtc` Compilation** — peephole optimizer (constant folding, dead literal removal, redundant jump elimination), JSON `.rvtc` bytecode cache (`rivet compile`), `--time` profiling, and `rivet dis` disassembly (`--engine vm` or `--engine interp`)
 - **Branch-Sensitive Contract Prover (`rivet check --proofs`)** — reports every call-site precondition as `PROVEN`, `RUNTIME`, or `VIOLATED` using constant propagation, interval/non-zero facts across `if`/`elif`/`else`/`while` branches, and catches stdlib export typos with fuzzy suggestions
 - **Built-in Formal Contracts** — `requires`, `ensures` (with `result` and `old(...)` entry snapshots), and `struct` `invariant`s with concrete witness values on failure
 - **Fuzzy "Did you mean...?" Diagnostics** — helpful suggestions on typos in variables, struct fields/methods, map keys, stdlib imports, and built-in methods
@@ -15,6 +15,25 @@ Rivet (`.rvt`) is a complete, zero-dependency programming language written in Py
 - **Modules & Standard Library** — `import "math"`, `import "helpers.rvt" as h`, `from "json" import parse, stringify`, with zero-dep stdlib: `math`, `fs`, `json`, `time`, `random`, `sys`, `re`, `http`
 - **Modern Ergonomics** — default params, variadic `*rest`, compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`), `{expr}` interpolation, lexical closures, explicit `end` blocks
 - **Tooling** — `run`, `compile`, `check --proofs`, `dis`, `fmt`, `test` (both `vm` and `interp`), `ast`, `tokens`, REPL (`:help`, `:vars`, `:dis`, `:check`, `:engine`), `pyproject.toml`, and VS Code grammar (`editors/rivet.tmLanguage.json`)
+
+## Experimental native compiler
+
+Rivet is taking its first step beyond its Python-hosted virtual machine. The
+new backend emits checked C11 and uses an installed GCC or Clang toolchain to
+build a real platform executable. The resulting program does not need Python
+or Rivet installed.
+
+```sh
+python -m rivet build examples/native.rvt
+python -m rivet emit-c examples/native.rvt
+```
+
+Run `examples/native.native` on Linux or macOS, or `examples/native.exe` on
+Windows. Specify a new output path with `-o`. See [the native compiler guide](docs/native.md)
+and [systems-language roadmap](docs/roadmap.md). Native compilation is an
+experimental subset, not Rust or Rattle parity. Static proof reports are
+advisory and do not replace runtime checks. Run only trusted source and bytecode;
+the VM's standard library can access the filesystem and network.
 
 ## Quick Start
 

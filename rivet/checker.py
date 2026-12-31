@@ -137,7 +137,7 @@ class _NumFact:
 
 
 class StaticChecker:
-    """Sound static analyzer with constant propagation, branch facts, and proof reports."""
+    """Static analyzer with advisory constant and branch fact reports."""
 
     def __init__(self, source: str = "", filename: str = "<stdin>") -> None:
         self.source = source
@@ -177,6 +177,8 @@ class StaticChecker:
 
     def _define(self, name: str, const_val: Any = _UNRESOLVED) -> None:
         self._scopes[-1].add(name)
+        self._fn_defs[-1].pop(name, None)
+        self._stdlib_exports[-1].pop(name, None)
         if const_val is not _UNRESOLVED:
             self._const_env[-1][name] = const_val
         else:
@@ -184,15 +186,16 @@ class StaticChecker:
         self._fact_env[-1].pop(name, None)
 
     def _update_const(self, name: str, const_val: Any = _UNRESOLVED) -> None:
-        for scope, cenv, fenv in zip(
-            reversed(self._scopes), reversed(self._const_env), reversed(self._fact_env)
-        ):
-            if name in scope:
+        for i in range(len(self._scopes) - 1, -1, -1):
+            # Branch refinements may live in scopes that do not own the
+            # variable. A write must invalidate every such overlay.
+            self._const_env[i].pop(name, None)
+            self._fact_env[i].pop(name, None)
+            if name in self._scopes[i]:
                 if const_val is not _UNRESOLVED:
-                    cenv[name] = const_val
-                else:
-                    cenv.pop(name, None)
-                fenv.pop(name, None)
+                    self._const_env[i][name] = const_val
+                self._fn_defs[i].pop(name, None)
+                self._stdlib_exports[i].pop(name, None)
                 return
 
     def _add_fact(self, name: str, fn_apply: Any) -> None:
@@ -202,20 +205,26 @@ class StaticChecker:
         self._fact_env[-1][name] = fact
 
     def _get_fact(self, name: str) -> Optional[_NumFact]:
-        for fenv in reversed(self._fact_env):
+        for scope, fenv in zip(reversed(self._scopes), reversed(self._fact_env)):
             if name in fenv:
                 return fenv[name]
+            if name in scope:
+                break
         return None
 
     def _flat_consts(self) -> Dict[str, Any]:
         merged: Dict[str, Any] = {}
-        for cenv in self._const_env:
+        for scope, cenv in zip(self._scopes, self._const_env):
+            for name in scope:
+                merged.pop(name, None)
             merged.update(cenv)
         return merged
 
     def _flat_facts(self) -> Dict[str, _NumFact]:
         merged: Dict[str, _NumFact] = {}
-        for fenv in self._fact_env:
+        for scope, fenv in zip(self._scopes, self._fact_env):
+            for name in scope:
+                merged.pop(name, None)
             for k, v in fenv.items():
                 merged[k] = v.copy()
         return merged
@@ -231,15 +240,19 @@ class StaticChecker:
         return matches[0] if matches else None
 
     def _lookup_fn(self, name: str) -> Optional[FnStmt]:
-        for scope_fns in reversed(self._fn_defs):
+        for scope, scope_fns in zip(reversed(self._scopes), reversed(self._fn_defs)):
             if name in scope_fns:
                 return scope_fns[name]
+            if name in scope:
+                break
         return None
 
     def _lookup_stdlib(self, name: str) -> Optional[Set[str]]:
-        for smap in reversed(self._stdlib_exports):
+        for scope, smap in zip(reversed(self._scopes), reversed(self._stdlib_exports)):
             if name in smap:
                 return smap[name]
+            if name in scope:
+                break
         return None
 
     def _error(self, message: str, span: SourceSpan, hint: Optional[str] = None) -> None:
@@ -268,6 +281,8 @@ class StaticChecker:
             return
 
         op = expr.op
+        if op not in ("==", "!=", "<", "<=", ">", ">="):
+            return
         if negated:
             flip = {
                 "==": "!=",
