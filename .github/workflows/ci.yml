@@ -42,6 +42,9 @@ jobs:
       - name: Compare native vector growth and pop versus C and Rust
         if: matrix.os == 'ubuntu-latest'
         run: python -m benchmarks.vectors --elements 250000 --runs 5 --require-rust
+      - name: Compare checked scalar and bulk vector reductions
+        if: matrix.os == 'ubuntu-latest'
+        run: python -m benchmarks.bulk --elements 500000 --passes 64 --runs 5 --require-rust
       - name: Install command
         run: python -m pip install .
       - name: Verify installed command

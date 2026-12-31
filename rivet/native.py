@@ -215,6 +215,17 @@ static int64_t rv_range(int64_t start, int64_t end, int64_t length, int l) {
         rv_fail("slice range out of bounds", l);
     return end - start;
 }
+/* Copy only within initialized element ranges. The emitter supplies the
+   identical concrete element width, and no element references can escape. */
+static int64_t rv_vector_copy_range(rv_buffer *dst, int64_t at, const rv_buffer *src,
+                                    int64_t start, int64_t end, size_t width, int l) {
+    int64_t count = rv_range(start, end, src->len, l);
+    if (at < 0 || at > dst->len || count > dst->len - at)
+        rv_fail("destination vector range out of bounds", l);
+    if (count) memmove(dst->data + (size_t)at * width,
+                       src->data + (size_t)start * width, (size_t)count * width);
+    return count;
+}
 static rv_str rv_str_slice(rv_str value, int64_t start, int64_t end, int l) {
     int64_t count = rv_range(start, end, value.len, l);
     if ((start < value.len && (value.data[start] & 0xc0u) == 0x80u) ||
@@ -651,6 +662,34 @@ static int64_t rv_add(int64_t x, int64_t y, int l) {
     return x + y;
 #endif
 }
+/* One bounds check per contiguous reduction. For <=32-bit elements,
+   the 16 MiB allocation cap implies at most 2^24 terms; even the largest
+   unsigned 32-bit value times that many terms is <2^56. All partial sums
+   therefore fit signed i64, irrespective of sign/order. i64 elements
+   instead retain checked addition on EVERY step in source order. */
+#define RV_SUM_NARROW(name, type) \
+static int64_t rv_vector_sum_##name(const rv_buffer *v, int64_t start, int64_t end, int l) { \
+    int64_t n = rv_range(start, end, v->len, l); \
+    if (!n) return 0; \
+    const type *p = (const type *)v->data + (size_t)start; \
+    int64_t total = 0; \
+    for (int64_t i=0; i<n; ++i) total += (int64_t)p[i]; \
+    return total; \
+}
+RV_SUM_NARROW(u8, uint8_t)
+RV_SUM_NARROW(i16, int16_t)
+RV_SUM_NARROW(u16, uint16_t)
+RV_SUM_NARROW(i32, int32_t)
+RV_SUM_NARROW(u32, uint32_t)
+#undef RV_SUM_NARROW
+static int64_t rv_vector_sum_i64(const rv_buffer *v, int64_t start, int64_t end, int l) {
+    int64_t n = rv_range(start, end, v->len, l);
+    if (!n) return 0;
+    const int64_t *p = (const int64_t *)v->data + (size_t)start;
+    int64_t total = 0;
+    for (int64_t i=0; i<n; ++i) total = rv_add(total, p[i], l);
+    return total;
+}
 static int64_t rv_sub(int64_t x, int64_t y, int l) {
 #if (defined(__GNUC__) || defined(__clang__)) && defined(RIVET_INTRINSIC_CHECKS) && !defined(RIVET_PORTABLE_CHECKS)
     int64_t result;
@@ -691,7 +730,7 @@ _SCALARS = _NUMBERS | {"bool"}
 _TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "string": "rv_str", **_WIDTHS}
 _ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "str": "string", **{name: name for name in _WIDTHS}}
 _INTRINSICS = {"i64", "u8", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear"} | set(_WIDTHS)
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within"} | set(_WIDTHS)
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus", "Vec"}
 
 
@@ -1185,6 +1224,46 @@ class _Emitter:
     def intrinsic(self, e, name):
         if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
+        if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
+            writes = name != "sum_range"
+            if self.contract and writes:
+                self.err(e, "Vector mutation is not allowed in native contracts")
+            arity = {"sum_range":3, "fill_range":4, "copy_range":5, "copy_within":4}[name]
+            if len(e.args) != arity or not isinstance(e.args[0], a.BorrowExpr):
+                self.err(e, f"{name} expects {arity} arguments including an explicit borrow")
+            target = e.args[0]
+            typ, _ = self.lookup(target, target.name, borrowing=True)
+            if not isinstance(typ, _VectorType) and not (name == "sum_range" and typ == "buffer"):
+                self.err(e, f"{name} requires Vec[T]" + (" or bytes" if name=="sum_range" else ""))
+            elem = typ.element if isinstance(typ, _VectorType) else "byte"
+            line = e.span.line
+            loans = []
+            try:
+                ptr = self.borrow_arg(target, _RefType(typ, writes), loans)
+                ctype = self.ctype(elem)
+                if name == "sum_range":
+                    if elem not in _NUMBERS:
+                        self.err(e, "sum_range requires an integer vector or bytes")
+                    start, end = [self.need(arg, self.expr(arg), "int") for arg in e.args[1:]]
+                    suffix = {"int":"i64", "byte":"u8"}.get(elem, elem)
+                    return self.temp("int", f"rv_vector_sum_{suffix}({ptr}, {start}, {end}, {line})")
+                if name == "fill_range":
+                    start, end = [self.need(arg, self.expr(arg), "int") for arg in e.args[1:3]]
+                    value = self.need(e.args[3], self.expr(e.args[3]), elem)
+                    count = self.fresh()
+                    self.emit(f"int64_t {count}=rv_range({start}, {end}, ({ptr})->len, {line});")
+                    idx = self.fresh()
+                    self.emit(f"for (int64_t {idx}={start}; {idx}<{end}; ++{idx}) (({ctype} *)({ptr})->data)[{idx}]={value};")
+                    return self.temp("int", count)
+                at = self.need(e.args[1], self.expr(e.args[1]), "int")
+                src = self.borrow_arg(e.args[2], _RefType(typ, False), loans) if name == "copy_range" else ptr
+                start, end = [self.need(arg, self.expr(arg), "int") for arg in e.args[-2:]]
+                return self.temp("int", f"rv_vector_copy_range({ptr}, {at}, {src}, {start}, {end}, sizeof({ctype}), {line})")
+            finally:
+                for loan in reversed(loans):
+                    self.active_loans[loan].pop()
+                    if not self.active_loans[loan]:
+                        del self.active_loans[loan]
         if name in ("push", "pop", "reserve", "capacity", "clear"):
             writes = name != "capacity"
             if self.contract and writes:
@@ -1417,7 +1496,14 @@ class _Emitter:
         if op in _ARITH:
             if left[0] == right[0] and (left[0] == "byte" or left[0] in _WIDTHS):
                 narrow = "u8" if left[0] == "byte" else left[0]
-                return self.temp(left[0], f"rv_{narrow}({_ARITH[op]}((int64_t){x}, (int64_t){y}, {node.span.line}), {node.span.line})")
+                # All <=32-bit additions/subtractions fit i64. <=16-bit
+                # products also fit i64, as do signed-i32 products. Retain
+                # the narrow result guard; u32*u32 still needs wide check.
+                if op in ("+", "-") or (op == "*" and left[0] != "u32"):
+                    value = f"((int64_t){x} {op} (int64_t){y})"
+                else:
+                    value = f"{_ARITH[op]}((int64_t){x}, (int64_t){y}, {node.span.line})"
+                return self.temp(left[0], f"rv_{narrow}({value}, {node.span.line})")
             self.need(node, left, "int")
             self.need(node, right, "int")
             return self.temp("int", f"{_ARITH[op]}({x}, {y}, {node.span.line})")
