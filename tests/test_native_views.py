@@ -35,7 +35,7 @@ class ViewChecks(unittest.TestCase):
     def test_reject_view_escape_or_copy(self):
         cases = [
             VECTOR + "let s=view(&v,0,1)\nlet copy=s\n",
-            VECTOR + "let s=view(&v,0,1)\nlet t=view(&s,0,1)\n",
+            VECTOR + "let s=view(&v,0,1)\nlet t=view(&mut s,0,1)\n",
             VECTOR + "say view(&v,0,1)\n",
             VECTOR + "let s:i64=view(&v,0,1)\n",
             "fn f(a:&bytes):i64\n let s=view(&a,0,1)\n return s\nend\n",

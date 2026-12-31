@@ -734,7 +734,7 @@ _TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buf
 _ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "str": "string", **{name: name for name in _WIDTHS}}
 _INTRINSICS = {"i64", "u8", "len", "idiv", "bit_and", "bit_or", "bit_xor",
                "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view"} | set(_WIDTHS)
-_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus", "Vec"}
+_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus", "Vec", "Slice"}
 
 
 @dataclass(frozen=True)
@@ -801,7 +801,7 @@ def _type_label(typ):
     if isinstance(typ, _VectorType):
         return f"Vec[{_type_label(typ.element)}]"
     if isinstance(typ, _SliceType):
-        return ("mutable " if typ.mutable else "shared ") + f"view[{_type_label(typ.element)}]"
+        return ("&mut " if typ.mutable else "&") + f"Slice[{_type_label(typ.element)}]"
     if isinstance(typ, (_RecordType, _EnumType)):
         return typ.name
     if isinstance(typ, tuple):
@@ -877,6 +877,8 @@ class _Emitter:
                 self.err(node, "Native arrays require scalar elements and length 1..1024")
             return (_ANNOTATIONS[item], size)
         applied = split_application(annotation)
+        if applied and applied[0] == "Slice":
+            self.err(node, "Slice[T] is permitted only as an explicit borrowed parameter")
         if applied and applied[0] == "Vec":
             args = applied[1]
             if len(args) != 1 or args[0].startswith(("&", "[")) or args[0] == "bytes" or args[0].startswith("Vec["):
@@ -897,6 +899,15 @@ class _Emitter:
             target = annotation[5:] if mutable else annotation[1:]
             if target.startswith("&"):
                 self.err(node, "Nested reference types are not supported")
+            applied = split_application(target)
+            if applied and applied[0] == "Slice":
+                args = applied[1]
+                if len(args) != 1 or args[0].startswith(("&", "[")):
+                    self.err(node, "Slice requires one copyable named element type")
+                element = self.annotation(node, args[0])
+                if _owned(element) or isinstance(element, (tuple, _RefType, _SliceType)):
+                    self.err(node, "Slice elements must be copyable named values")
+                return _SliceType(element, mutable)
             return _RefType(self.annotation(node, target), mutable)
         return self.annotation(node, annotation) if annotation else "int"
 
@@ -909,7 +920,7 @@ class _Emitter:
 
     def lookup(self, node, name, *, borrowing=False):
         if not borrowing and any(self.active_loans.get(name, ())):
-            self.err(node, f"Cannot access {name!r} while exclusively borrowed by another argument")
+            self.err(node, f"Cannot access {name!r} while exclusively borrowed")
         for scope in reversed(self.scopes):
             if name in scope:
                 typ, cname = scope[name]
@@ -1077,7 +1088,9 @@ class _Emitter:
         loans = []
         try:
             for arg, typ in zip(e.args, param_types):
-                if isinstance(typ, _RefType):
+                if isinstance(typ, _SliceType):
+                    args.append(self.borrow_view_arg(arg, typ, loans))
+                elif isinstance(typ, _RefType):
                     args.append(self.borrow_arg(arg, typ, loans))
                 elif _owned(typ):
                     # Require an explicit transfer of a named owner at the call
@@ -1200,6 +1213,30 @@ class _Emitter:
         loans.append(arg.name)
         return f"&({c})"
 
+    def borrow_view_arg(self, arg, expected, loans):
+        # Direct view() expressions borrow their source only until this call
+        # returns. Named views are reborrowed, not copied as Rivet values.
+        if (isinstance(arg, a.CallExpr) and isinstance(arg.callee, a.IdentExpr)
+                and arg.callee.name == "view"):
+            actual, initializer = self.make_view(arg, loans)
+            if actual != expected:
+                self.err(arg, f"Slice argument requires {_type_label(expected)}, got {_type_label(actual)}")
+        else:
+            if not isinstance(arg, a.BorrowExpr) or arg.mutable != expected.mutable:
+                self.err(arg, f"Expected explicit {_type_label(expected)} reborrow or view()")
+            actual, c = self.lookup(arg, arg.name, borrowing=True)
+            if not isinstance(actual, _SliceType) or actual.element != expected.element:
+                self.err(arg, f"Slice argument requires {_type_label(expected)}")
+            if expected.mutable and not actual.mutable:
+                self.err(arg, "Cannot mutably reborrow a shared slice")
+            self.borrow_arg(arg, _RefType(actual, expected.mutable), loans)
+            initializer = f"({self.ctype(expected)}){{{c}.data, {c}.len}}"
+        # Materialize the ABI descriptor exactly at this argument boundary.
+        # Loans remain live through every later argument and the invocation.
+        name = self.fresh()
+        self.emit(f"{self.ctype(expected)} {name} = {initializer};")
+        return name
+
     def worker(self, node, name, seen, purpose="Parallel worker", allow_lane=True):
         if name in seen:
             return
@@ -1209,7 +1246,7 @@ class _Emitter:
         if name not in self.functions:
             self.err(node, f"{purpose} requires a declared native function")
         _, params, result = self.functions[name]
-        if any(isinstance(t, _RefType) or _owned(t) for t in params) or _owned(result):
+        if any(isinstance(t, (_RefType, _SliceType)) or _owned(t) for t in params) or _owned(result):
             self.err(node, f"{purpose}s cannot use borrowed or owned heap parameters/results")
         pure = {"old", "len", "i64", "u8", "idiv", "bit_and", "bit_or", "bit_xor",
                 "bit_not", "shl", "shr", "str_slice", *_WIDTHS}
@@ -1242,7 +1279,7 @@ class _Emitter:
 
     def intrinsic(self, e, name):
         if name == "view":
-            self.err(e, "view() must be bound directly to a lexical let; views cannot escape")
+            self.err(e, "view() must be bound to a lexical let or passed to a Slice parameter; views cannot escape")
         if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
         if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
@@ -1663,9 +1700,7 @@ class _Emitter:
         self.emit(f'else {{ rv_fail("invalid enum tag", {s.span.line}); }}')
         self.moved = merged
 
-    def bind_view(self, statement, call):
-        if statement.type_annotation is not None:
-            self.err(statement, "Lexical view types are inferred; view() cannot be converted")
+    def make_view(self, call, loans):
         if len(call.args) != 3 or not isinstance(call.args[0], a.BorrowExpr):
             self.err(call, "view() requires an explicit &root or &mut root, start, end")
         arg, start_expr, end_expr = call.args
@@ -1676,11 +1711,15 @@ class _Emitter:
             element = "byte"
         elif isinstance(root_type, tuple):
             element = root_type[0]
+        elif isinstance(root_type, _SliceType):
+            if arg.mutable and not root_type.mutable:
+                self.err(arg, "Cannot create a mutable subview of a shared slice")
+            element = root_type.element
         else:
-            self.err(arg, "view() requires a whole local array, bytes or Vec[T]")
+            self.err(arg, "view() requires a local array, bytes, Vec[T] or slice")
         # Register the loan BEFORE evaluating bounds, exactly like a call.
         # A later bound expression cannot resize, mutate or move the root.
-        self.borrow_arg(arg, _RefType(root_type, arg.mutable), self.loan_scopes[-1])
+        self.borrow_arg(arg, _RefType(root_type, arg.mutable), loans)
         start = self.need(start_expr, self.expr(start_expr), "int")
         end = self.need(end_expr, self.expr(end_expr), "int")
         length = str(root_type[1]) if isinstance(root_type, tuple) else f"{root}.len"
@@ -1691,8 +1730,13 @@ class _Emitter:
         # storage. Nonempty views point at an already initialized element.
         qualifier = "" if arg.mutable else "const "
         pointer = f"(({qualifier}{self.ctype(element)} *){root}.data + {start})"
-        self.define(statement, statement.name, typ,
-                    f"({self.ctype(typ)}){{{count} ? {pointer} : NULL, {count}}}")
+        return typ, f"({self.ctype(typ)}){{{count} ? {pointer} : NULL, {count}}}"
+
+    def bind_view(self, statement, call):
+        if statement.type_annotation is not None:
+            self.err(statement, "Lexical view types are inferred; view() cannot be converted")
+        typ, initializer = self.make_view(call, self.loan_scopes[-1])
+        self.define(statement, statement.name, typ, initializer)
 
     def stmt(self, s):
         if isinstance(s, a.LetStmt):
@@ -1921,6 +1965,8 @@ class _Emitter:
             if isinstance(typ, _RefType):
                 self.ref_params[p.name] = typ.mutable
                 self.scopes[0][p.name] = (typ.target, f"(*{c_param})")
+            elif isinstance(typ, _SliceType):
+                self.ref_params[p.name] = typ.mutable
             elif _owned(typ):
                 self.owner_scopes[0].append(c_param)
         self.emit(f"static {self.ctype(self.return_type)} {c}({', '.join(params) or 'void'}) {{")
@@ -1929,7 +1975,7 @@ class _Emitter:
         self.old = {}
         for p in s.params:
             typ, value = self.lookup(p, p.name)
-            if not _owned(typ):
+            if not _owned(typ) and not isinstance(typ, _SliceType):
                 self.old[p.name] = self.temp(typ, value)
         self.emit(f"{self.ctype(self.return_type)} rv_result = {{0}};")
         for clause in s.contracts:

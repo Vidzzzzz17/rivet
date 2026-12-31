@@ -51,6 +51,12 @@ class _Specializer:
             if not allow_ref:
                 self.fail(node, "References are allowed only as native parameters")
             target=typ[5:] if typ.startswith("&mut ") else typ[1:]
+            applied=split_application(target)
+            if applied and applied[0]=="Slice":
+                args=applied[1]
+                if len(args)!=1 or args[0].startswith(("[","&","Vec[","Slice[")) or args[0]=="bytes":
+                    self.fail(node,"Slice requires one copyable named type")
+                return self.validate_type(node,args[0],params)
             return self.validate_type(node,target,params)
         if typ.startswith("["):
             item,count=typ[1:-1].split(";")
@@ -96,8 +102,8 @@ class _Specializer:
         if applied:
             name,args=applied
             args=[self.annotation(node,arg,substitutions) for arg in args]
-            if name == "Vec":
-                return "Vec["+",".join(args)+"]"
+            if name in ("Vec","Slice"):
+                return name+"["+",".join(args)+"]"
             return self.data_instance(node,name,args)
         if value in self.data_names:
             self.fail(node,"Generic data types require explicit type arguments")
