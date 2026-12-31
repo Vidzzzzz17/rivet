@@ -32,6 +32,7 @@ from .ast_nodes import (
     ListExpr,
     LiteralExpr,
     MapExpr,
+    Node,
     Param,
     Program,
     ReturnStmt,
@@ -153,6 +154,25 @@ class StaticChecker:
         self._fn_depth = 0
 
     def check(self, program: Program) -> List[RivetError]:
+        # Any lexical closure can write a captured binding. Over-approximate
+        # writes by name (including nested functions) instead of guessing purity.
+        self._possible_writes: Set[str] = set()
+        declarations: Dict[str, int] = {}
+        for node in self._walk(program):
+            if isinstance(node, AssignStmt):
+                self._possible_writes.add(node.name)
+            elif isinstance(node, CompoundAssignStmt) and isinstance(node.target, IdentExpr):
+                self._possible_writes.add(node.target.name)
+            elif isinstance(node, (LetStmt, FnStmt, StructStmt)):
+                declarations[node.name] = declarations.get(node.name, 0) + 1
+            elif isinstance(node, ImportStmt):
+                alias = node.alias or os.path.splitext(os.path.basename(node.module))[0]
+                declarations[alias] = declarations.get(alias, 0) + 1
+            elif isinstance(node, FromImportStmt):
+                for original, alias in node.names:
+                    name = alias or original
+                    declarations[name] = declarations.get(name, 0) + 1
+        self._possible_rebindings = self._possible_writes | {n for n, count in declarations.items() if count > 1}
         for stmt in program.statements:
             self._check_stmt(stmt)
         return self.errors
@@ -160,6 +180,29 @@ class StaticChecker:
     # ------------------------------------------------------------------
     # Scope & fact helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _walk(value: Any):
+        if isinstance(value, (Node, Program, ContractClause, Param)):
+            yield value
+            for child in vars(value).values():
+                yield from StaticChecker._walk(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                yield from StaticChecker._walk(child)
+
+    def _has_call(self, node: Any) -> bool:
+        return any(isinstance(n, CallExpr) for n in self._walk(node))
+
+    def _forget_call_effects(self) -> None:
+        # Assignment is lexical. Unknown callbacks can reach any of these
+        # names, including an outer binding hidden by a local shadow.
+        for consts, facts, funcs, modules in zip(self._const_env, self._fact_env, self._fn_defs, self._stdlib_exports):
+            for name in self._possible_rebindings:
+                consts.pop(name, None)
+                facts.pop(name, None)
+                funcs.pop(name, None)
+                modules.pop(name, None)
 
     def _push_scope(self) -> None:
         self._scopes.append(set())
@@ -263,6 +306,8 @@ class StaticChecker:
     # ------------------------------------------------------------------
 
     def _apply_branch_facts(self, expr: Expr, *, negated: bool = False) -> None:
+        if self._has_call(expr):
+            return
         if isinstance(expr, UnaryExpr) and expr.op == "not":
             self._apply_branch_facts(expr.operand, negated=not negated)
             return
@@ -422,9 +467,9 @@ class StaticChecker:
 
         if isinstance(stmt, CompoundAssignStmt):
             self._check_expr(stmt.target)
+            cur = self._flat_consts().get(stmt.target.name, _UNRESOLVED) if isinstance(stmt.target, IdentExpr) else _UNRESOLVED
             self._check_expr(stmt.value)
             if isinstance(stmt.target, IdentExpr):
-                cur = self._flat_consts().get(stmt.target.name, _UNRESOLVED)
                 rhs = self._const_eval(stmt.value, self._flat_consts())
                 new_val = (
                     self._const_binary(stmt.op, cur, rhs)
@@ -485,13 +530,17 @@ class StaticChecker:
             saved_consts = [dict(c) for c in self._const_env]
             saved_facts = [{k: v.copy() for k, v in f.items()} for f in self._fact_env]
             prior_conds: List[Expr] = []
+            refine = not any(self._has_call(cond) for cond, _ in stmt.branches)
 
             for cond, body in stmt.branches:
                 self._check_expr(cond)
                 self._push_scope()
-                for pc in prior_conds:
-                    self._apply_branch_facts(pc, negated=True)
-                self._apply_branch_facts(cond, negated=False)
+                if refine:
+                    for pc in prior_conds:
+                        self._apply_branch_facts(pc, negated=True)
+                    self._apply_branch_facts(cond, negated=False)
+                else:
+                    self._forget_call_effects()
                 for s in body:
                     self._check_stmt(s)
                 self._pop_scope()
@@ -501,8 +550,11 @@ class StaticChecker:
 
             if stmt.else_body is not None:
                 self._push_scope()
-                for pc in prior_conds:
-                    self._apply_branch_facts(pc, negated=True)
+                if refine:
+                    for pc in prior_conds:
+                        self._apply_branch_facts(pc, negated=True)
+                else:
+                    self._forget_call_effects()
                 for s in stmt.else_body:
                     self._check_stmt(s)
                 self._pop_scope()
@@ -552,6 +604,7 @@ class StaticChecker:
                     self._check_stmt(s)
                 self._pop_scope()
             if stmt.finally_body is not None:
+                self._invalidate_mutated_in(stmt)
                 self._push_scope()
                 for s in stmt.finally_body:
                     self._check_stmt(s)
@@ -588,6 +641,8 @@ class StaticChecker:
         self._collect_assigned(node, mutated)
         for name in mutated:
             self._update_const(name, _UNRESOLVED)
+        if self._has_call(node):
+            self._forget_call_effects()
 
     def _collect_assigned(self, stmt: Stmt, out: Set[str]) -> None:
         if isinstance(stmt, AssignStmt):
@@ -629,6 +684,11 @@ class StaticChecker:
 
         saved_consts = [dict(c) for c in self._const_env]
         saved_facts = [{k: v.copy() for k, v in f.items()} for f in self._fact_env]
+        saved_fns = [dict(f) for f in self._fn_defs]
+        saved_modules = [dict(m) for m in self._stdlib_exports]
+        # A function can execute long after its declaration. Captured values
+        # may have changed even if no call appears before this definition.
+        self._forget_call_effects()
         self._push_scope()
         if has_self:
             self._define("self")
@@ -674,6 +734,8 @@ class StaticChecker:
         self._pop_scope()
         self._const_env = saved_consts
         self._fact_env = saved_facts
+        self._fn_defs = saved_fns
+        self._stdlib_exports = saved_modules
 
     # ------------------------------------------------------------------
     # Expressions
@@ -747,20 +809,25 @@ class StaticChecker:
                 return
 
             self._check_expr(expr.callee, in_ensures=in_ensures)
+            # The callee and each argument are evaluated left to right.
+            # Snapshot only scalar facts at the precise argument boundary.
+            fn_def = self._lookup_fn(expr.callee.name) if isinstance(expr.callee, IdentExpr) else None
+            arg_values = []
             for arg in expr.args:
                 self._check_expr(arg, in_ensures=in_ensures)
-
-            if isinstance(expr.callee, IdentExpr):
-                fn_def = self._lookup_fn(expr.callee.name)
-                if fn_def is not None:
-                    self._check_call_against_fn(fn_def, expr)
+                val = self._const_eval(arg, self._flat_consts())
+                fact = self._get_fact(arg.name) if isinstance(arg, IdentExpr) else None
+                arg_values.append((val, fact.copy() if fact else None))
+            if fn_def is not None:
+                self._check_call_against_fn(fn_def, expr, arg_values)
+            self._forget_call_effects()
             return
 
         if isinstance(expr, FnExpr):
             self._check_function("<anonymous>", expr.params, expr.contracts, expr.body)
             return
 
-    def _check_call_against_fn(self, fn_def: FnStmt, call: CallExpr) -> None:
+    def _check_call_against_fn(self, fn_def: FnStmt, call: CallExpr, arg_values: list) -> None:
         params = fn_def.params
         has_rest = bool(params and params[-1].is_rest)
         fixed = params[:-1] if has_rest else params
@@ -780,19 +847,16 @@ class StaticChecker:
             )
             return
 
-        outer_consts = self._flat_consts()
-        outer_facts = self._flat_facts()
         fn_consts: Dict[str, Any] = {}
         fn_facts: Dict[str, _NumFact] = {}
 
         for i, param in enumerate(fixed):
             if i < len(call.args):
-                arg_expr = call.args[i]
-                val = self._const_eval(arg_expr, outer_consts)
+                val, fact = arg_values[i]
                 if val is not _UNRESOLVED:
                     fn_consts[param.name] = val
-                elif isinstance(arg_expr, IdentExpr) and arg_expr.name in outer_facts:
-                    fn_facts[param.name] = outer_facts[arg_expr.name].copy()
+                elif fact is not None:
+                    fn_facts[param.name] = fact
             elif param.default is not None:
                 val = self._const_eval(param.default, {})
                 if val is not _UNRESOLVED:
@@ -801,7 +865,7 @@ class StaticChecker:
         for clause in fn_def.contracts:
             if clause.kind != "requires":
                 continue
-            outcome = self._check_condition_with_facts(clause.condition, fn_consts, fn_facts)
+            outcome = _UNRESOLVED if self._has_call(clause.condition) else self._check_condition_with_facts(clause.condition, fn_consts, fn_facts)
             if outcome is True:
                 self.proofs.append(ProofRecord("PROVEN", fn_def.name, clause.expr_text, call.span))
             elif outcome is False:
@@ -816,6 +880,8 @@ class StaticChecker:
                 self.proofs.append(ProofRecord("RUNTIME", fn_def.name, clause.expr_text, call.span))
 
     def _const_eval(self, expr: Expr, env: Dict[str, Any]) -> Any:
+        if self._has_call(expr):
+            return _UNRESOLVED
         if isinstance(expr, LiteralExpr):
             return expr.value
 

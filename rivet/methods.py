@@ -55,6 +55,7 @@ def get_attribute(
 ) -> Any:
     """Resolve ``target.name`` for instances, modules, maps, strings, and lists."""
     if isinstance(target, RivetInstance):
+        target.validate()
         if name in target.fields:
             return target.fields[name]
         if name in target.struct.methods:
@@ -125,7 +126,8 @@ def get_attribute(
 
 def set_attribute(target: Any, name: str, value: Any, span: SourceSpan, source: str) -> None:
     if isinstance(target, RivetInstance):
-        target.fields[name] = value
+        with target.mutation():
+            target.fields[name] = value
         return
     if isinstance(target, RivetMap):
         target.set(name, value, span=span, source=source)
