@@ -134,6 +134,49 @@ static int64_t rv_write_file_new(const rv_buffer *path, const rv_buffer *data, i
     if (count != (size_t)data->len || closed == EOF) rv_fail("file write failed", l);
     return (int64_t)count;
 }
+/* Recoverable bounded copy: preserve existing destinations, and release
+   temporary storage on every returned status. Allocation failure still traps. */
+typedef enum {
+    RV_COPY_OK, RV_COPY_INVALID_PATH, RV_COPY_INVALID_LIMIT,
+    RV_COPY_INPUT_OPEN, RV_COPY_READ, RV_COPY_TOO_LARGE,
+    RV_COPY_OUTPUT_CREATE, RV_COPY_WRITE
+} rv_file_status;
+static bool rv_try_path(const rv_buffer *path, char out[4097]) {
+    if (path->len < 1 || path->len > 4096) return false;
+    for (int64_t i = 0; i < path->len; ++i) {
+        uint8_t ch = path->data[i];
+        if (ch < 32 || ch > 126) return false;
+        out[i] = (char)ch;
+    }
+    out[path->len] = '\0';
+    return true;
+}
+static rv_file_status rv_copy_file_new(const rv_buffer *input, const rv_buffer *output,
+                                      int64_t limit, int l) {
+    char src[4097], dst[4097];
+    if (!rv_try_path(input, src) || !rv_try_path(output, dst)) return RV_COPY_INVALID_PATH;
+    if (limit < 0 || limit > INT64_C(16777216)) return RV_COPY_INVALID_LIMIT;
+    rv_buffer value = rv_allocate(limit, l);
+    FILE *in = fopen(src, "rb");
+    if (!in) { rv_drop(&value); return RV_COPY_INPUT_OPEN; }
+    size_t count = fread(value.data, 1, (size_t)limit, in);
+    rv_file_status status = RV_COPY_OK;
+    if (ferror(in)) status = RV_COPY_READ;
+    else if (count == (size_t)limit && fgetc(in) != EOF) status = RV_COPY_TOO_LARGE;
+    if (ferror(in)) status = RV_COPY_READ;
+    if (fclose(in) == EOF && status == RV_COPY_OK) status = RV_COPY_READ;
+    if (status == RV_COPY_OK) {
+        FILE *out = fopen(dst, "wbx");
+        if (!out) status = RV_COPY_OUTPUT_CREATE;
+        else {
+            size_t written = fwrite(value.data, 1, count, out);
+            int closed = fclose(out);
+            if (written != count || closed == EOF) status = RV_COPY_WRITE;
+        }
+    }
+    rv_drop(&value);
+    return status;
+}
 static uint8_t rv_u8(int64_t value, int l) {
     if (value < 0 || value > UINT8_MAX) rv_fail("u8 overflow", l);
     return (uint8_t)value;
@@ -200,8 +243,8 @@ static int64_t rv_mod(int64_t x, int64_t y, int l) {
 _TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer"}
 _ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer"}
 _INTRINSICS = {"i64", "u8", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new"}
-_RESERVED = _INTRINSICS | {"old", "result", "mut"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status"}
+_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus"}
 
 
 @dataclass(frozen=True)
@@ -217,10 +260,25 @@ class _RecordType:
     size_bound: int
 
 
+@dataclass(frozen=True)
+class _EnumType:
+    name: str
+    c_name: str
+    variants: tuple
+
+
+_FILE_STATUS = _EnumType("FileStatus", "rv_file_status", (
+    ("Ok", "RV_COPY_OK"), ("InvalidPath", "RV_COPY_INVALID_PATH"),
+    ("InvalidLimit", "RV_COPY_INVALID_LIMIT"), ("InputOpen", "RV_COPY_INPUT_OPEN"),
+    ("ReadError", "RV_COPY_READ"), ("TooLarge", "RV_COPY_TOO_LARGE"),
+    ("OutputCreate", "RV_COPY_OUTPUT_CREATE"), ("WriteError", "RV_COPY_WRITE"),
+))
+
+
 def _type_label(typ):
     if isinstance(typ, _RefType):
         return ("&mut " if typ.mutable else "&") + _type_label(typ.target)
-    if isinstance(typ, _RecordType):
+    if isinstance(typ, (_RecordType, _EnumType)):
         return typ.name
     if isinstance(typ, tuple):
         return f"[{_type_label(typ[0])}; {typ[1]}]"
@@ -244,6 +302,7 @@ class _Emitter:
         self.old = {}
         self.array_types = set()
         self.records = {}
+        self.enums = {'FileStatus': _FILE_STATUS}
         self.record_declarations = []
         self.return_type = None
         self.uses_input = False
@@ -268,7 +327,7 @@ class _Emitter:
     def ctype(self, typ):
         if isinstance(typ, _RefType):
             return ('' if typ.mutable else 'const ') + self.ctype(typ.target) + ' *'
-        if isinstance(typ, _RecordType):
+        if isinstance(typ, (_RecordType, _EnumType)):
             return typ.c_name
         if isinstance(typ, tuple):
             self.array_types.add(typ)
@@ -284,6 +343,8 @@ class _Emitter:
             if item not in ('i64', 'u8', 'bool') or not 1 <= size <= 1024:
                 self.err(node, "Native arrays require scalar elements and length 1..1024")
             return (_ANNOTATIONS[item], size)
+        if annotation in self.enums:
+            return self.enums[annotation]
         if annotation in self.records:
             return self.records[annotation][0]
         self.err(node, f"Unknown native type {annotation!r}")
@@ -316,7 +377,7 @@ class _Emitter:
         self.err(node, f"Unknown native variable {name!r}")
 
     def define(self, node, name, typ, value=None):
-        if name in self.functions or name in self.records or any(name in s for s in self.scopes) or name in _RESERVED:
+        if name in self.functions or name in self.records or name in self.enums or any(name in s for s in self.scopes) or name in _RESERVED:
             self.err(node, f"Native names cannot shadow or redeclare {name!r}")
         c = self.fresh()
         self.scopes[-1][name] = (typ, c)
@@ -353,6 +414,9 @@ class _Emitter:
             typ = (item_type, len(items))
             return self.temp(typ, "{{" + ", ".join(v for _, v in items) + "}}")
         if isinstance(e, a.GetAttrExpr):
+            if isinstance(e.target, a.IdentExpr) and e.target.name in self.enums:
+                typ, variant = self.variant(e)
+                return self.temp(typ, variant)
             typ, value = self.expr(e.target)
             member_type, c_member = self.field(e, typ, e.name)
             return self.temp(member_type, f"{value}.{c_member}")
@@ -530,6 +594,24 @@ class _Emitter:
     def intrinsic(self, e, name):
         if name in ("buffer", "move", "arg_bytes", "read_file"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
+        if name == "exit_status":
+            self.err(e, "exit_status is only a standalone statement in the native entry program")
+        if name == "copy_file_new":
+            if self.contract:
+                self.err(e, "OS effects are not allowed in native contracts")
+            if len(e.args) != 3:
+                self.err(e, "copy_file_new requires &input, &output, i64 limit")
+            loans = []
+            try:
+                path = self.borrow_arg(e.args[0], _RefType("buffer", False), loans)
+                output = self.borrow_arg(e.args[1], _RefType("buffer", False), loans)
+                limit = self.need(e.args[2], self.expr(e.args[2]), "int")
+                return self.temp(_FILE_STATUS, f"rv_copy_file_new({path}, {output}, {limit}, {e.span.line})")
+            finally:
+                for loan in reversed(loans):
+                    self.active_loans[loan].pop()
+                    if not self.active_loans[loan]:
+                        del self.active_loans[loan]
         if name in ("arg_count", "write_file_new"):
             if self.contract:
                 self.err(e, "OS effects are not allowed in native contracts")
@@ -601,8 +683,8 @@ class _Emitter:
             self.need(node, right, "int")
             return self.temp("int", f"{_ARITH[op]}({x}, {y}, {node.span.line})")
         if op in ("==", "!="):
-            if left[0] != right[0] or not isinstance(left[0], str):
-                self.err(node, "Native equality requires matching scalar types")
+            if left[0] != right[0] or not isinstance(left[0], (str, _EnumType)):
+                self.err(node, "Native equality requires matching scalar or enum types")
             return self.temp("bool", f"{x} {op} {y}")
         if op in ("<", "<=", ">", ">="):
             if left[0] == right[0] == "byte":
@@ -661,6 +743,45 @@ class _Emitter:
         # Conservative union: any path may have consumed the owner.
         self.moved.update(then_state)
 
+    def variant(self, e):
+        if not isinstance(e, a.GetAttrExpr) or not isinstance(e.target, a.IdentExpr) or e.target.name not in self.enums:
+            self.err(e, "Match patterns must be qualified enum variants")
+        typ = self.enums[e.target.name]
+        choices = dict(typ.variants)
+        if e.name not in choices:
+            self.err(e, f"Unknown variant {e.name!r} of {typ.name}")
+        return typ, choices[e.name]
+
+    def match(self, s):
+        typ, value = self.expr(s.value)
+        if not isinstance(typ, _EnumType):
+            self.err(s, "Native match requires an enum value")
+        seen = set()
+        arms = []
+        for pattern, body in s.arms:
+            p_type, member = self.variant(pattern)
+            if p_type != typ:
+                self.err(pattern, "Match variant belongs to a different enum")
+            if member in seen:
+                self.err(pattern, "Duplicate match variant")
+            seen.add(member)
+            arms.append((member, body))
+        missing = [name for name, member in typ.variants if member not in seen]
+        if missing:
+            self.err(s, "Non-exhaustive native match; missing " + ", ".join(missing))
+        initial = set(self.moved)
+        merged = set(initial)
+        # An if-chain preserves break/continue semantics of enclosing loops.
+        # Each arm has its own lexical cleanup and conservative ownership state.
+        for i, (member, body) in enumerate(arms):
+            self.moved = set(initial)
+            self.emit(f"{'if' if i == 0 else 'else if'} ({value} == {member}) {{")
+            self.block(body)
+            merged.update(self.moved)
+            self.emit("}")
+        self.emit(f'else {{ rv_fail("invalid enum tag", {s.span.line}); }}')
+        self.moved = merged
+
     def stmt(self, s):
         if isinstance(s, a.LetStmt):
             if self.is_owned_expr(s.value):
@@ -718,7 +839,20 @@ class _Emitter:
             else:
                 self.err(s, "Native say requires a scalar")
         elif isinstance(s, a.ExprStmt):
-            self.expr(s.expr)
+            e = s.expr
+            if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr) and e.callee.name == "exit_status":
+                if self.in_function or len(e.args) != 1:
+                    self.err(s, "exit_status requires one i64 argument in the native entry program")
+                value = self.need(e, self.expr(e.args[0]), "int")
+                self.emit(f'if ({value} < 0 || {value} > 125) rv_fail("exit status out of range", {s.span.line});')
+                self.cleanup(0)
+                self.emit("rv_heap_check();")
+                self.emit(f'if (fflush(stdout) == EOF || ferror(stdout)) rv_fail("output error", {s.span.line});')
+                self.emit(f"return (int){value};")
+            else:
+                self.expr(e)
+        elif isinstance(s, a.MatchStmt):
+            self.match(s)
         elif isinstance(s, a.IfStmt):
             self.branches(s.branches, s.else_body)
         elif isinstance(s, a.WhileStmt):
@@ -805,7 +939,8 @@ class _Emitter:
         return any(isinstance(s, a.ReturnStmt) or (
             isinstance(s, a.IfStmt) and s.else_body is not None
             and self.returns(s.else_body) and all(self.returns(b) for _, b in s.branches)
-        ) for s in body)
+        ) or (isinstance(s, a.MatchStmt) and bool(s.arms)
+              and all(self.returns(b) for _, b in s.arms)) for s in body)
 
     def check_contract(self, clause):
         self.contract = clause.kind
@@ -814,7 +949,7 @@ class _Emitter:
         self.contract = None
 
     def function(self, s):
-        if s.name in self.functions or s.name in self.records or s.name in _RESERVED:
+        if s.name in self.functions or s.name in self.records or s.name in self.enums or s.name in _RESERVED:
             self.err(s, "Duplicate or reserved function name")
         if not self.returns(s.body):
             self.err(s, "Native functions must return a value on every path")
@@ -873,7 +1008,7 @@ class _Emitter:
         self.moved = set()
 
     def record(self, s):
-        if (s.name in self.records or s.name in self.functions
+        if (s.name in self.records or s.name in self.enums or s.name in self.functions
                 or s.name in _RESERVED or s.name in _ANNOTATIONS):
             self.err(s, "Duplicate or reserved record name")
         if s.methods or s.invariants or not 1 <= len(s.native_fields) <= 64:
@@ -901,13 +1036,27 @@ class _Emitter:
         self.record_declarations.append(
             "typedef struct { " + " ".join(declarations) + f" }} {typ.c_name};")
 
+    def enum(self, s):
+        if s.name in self.enums or s.name in self.records or s.name in self.functions or s.name in _RESERVED or s.name in _ANNOTATIONS:
+            self.err(s, "Duplicate or reserved enum name")
+        if not 1 <= len(s.variants) <= 64 or len(set(s.variants)) != len(s.variants):
+            self.err(s, "Native enums require 1..64 distinct variants")
+        c_name = self.fresh()
+        variants = tuple((name, self.fresh()) for name in s.variants)
+        self.enums[s.name] = _EnumType(s.name, c_name, variants)
+        self.record_declarations.append(
+            "typedef enum { " + ", ".join(member for _, member in variants) + f" }} {c_name};")
+
     def program(self, program):
         main = []
         for s in program.statements:
-            if isinstance(s, a.StructStmt):
+            if isinstance(s, (a.StructStmt, a.EnumStmt)):
                 if main or self.functions:
                     self.err(s, "Native record definitions must precede functions and executable statements")
-                self.record(s)
+                if isinstance(s, a.EnumStmt):
+                    self.enum(s)
+                else:
+                    self.record(s)
             elif isinstance(s, a.FnStmt):
                 if main:
                     self.err(s, "Native functions must precede executable statements")

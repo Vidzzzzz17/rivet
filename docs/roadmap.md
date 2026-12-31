@@ -9,11 +9,12 @@ interpreter and bytecode VM.
 | --- | --- | --- |
 | Native foundation (experimental) | Checked i64/bool C11 backend, functions, control flow, runtime contracts | Native binary execution; differential tests; overflow and failed contracts trap |
 | Typed value memory (alpha 2) | i64/u8/bool, explicit signatures, fixed scalar arrays, named records, binary stream I/O, checked indexing/bit operations | Typed compile-fail tests, copied records and arrays, all-byte binary filter; written semantics |
-| Rich static semantics (next) | More numeric widths, strings/slices, generics, enums, pattern matching | Compile-fail tests, no implicit unsafe conversion |
+| Rich static semantics (next) | More numeric widths, strings/slices, generics, payload-bearing variants and destructuring | Compile-fail tests, no implicit unsafe conversion |
 | Call-scoped loans (alpha 3) | Shared/exclusive reference parameters, reborrowing; no escape or overlapping mutable loans | Real mutation, shared read, compile-fail alias and escape tests |
 | Scoped owned heap memory (alpha 4) | Runtime-sized zeroed byte buffers, checked indexing, one local owner, lexical cleanup and borrow-only calls | Allocation/drop balance, nested break/continue/return and fault tests |
 | Affine owned buffer transfers (alpha 5) | Explicit move, owned params/returns, conservative branch and loan checks | Compile-fail use-after-move, checked bounds, balanced allocation after calls/branches/loops |
 | Native projects and file I/O (alpha 6) | Static bounded local imports, namespaces, argument bytes and exclusive binary file creation | Cross-file type/owner tests, cycle/path escape rejection, binary-copy/no-overwrite tests |
+| Native enums and recoverable I/O (alpha 7) | Named enum values, exhaustive matches, recoverable bounded file copy and exit status | Cross-module enum dispatch, compile-fail variants, exact byte copy, boundary/errors, no overwrite and heap balance |
 | Memory and effects | General lifetimes, slices, arbitrary allocation and richer capability-aware I/O | Alias/use-after-free compile-fail tests, effect checks, documented unsafe boundary |
 | Verification | Typed IR, explicit proof obligations, machine-checkable proof certificates, loop invariants | Independent checker; reject invalid certificates; preserve runtime checks unless justified |
 | Native optimizer | SSA IR, optimization passes, debug info, fast incremental builds, portable targets | Differential and randomized tests; reproducible build/runtime benchmarks vs Rust and C |

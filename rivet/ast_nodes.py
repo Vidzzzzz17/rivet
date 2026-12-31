@@ -244,6 +244,20 @@ class FnStmt(Stmt):
 
 
 @dataclass
+class EnumStmt(Stmt):
+    name: str
+    variants: List[str]
+    span: SourceSpan
+
+
+@dataclass
+class MatchStmt(Stmt):
+    value: Expr
+    arms: List[Tuple[Expr, List[Stmt]]]
+    span: SourceSpan
+
+
+@dataclass
 class NativeField:
     name: str
     type_annotation: str

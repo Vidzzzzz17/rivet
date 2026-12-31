@@ -31,6 +31,8 @@ from .ast_nodes import (
     LiteralExpr,
     MapExpr,
     NativeField,
+    EnumStmt,
+    MatchStmt,
     Param,
     Program,
     ReturnStmt,
@@ -190,6 +192,11 @@ class Parser:
     def _parse_statement(self) -> Stmt:
         tok = self._peek()
 
+        if self.native_types and tok.type == TokenType.IDENT:
+            if tok.lexeme == "enum":
+                return self._parse_native_enum()
+            if tok.lexeme == "match":
+                return self._parse_native_match()
         if tok.type == TokenType.LET:
             return self._parse_let()
         if tok.type == TokenType.SAY:
@@ -249,6 +256,39 @@ class Parser:
             )
 
         return self._parse_expr_or_assign()
+
+    def _context(self, word):
+        return self._check(TokenType.IDENT) and self._peek().lexeme == word
+
+    def _parse_native_enum(self):
+        kw = self._advance()
+        name = self._expect(TokenType.IDENT, "Expected enum name")
+        self._consume_stmt_end()
+        variants = []
+        while not self._at_end() and not self._check(TokenType.END):
+            variants.append(self._expect(TokenType.IDENT, "Expected enum variant").lexeme)
+            self._consume_stmt_end()
+        self._expect(TokenType.END, "Expected end after enum")
+        self._consume_stmt_end()
+        return EnumStmt(name.lexeme, variants, kw.span)
+
+    def _parse_native_match(self):
+        kw = self._advance()
+        value = self._parse_expr()
+        self._consume_stmt_end()
+        arms = []
+        while self._context("case"):
+            self._advance()
+            pattern = self._parse_expr()
+            self._consume_stmt_end()
+            body = []
+            while not self._at_end() and not self._check(TokenType.END) and not self._context("case"):
+                body.append(self._parse_statement())
+                self._skip_separators()
+            arms.append((pattern, body))
+        self._expect(TokenType.END, "Expected case or end in native match")
+        self._consume_stmt_end()
+        return MatchStmt(value, arms, kw.span)
 
     def _parse_native_type(self) -> str:
         """Read an explicit native-only value or call-scoped reference type."""

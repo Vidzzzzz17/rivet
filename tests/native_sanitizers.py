@@ -48,6 +48,22 @@ def main():
             raise RuntimeError(f"file copy sanitizer failure: {result.stderr!r}")
         print("project and 65,536-byte binary copy: UBSan and heap balance passed")
 
+        cli = Path("examples/systems/copy_cli.rvt").read_text(encoding="utf-8")
+        for name, args, code in [
+            ("recover_ok", ("source.bin", "new.bin"), 0),
+            ("recover_existing", ("source.bin", "target.bin"), 8),
+            ("recover_missing", ("no-such-file.bin", "unused.bin"), 5),
+            ("recover_bad_path", ("", "unused.bin"), 3),
+            ("recover_usage", (), 2),
+        ]:
+            result = run(name, cli, args=args, cwd=root)
+            expected = b"" if code == 2 else (str(code) + "\n").encode("ascii")
+            if result.returncode != code or result.stdout != expected or result.stderr:
+                raise RuntimeError(f"{name}: wrong status or sanitizer error: {result.stderr!r}")
+        if (root / "new.bin").read_bytes() != sample or (root / "target.bin").read_bytes() != sample or (root / "unused.bin").exists():
+            raise RuntimeError("recoverable copy changed an existing output or created an unexpected file")
+        print("recoverable file statuses: UBSan and heap balance passed")
+
         failures = [
             ("let a = [1,2]\nsay a[-1]\n", b"array index out of bounds"),
             ("let a = [1,2]\na[2] = 4\n", b"array index out of bounds"),

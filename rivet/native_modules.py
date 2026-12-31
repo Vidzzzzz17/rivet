@@ -83,9 +83,9 @@ class _Linker:
                 if phase:
                     self.fail(stmt, "Native imports must precede declarations and statements")
                 imports.append(stmt)
-            elif isinstance(stmt, a.StructStmt):
+            elif isinstance(stmt, (a.StructStmt, a.EnumStmt)):
                 if phase > 1:
-                    self.fail(stmt, "Native records must precede functions and statements")
+                    self.fail(stmt, "Native type declarations must precede functions and statements")
                 phase = 1
                 records.append(stmt)
             elif isinstance(stmt, a.FnStmt):
@@ -156,6 +156,11 @@ class _Linker:
                 name = node.var_name if isinstance(node, a.ForStmt) else node.name
                 if name in symbols or name in namespaces:
                     self.fail(node, f"Native local cannot shadow module symbol {name!r}")
+            if isinstance(node, a.GetAttrExpr) and isinstance(node.target, a.IdentExpr):
+                if node.target.name in namespaces:
+                    return a.IdentExpr(qualified(node, node.target.name, node.name), node.span)
+                if node.target.name in symbols:
+                    return replace(node, target=replace(node.target, name=symbols[node.target.name]))
             if isinstance(node, a.CallExpr):
                 callee = node.callee
                 if isinstance(callee, a.IdentExpr) and callee.name in symbols:
@@ -171,7 +176,7 @@ class _Linker:
                 value = getattr(node, field.name)
                 if field.name in ("type_annotation", "return_type"):
                     changes[field.name] = annotation(node, value)
-                elif field.name == "name" and isinstance(node, (a.FnStmt, a.StructStmt)):
+                elif field.name == "name" and isinstance(node, (a.FnStmt, a.StructStmt, a.EnumStmt)):
                     changes[field.name] = exports.get(value, value)
                 elif field.name != "span":
                     changes[field.name] = rewrite(value)
