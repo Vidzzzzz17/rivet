@@ -2,7 +2,7 @@
 
 The native subset adds reference **parameters** for a whole local scalar,
 record, fixed array or scoped owned heap buffer. These references are not first-class values.
-A normal parameter receives a copy; `&T` reads the original and
+A normal value parameter receives a copy (owned `bytes` instead require `move()`); `&T` reads the original and
 `&mut T` allows updates to the original.
 
 ```rivet
@@ -42,7 +42,7 @@ returns. `old(a)` is an entry-value snapshot, not another reference.
   Reborrowing a shared parameter as mutable is rejected. Reborrowing an
   exclusive parameter is allowed, subject to the same loan rules.
 - No references in local declarations, arrays, records or return types.
-  A bare parameter read yields a copy of the pointed-to value; a bare
+  A bare parameter read yields a copy of the pointed-to scalar or record/array value; heap buffers cannot be copied. A bare
   `&value` outside a direct reference argument is rejected. No pointer
   arithmetic, null references, unsafe casts or external FFI.
 - Contracts can read borrowed arguments and take entry-value snapshots.
@@ -54,7 +54,7 @@ mutable loans of the same root are rejected. Reference arguments become
 typed C pointers to lexical locals/parameters, with const pointers for
 shared access. This is a deliberately limited static loan checker, not a
 proof of the entire compiler or a complete Rust borrow checker. It does
-not yet handle ownership transfer, persistent references, field splitting,
+not yet handle general ownership/lifetime inference, persistent references, field splitting,
 generic lifetimes, recursion, concurrency or foreign pointers.
 
 Try `python -m rivet native-check examples/systems/borrows.rvt` or build

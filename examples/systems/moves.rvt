@@ -1,0 +1,30 @@
+# An allocation can be transferred, but cannot be copied or used after move.
+fn allocate(n: i64): bytes
+    requires n > 0
+    ensures len(result) == n
+    let data=buffer(n)
+    data[0]=u8(42)
+    return move(data)
+end
+
+fn pass_through(data: bytes): bytes
+    data[1]=u8(9)
+    return move(data)
+end
+
+fn consume(data: bytes): i64
+    return i64(data[0])+i64(data[1])
+end
+
+let original=allocate(4)
+let transferred=move(original)
+let returned=pass_through(move(transferred))
+say consume(move(returned))
+
+# Local owners may move each iteration. Their storage is dropped once.
+for i in 0..3
+    let local=buffer(2)
+    local[0]=u8(i)
+    let moved=move(local)
+    say len(moved)
+end

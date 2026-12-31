@@ -1,4 +1,4 @@
-# Rivet v1.2 (development alpha 4)
+# Rivet v1.2 (development alpha 5)
 
 > *"Easier than Python, fastened by proof."*
 
@@ -20,7 +20,7 @@ Rivet (`.rvt`) is an experimental, zero-runtime-dependency programming language 
 
 Rivet is taking its first step beyond its Python-hosted virtual machine. The
 new backend emits checked C11 with explicit scalar types, value records, fixed arrays,
-checked indexing, call-scoped borrowing, owned heap buffers and binary streams, and uses an installed GCC or Clang toolchain to
+checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers and binary streams, and uses an installed GCC or Clang toolchain to
 build a real platform executable. The resulting program does not need Python
 or Rivet installed.
 
@@ -31,6 +31,7 @@ python -m rivet native-check examples/systems/record.rvt
 python -m rivet build examples/systems/record.rvt
 python -m rivet build examples/systems/borrows.rvt
 python -m rivet build examples/systems/heap.rvt
+python -m rivet build examples/systems/moves.rvt
 ```
 
 Run `examples/native.native` on Linux or macOS, or `examples/native.exe` on

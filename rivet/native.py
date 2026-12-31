@@ -58,8 +58,16 @@ static rv_buffer rv_allocate(int64_t length, int l) {
 #endif
     return value;
 }
+static rv_buffer rv_take(rv_buffer *source, int l) {
+    if (source->data == NULL) rv_fail("use after move", l);
+    rv_buffer moved = *source;
+    source->data = NULL;
+    source->len = 0;
+    return moved;
+}
 static void rv_drop(rv_buffer *value) {
-    if (value->data == NULL) rv_fail("invalid buffer drop", 1);
+    /* A moved-from descriptor is empty and no longer owns an allocation. */
+    if (value->data == NULL) return;
 #ifdef RIVET_TRACK_HEAP
     if (rv_heap_live == 0) rv_fail("unbalanced heap drop", 1);
     --rv_heap_live;
@@ -139,7 +147,7 @@ static int64_t rv_mod(int64_t x, int64_t y, int l) {
 _TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer"}
 _ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer"}
 _INTRINSICS = {"i64", "u8", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move"}
 _RESERVED = _INTRINSICS | {"old", "result", "mut"}
 
 
@@ -190,6 +198,7 @@ class _Emitter:
         self.active_loans = {}
         self.owner_scopes = [[]]
         self.loop_scopes = []
+        self.moved = set()
 
     def err(self, node, message):
         raise NativeError(message, span=node.span, source=self.source,
@@ -232,10 +241,7 @@ class _Emitter:
             if target.startswith("&"):
                 self.err(node, "Nested reference types are not supported")
             return _RefType(self.annotation(node, target), mutable)
-        typ = self.annotation(node, annotation) if annotation else "int"
-        if typ == "buffer":
-            self.err(node, "Heap buffers may be passed only by reference")
-        return typ
+        return self.annotation(node, annotation) if annotation else "int"
 
     def temp(self, typ, expression):
         if typ == 'buffer':
@@ -249,7 +255,10 @@ class _Emitter:
             self.err(node, f"Cannot access {name!r} while exclusively borrowed by another argument")
         for scope in reversed(self.scopes):
             if name in scope:
-                return scope[name]
+                typ, cname = scope[name]
+                if cname in self.moved:
+                    self.err(node, f"Use of moved or possibly moved buffer {name!r}")
+                return typ, cname
         self.err(node, f"Unknown native variable {name!r}")
 
     def define(self, node, name, typ, value=None):
@@ -298,6 +307,7 @@ class _Emitter:
                 typ, c = self.lookup(e.target, e.target.name)
                 if typ == "buffer":
                     idx = self.need(e.index, self.expr(e.index), "int")
+                    self.lookup(e.target, e.target.name)  # index evaluation may transfer an owner
                     return self.temp("byte", f"{c}.data[rv_index({idx}, {c}.len, {e.span.line})]")
             target = self.expr(e.target)
             if not isinstance(target[0], tuple):
@@ -351,28 +361,86 @@ class _Emitter:
                     self.err(e, f"{name} expects {len(fields)} fields")
                 values = [self.need(arg, self.expr(arg), t) for arg, (t, _) in zip(e.args, fields.values())]
                 return self.temp(typ, f"({typ.c_name}){{" + ", ".join(values) + "}")
-            if self.contract:
-                self.err(e, "Native contracts cannot call user functions")
-            if name not in self.functions:
-                self.err(e, f"Unknown or forward native function {name!r}")
-            c, param_types, result_type = self.functions[name]
-            if len(e.args) != len(param_types):
-                self.err(e, f"{name} expects {len(param_types)} arguments")
-            args = []
-            loans = []
-            try:
-                for arg, typ in zip(e.args, param_types):
-                    if isinstance(typ, _RefType):
-                        args.append(self.borrow_arg(arg, typ, loans))
-                    else:
-                        args.append(self.need(arg, self.expr(arg), typ))
-                return self.temp(result_type, f"{c}({', '.join(args)})")
-            finally:
-                for name in reversed(loans):
-                    self.active_loans[name].pop()
-                    if not self.active_loans[name]:
-                        del self.active_loans[name]
+            if name in self.functions:
+                return self.call(e, name, want_owner=False)
+            self.err(e, f"Unknown or forward native function {name!r}")
         self.err(e, f"Unsupported native expression: {type(e).__name__}")
+
+    def call(self, e, name, *, want_owner):
+        if self.contract:
+            self.err(e, "Native contracts cannot call user functions")
+        c, param_types, result_type = self.functions[name]
+        if (result_type == "buffer") != want_owner:
+            self.err(e, "Owned results require a let binding or an owned return")
+        if len(e.args) != len(param_types):
+            self.err(e, f"{name} expects {len(param_types)} arguments")
+        args = []
+        loans = []
+        try:
+            for arg, typ in zip(e.args, param_types):
+                if isinstance(typ, _RefType):
+                    args.append(self.borrow_arg(arg, typ, loans))
+                elif typ == "buffer":
+                    # Require an explicit transfer of a named owner at the call
+                    # boundary; no implicit copies of allocation descriptors.
+                    value = self.take(arg)
+                    args.append(f"rv_take(&{value}, {arg.span.line})")
+                else:
+                    args.append(self.need(arg, self.expr(arg), typ))
+            invocation = f"{c}({', '.join(args)})"
+            if want_owner:
+                c_result = self.fresh()
+                self.emit(f"rv_buffer {c_result} = {invocation};")
+                return "buffer", c_result
+            return self.temp(result_type, invocation)
+        finally:
+            for loan in reversed(loans):
+                self.active_loans[loan].pop()
+                if not self.active_loans[loan]:
+                    del self.active_loans[loan]
+
+    def take(self, e):
+        if (not isinstance(e, a.CallExpr) or not isinstance(e.callee, a.IdentExpr)
+                or e.callee.name != "move" or len(e.args) != 1
+                or not isinstance(e.args[0], a.IdentExpr)):
+            self.err(e, "Owned heap transfer requires move(local_owner)")
+        name = e.args[0].name
+        typ, cname = self.lookup(e, name, borrowing=True)
+        if typ != "buffer" or name in self.ref_params:
+            self.err(e, "move() requires a uniquely owned local heap buffer")
+        if self.active_loans.get(name):
+            self.err(e, f"Cannot move {name!r} during an active loan")
+        owner_scope = next((i for i, owners in enumerate(self.owner_scopes) if cname in owners), -1)
+        if owner_scope < 0:
+            self.err(e, "Not an owned local buffer")
+        if self.loop_scopes and owner_scope < self.loop_scopes[-1]:
+            self.err(e, "Cannot move an outer owner in a repeating loop")
+        self.moved.add(cname)
+        value = self.fresh()
+        self.emit(f"rv_buffer {value} = rv_take(&{cname}, {e.span.line});")
+        return value
+
+    def is_owned_expr(self, e):
+        if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr):
+            name = e.callee.name
+            return name in ("move", "buffer") or (
+                name in self.functions and self.functions[name][2] == "buffer")
+        return False
+
+    def owned_expr(self, e):
+        if not self.is_owned_expr(e):
+            self.err(e, "Expected buffer(), move(owner), or a function returning bytes")
+        name = e.callee.name
+        if name == "move":
+            return self.take(e)
+        if name == "buffer":
+            if len(e.args) != 1:
+                self.err(e, "buffer() expects exactly one i64 length")
+            size = self.need(e, self.expr(e.args[0]), "int")
+            value = self.fresh()
+            self.emit(f"rv_buffer {value} = rv_allocate({size}, {e.span.line});")
+            return value
+        return self.call(e, name, want_owner=True)[1]
 
     def borrow_arg(self, arg, expected, loans):
         if not isinstance(arg, a.BorrowExpr) or arg.mutable != expected.mutable:
@@ -390,8 +458,8 @@ class _Emitter:
         return f"&({c})"
 
     def intrinsic(self, e, name):
-        if name == "buffer":
-            self.err(e, "Heap buffers must be created directly in a local let binding")
+        if name in ("buffer", "move"):
+            self.err(e, "Owned buffer expressions require a binding, transfer argument, or owned return")
         if name == "len" and len(e.args) == 1 and isinstance(e.args[0], a.IdentExpr):
             typ, c = self.lookup(e.args[0], e.args[0].name)
             if typ == "buffer":
@@ -467,6 +535,8 @@ class _Emitter:
 
     def leave_scope(self):
         self.cleanup(len(self.owner_scopes) - 1)
+        for owner in self.owner_scopes[-1]:
+            self.moved.discard(owner)
         self.owner_scopes.pop()
         self.scopes.pop()
 
@@ -487,26 +557,28 @@ class _Emitter:
             return
         cond, body = branches[0]
         c = self.need(cond, self.expr(cond), "bool")
+        condition_state = set(self.moved)
         self.emit(f"if ({c}) {{")
         self.block(body)
+        then_state = set(self.moved)
         self.emit("}")
+        self.moved = set(condition_state)
         if len(branches) > 1 or otherwise:
             self.emit("else {")
             self.depth += 1
             self.branches(branches[1:], otherwise)
             self.depth -= 1
             self.emit("}")
+        # Conservative union: any path may have consumed the owner.
+        self.moved.update(then_state)
 
     def stmt(self, s):
         if isinstance(s, a.LetStmt):
-            if (isinstance(s.value, a.CallExpr) and isinstance(s.value.callee, a.IdentExpr)
-                    and s.value.callee.name == "buffer"):
-                if len(s.value.args) != 1:
-                    self.err(s, "buffer() expects exactly one i64 length")
+            if self.is_owned_expr(s.value):
                 if s.type_annotation is not None and s.type_annotation != "bytes":
-                    self.err(s, "Heap buffer initializer requires bytes type")
-                size = self.need(s, self.expr(s.value.args[0]), "int")
-                c = self.define(s, s.name, "buffer", f"rv_allocate({size}, {s.span.line})")
+                    self.err(s, "Owned buffer initializer requires bytes type")
+                transferred = self.owned_expr(s.value)
+                c = self.define(s, s.name, "buffer", f"rv_take(&{transferred}, {s.span.line})")
                 self.owner_scopes[-1].append(c)
                 return
             typ, value = self.expr(s.value)
@@ -523,6 +595,8 @@ class _Emitter:
         elif isinstance(s, a.IndexAssignStmt):
             typ, place = self.array_lvalue(s, s.target, s.index)
             value = self.need(s, self.expr(s.value), typ)
+            if isinstance(s.target, a.IdentExpr):
+                self.lookup(s.target, s.target.name)  # RHS must not move the indexed owner
             self.emit(f"{place} = {value};")
         elif isinstance(s, (a.AssignStmt, a.CompoundAssignStmt)):
             if isinstance(s, a.AssignStmt):
@@ -541,6 +615,8 @@ class _Emitter:
                     self.err(s, "Native assignment requires a local variable or array element")
                 lhs = self.temp(typ, c)
                 val = self.binary(s, s.op, lhs, self.expr(s.value))
+                if isinstance(s.target, a.IndexExpr) and isinstance(s.target.target, a.IdentExpr):
+                    self.lookup(s.target.target, s.target.target.name)
             self.emit(f"{c} = {self.need(s, val, typ)};")
         elif isinstance(s, a.SayStmt):
             typ, value = self.expr(s.value)
@@ -559,11 +635,11 @@ class _Emitter:
         elif isinstance(s, a.WhileStmt):
             self.emit("while (true) {")
             self.depth += 1
+            self.loop_scopes.append(len(self.scopes))
             cond = self.need(s, self.expr(s.condition), "bool")
             self.emit(f"if (!{cond}) break;")
             self.depth -= 1
             self.loop += 1
-            self.loop_scopes.append(len(self.scopes))
             self.block(s.body)
             self.loop_scopes.pop()
             self.loop -= 1
@@ -595,7 +671,11 @@ class _Emitter:
         elif isinstance(s, a.ReturnStmt):
             if not self.in_function or s.value is None:
                 self.err(s, "Native return requires a value in a function")
-            self.emit(f"rv_result = {self.need(s, self.expr(s.value), self.return_type)};")
+            if self.return_type == "buffer":
+                value = self.owned_expr(s.value)
+                self.emit(f"rv_result = rv_take(&{value}, {s.span.line});")
+            else:
+                self.emit(f"rv_result = {self.need(s, self.expr(s.value), self.return_type)};")
             self.cleanup(1)
             self.emit("goto rv_done;")
         else:
@@ -626,6 +706,8 @@ class _Emitter:
         else:
             self.err(node, "Native indexed writes require a fixed array or owned buffer")
         idx = self.need(index, self.expr(index), "int")
+        if isinstance(target, a.IdentExpr):
+            self.lookup(target, target.name)
         checked = self.fresh()
         self.emit(f"size_t {checked} = rv_index({idx}, {length}, {node.span.line});")
         return elem, f"{c}.data[{checked}]"
@@ -652,9 +734,8 @@ class _Emitter:
         self.owner_scopes = [[]]
         self.in_function = True
         self.ref_params = {}
+        self.moved = set()
         self.return_type = self.annotation(s, s.return_type) if s.return_type else "int"
-        if self.return_type == "buffer":
-            self.err(s, "Owned heap buffers cannot be returned")
         params = []
         param_types = []
         for p in s.params:
@@ -667,6 +748,8 @@ class _Emitter:
             if isinstance(typ, _RefType):
                 self.ref_params[p.name] = typ.mutable
                 self.scopes[0][p.name] = (typ.target, f"(*{c_param})")
+            elif typ == "buffer":
+                self.owner_scopes[0].append(c_param)
         # A function becomes callable only after its definition: no recursion.
         self.emit(f"static {self.ctype(self.return_type)} {c}({', '.join(params) or 'void'}) {{")
         self.depth += 1
@@ -687,6 +770,7 @@ class _Emitter:
         for clause in s.contracts:
             if clause.kind == "ensures":
                 self.check_contract(clause)
+        self.cleanup(0)
         self.emit("return rv_result;")
         self.depth -= 1
         self.emit("}")
@@ -697,6 +781,7 @@ class _Emitter:
         self.owner_scopes = [[]]
         self.old = {}
         self.ref_params = {}
+        self.moved = set()
 
     def record(self, s):
         if (s.name in self.records or s.name in self.functions

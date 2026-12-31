@@ -21,7 +21,7 @@ class HeapTypeTests(unittest.TestCase):
             "say buffer(5)\n",
             "let a: i64 = buffer(1)\n",
             "let a: bytes = 1\n",
-            "fn f(b: bytes): i64\n return 0\nend\n",
+            "fn f(b: bytes): i64\n return 0\nend\nlet b=buffer(1)\nsay f(b)\n",
             "fn f(): bytes\n let a=buffer(1)\n return a\nend\n",
             "struct R\n field data: bytes\nend\n",
             "let a: [bytes;2] = [1,2]\n",
