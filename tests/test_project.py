@@ -9,7 +9,10 @@ import tempfile
 import unittest
 
 from rivet.errors import RivetError
-from rivet.project import build_project, lock_project, verify_project, ProjectError
+from rivet.project import (
+    build_project, lock_project, verify_project, init_project, check_project,
+    project_status, ProjectError,
+)
 
 CC = next((c for c in ("clang", "gcc", "cc") if shutil.which(c)), None)
 
@@ -33,6 +36,86 @@ class ProjectTests(unittest.TestCase):
 
     def write(self):
         (self.root / "rivet.json").write_text(json.dumps(self.doc), encoding="utf-8")
+
+    def test_init_templates_are_locked_and_do_not_compile(self):
+        for template, names in (
+            ("hello", ["src/main.rvt"]),
+            ("module", ["src/main.rvt", "src/math.rvt"]),
+        ):
+            with self.subTest(template=template):
+                target = self.root / template
+                self.assertEqual(init_project(target, template=template), target)
+                manifest = json.loads((target / "rivet.json").read_bytes())
+                self.assertEqual(manifest["name"], template)
+                self.assertEqual(manifest["sources"], names)
+                self.assertEqual((target / ".gitignore").read_bytes(), b"/build/\n")
+                self.assertFalse((target / "build").exists())
+                check_project(target)
+                verify_project(target)
+                status = project_status(target)
+                self.assertEqual(status["lock"], "current")
+                self.assertEqual(status["source_count"], len(names))
+                self.assertFalse(status["output_exists"])
+                original = (target / "rivet.lock").read_bytes()
+                with self.assertRaisesRegex(ProjectError, "already exists"):
+                    init_project(target)
+                self.assertEqual((target / "rivet.lock").read_bytes(), original)
+
+    def test_init_refuses_existing_and_invalid_target(self):
+        before = sorted(self.root.iterdir())
+        with self.assertRaisesRegex(ProjectError, "already exists"):
+            init_project(self.root)
+        self.assertEqual(before, sorted(self.root.iterdir()))
+        for name in ("CON", "lpt1", "../bad", "bad.name", "a" * 65):
+            target = self.root / "new"
+            with self.subTest(name=name), self.assertRaises(ProjectError):
+                init_project(target, name=name)
+            self.assertFalse(target.exists())
+        with self.assertRaises(OSError):
+            init_project(self.root / "missing" / "target")
+        with self.assertRaises(ProjectError):
+            init_project(self.root / "new", template="unknown")
+        try:
+            (self.root / "linked").symlink_to(self.root / "not-present", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            with self.assertRaisesRegex(ProjectError, "already exists"):
+                init_project(self.root / "linked")
+            self.assertTrue((self.root / "linked").is_symlink())
+
+    def test_check_and_status_do_not_refresh_lock_or_build(self):
+        self.assertEqual(project_status(self.root)["lock"], "missing")
+        check_project(self.root)
+        self.assertFalse((self.root / "rivet.lock").exists())
+        original = lock_project(self.root).read_bytes()
+        updated = self.root / "src/math.rvt"
+        updated.write_text("fn double(x:i64):i64\nreturn x*3\nend\n", encoding="utf-8")
+        stale = project_status(self.root)
+        self.assertEqual(stale["lock"], "stale")
+        check_project(self.root)
+        self.assertEqual((self.root / "rivet.lock").read_bytes(), original)
+        updated.write_text("bad !!! syntax", encoding="utf-8")
+        with self.assertRaises(RivetError):
+            check_project(self.root)
+        self.assertEqual((self.root / "rivet.lock").read_bytes(), original)
+        self.assertFalse((self.root / "build").exists())
+
+    @unittest.skipUnless(CC, "C compiler required")
+    def test_generated_templates_build_via_cli(self):
+        for template, expected in (("hello", b"Hello, Rivet!"), ("module", b"42")):
+            target = self.root / template
+            base = [sys.executable, "-m", "rivet.project", "--root", str(target)]
+            for command in (["init", "--template", template],
+                            ["check"], ["verify"], ["build", "--cc", CC]):
+                result = subprocess.run(base + command, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            status = subprocess.check_output(base + ["status", "--json"], timeout=10)
+            doc = json.loads(status)
+            self.assertEqual(doc["lock"], "current")
+            self.assertTrue(doc["output_exists"])
+            self.assertEqual(subprocess.check_output(
+                [str(target / doc["output"])], timeout=10).splitlines(), [expected])
 
     def test_lock_is_deterministic_and_tampering_is_refused(self):
         dest = lock_project(self.root)

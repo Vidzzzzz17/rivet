@@ -213,6 +213,89 @@ def _check_lock(root: Path, expected: bytes) -> None:
         raise ProjectError("Project lock is stale or invalid; review sources and run lock --update")
 
 
+# The starter templates use only the native language, not the legacy VM.
+_TEMPLATES = {
+    "hello": {
+        "src/main.rvt": b'say "Hello, Rivet!"\n',
+    },
+    "module": {
+        "src/main.rvt": b'import "math.rvt" as math\nsay math.double(21)\n',
+        "src/math.rvt": b'fn double(value: i64): i64\n    return value * 2\nend\n',
+    },
+}
+
+
+def init_project(path: Path, name: str = None, template: str = "hello") -> Path:
+    """Create and lock a new project without modifying existing directories."""
+    target = Path(path).absolute()
+    if name is None:
+        name = target.name
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise ProjectError("Invalid project name; use --name with a portable name")
+    _path("build/" + name)  # Excludes reserved Windows device names.
+    if template not in _TEMPLATES:
+        raise ProjectError("Unknown starter template")
+    # Require a new directory beneath an existing parent. Do not follow a
+    # symlink at the target, and do not support initializing arbitrary folders.
+    if target.exists() or _is_link(target):
+        raise ProjectError("Project directory already exists; choose a new --root")
+    parent = target.parent.resolve(strict=True)
+    if not parent.is_dir():
+        raise ProjectError("Project parent must be an existing directory")
+    root = parent / target.name
+    files = _TEMPLATES[template]
+    doc = {
+        "schema": 1, "name": name, "version": "0.1.0",
+        "entry": "src/main.rvt", "sources": sorted(files),
+        "output": "build/" + name,
+    }
+    # Verify the in-memory starter before creating anything. This needs no
+    # installed C toolchain and does not execute the generated application.
+    with _snapshot(files) as snapshot:
+        emit_c(files[doc["entry"]].decode("utf-8"),
+               filename=str(snapshot / doc["entry"]), module_root=snapshot)
+    root.mkdir(exist_ok=False)
+    (root / "src").mkdir(exist_ok=False)
+    for filename, content in files.items():
+        with (root / filename).open("xb") as stream:
+            stream.write(content)
+    with (root / MANIFEST).open("xb") as stream:
+        stream.write((json.dumps(doc, indent=2) + "\n").encode("utf-8"))
+    with (root / ".gitignore").open("xb") as stream:
+        stream.write(b"/build/\n")
+    lock_project(root)
+    return root
+
+
+def check_project(path: Path) -> None:
+    """Check native source and imports without reading or altering a lock."""
+    root = _root(path)
+    doc, files, _ = _collect(root)
+    with _snapshot(files) as snapshot:
+        emit_c(files[doc["entry"]].decode("utf-8"),
+               filename=str(snapshot / doc["entry"]), module_root=snapshot)
+
+
+def project_status(path: Path) -> dict:
+    """Report byte-lock state, not executable provenance or semantic validity."""
+    root = _root(path)
+    doc, files, encoded = _collect(root)
+    lock = _inside(root, LOCK)
+    state = "missing" if not lock.exists() else (
+        "current" if _read(root, LOCK, MAX_METADATA) == encoded else "stale"
+    )
+    output_name = doc["output"]
+    if os.name == "nt" and not output_name.lower().endswith(".exe"):
+        output_name += ".exe"
+    output = _inside(root, output_name)
+    return {
+        "name": doc["name"], "version": doc["version"],
+        "compiler_version": __version__, "entry": doc["entry"],
+        "source_count": len(files), "lock": state,
+        "output": output_name, "output_exists": output.exists(),
+    }
+
+
 def lock_project(path: Path, update: bool = False) -> Path:
     root = _root(path)
     doc, files, encoded = _collect(root)
@@ -273,6 +356,12 @@ def main(argv: Sequence[str] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="explicit project directory")
     commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init", help="create a new locked native starter")
+    init.add_argument("--name", help="portable project name (default: directory name)")
+    init.add_argument("--template", choices=sorted(_TEMPLATES), default="hello")
+    commands.add_parser("check", help="check native sources without changing the lock")
+    status = commands.add_parser("status", help="report source lock state without building")
+    status.add_argument("--json", action="store_true", help="machine-readable status")
     lock = commands.add_parser("lock", help="check sources and create deterministic lock")
     lock.add_argument("--update", action="store_true", help="explicitly replace stale lock")
     commands.add_parser("verify", help="verify lock and native source")
@@ -280,7 +369,22 @@ def main(argv: Sequence[str] = None) -> int:
     build.add_argument("--cc", help="local GCC-compatible compiler (default: clang/gcc/cc)")
     args = parser.parse_args(argv)
     try:
-        if args.command == "lock":
+        if args.command == "init":
+            print(f"Created {init_project(args.root, args.name, args.template)}")
+        elif args.command == "check":
+            check_project(args.root)
+            print("Native project source checked")
+        elif args.command == "status":
+            info = project_status(args.root)
+            if args.json:
+                print(json.dumps(info, sort_keys=True))
+            else:
+                print(f"{info['name']} {info['version']} | Rivet {info['compiler_version']}")
+                print(f"Entry: {info['entry']} ({info['source_count']} sources)")
+                print(f"Lock: {info['lock']}")
+                present = "present (not verified)" if info["output_exists"] else "missing"
+                print(f"Output: {info['output']} ({present})")
+        elif args.command == "lock":
             print(f"Locked {lock_project(args.root, args.update)}")
         elif args.command == "verify":
             verify_project(args.root)
