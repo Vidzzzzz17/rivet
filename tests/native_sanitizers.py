@@ -33,6 +33,7 @@ def main():
             ("parallel", b"", b"55\n210\n1\n0\n-32768\n4294967294\n-3\n"),
             ("dynamic_text", b"", "true\nHello, दुनिया\n7\n0\n1\n".encode("utf-8")),
             ("payloads", b"", b"42\n-1\n0\nnegative length\n"),
+            ("data_generics", b"", b"7\n42\n42\ntrue\n255\n"),
         ]
         for name, data, expected in cases:
             source = Path(f"examples/systems/{name}.rvt").read_text(encoding="utf-8")

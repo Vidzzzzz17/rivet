@@ -1,4 +1,4 @@
-# Rivet v1.2 (development alpha 13)
+# Rivet v1.2 (development alpha 14)
 
 > *"Easier than Python, fastened by proof."*
 
@@ -22,7 +22,7 @@ Rivet (`.rvt`) is an experimental, zero-runtime-dependency programming language 
 
 Rivet is taking its first step beyond its Python-hosted virtual machine. The
 new backend emits checked C11 with explicit scalar types, value records, fixed arrays,
-checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers, native modules, command-line arguments, binary file I/O, typed enums with value payloads, exhaustive pattern binding, recoverable file-copy status, statically specialized generic functions, immutable UTF-8 strings, checked binary slicing, bounded recursion, additional integer widths, resizable owned memory, structured native thread pairs, recoverable file reads/writes and bounded IPv4 TCP exchanges, and uses an installed GCC or Clang toolchain to
+checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers, native modules, command-line arguments, binary file I/O, typed enums with value payloads, exhaustive pattern binding, recoverable file-copy status, statically specialized generic functions and value data types, immutable UTF-8 strings, checked binary slicing, bounded recursion, additional integer widths, resizable owned memory, structured native thread pairs, recoverable file reads/writes and bounded IPv4 TCP exchanges, and uses an installed GCC or Clang toolchain to
 build a real platform executable. The resulting program does not need Python
 or Rivet installed.
 
@@ -50,6 +50,7 @@ Run `examples/native.native` on Linux or macOS, or `examples/native.exe` on
 Windows. Specify a new output path with `-o`. See [the native compiler guide](docs/native.md)
 [native enum and Windows CLI guide](docs/native-enums.md),
 [native generics](docs/native-generics.md),
+[generic records and enums](docs/native-data-generics.md),
 [native strings and slices](docs/native-strings.md),
 [native systems runtime](docs/native-runtime.md),
 [recoverable native I/O and TCP](docs/native-io.md),
@@ -90,7 +91,7 @@ python -m rivet.project --root myapp build
 The two-file starter prints `42`. On Windows, run
 `.\myapp\build\myapp.exe`. Create a new directory; existing projects are
 never overwritten by `init`. A lock made by a previous compiler version
-needs explicit review and `lock --update` before building with Alpha 13.
+needs explicit review and `lock --update` before building with Alpha 14.
 
 ## Quick Start
 

@@ -10,6 +10,9 @@ _OPEN_RE = re.compile(r"^(fn|if|while|for|struct|try)\b")
 _DEDENT_THEN_INDENT_RE = re.compile(r"^(elif|else|catch|finally)\b")
 _CLOSE_RE = re.compile(r"^end\b")
 _INLINE_BLOCK_END_RE = re.compile(r"\bend\s*(#.*)?$")
+_NATIVE_ENUM_RE = re.compile(r"^enum\s+[^\W\d]\w*(?:\s*\[|\s*$)")
+_NATIVE_MATCH_RE = re.compile(r"^match\s+(?![\s=])")
+_NATIVE_CASE_RE = re.compile(r"^case\s+(?![\s=])")
 
 
 def _strip_comments_and_strings(line: str) -> str:
@@ -68,7 +71,7 @@ def _net_block_delta(line: str) -> int:
             delta -= 1
         else:
             delta += 1
-    return delta - (1 if _expression_function(code) else 0)
+    return delta - (1 if _expression_function(code) else 0) + (1 if _NATIVE_ENUM_RE.match(code) or _NATIVE_MATCH_RE.match(code) else 0)
 
 
 def format_source(source: str, *, indent_size: int = 4) -> str:
@@ -77,6 +80,7 @@ def format_source(source: str, *, indent_size: int = 4) -> str:
     depth = 0
     result: List[str] = []
     blank_run = 0
+    match_depths: List[int] = []
 
     for raw_line in source.splitlines():
         stripped = raw_line.strip()
@@ -91,6 +95,17 @@ def format_source(source: str, *, indent_size: int = 4) -> str:
         is_close = bool(_CLOSE_RE.match(code))
         is_mid = bool(_DEDENT_THEN_INDENT_RE.match(code))
 
+        if _NATIVE_CASE_RE.match(code) and match_depths:
+            depth=match_depths[-1]+1
+            result.append(f"{unit * depth}{stripped}")
+            depth+=1
+            continue
+        if is_close and match_depths and depth in (match_depths[-1]+1,match_depths[-1]+2):
+            depth=match_depths.pop()
+            result.append(f"{unit * depth}{stripped}")
+            continue
+        if _NATIVE_MATCH_RE.match(code):
+            match_depths.append(depth)
         if is_close or is_mid:
             depth = max(0, depth - 1)
 

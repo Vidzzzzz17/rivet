@@ -264,6 +264,7 @@ class Parser:
     def _parse_native_enum(self):
         kw = self._advance()
         name = self._expect(TokenType.IDENT, "Expected enum name")
+        type_params = self._parse_native_type_params()
         self._consume_stmt_end()
         variants = []
         payloads = []
@@ -277,7 +278,7 @@ class Parser:
             self._consume_stmt_end()
         self._expect(TokenType.END, "Expected end after enum")
         self._consume_stmt_end()
-        return EnumStmt(name.lexeme, variants, kw.span, payloads)
+        return EnumStmt(name.lexeme, variants, kw.span, payloads, type_params)
 
     def _parse_native_match(self):
         kw = self._advance()
@@ -297,15 +298,29 @@ class Parser:
         self._consume_stmt_end()
         return MatchStmt(value, arms, kw.span)
 
-    def _parse_native_type(self) -> str:
+    def _parse_native_type_params(self) -> List[str]:
+        params = []
+        if self.native_types and self._match(TokenType.LBRACKET):
+            while True:
+                params.append(self._expect(TokenType.IDENT, "Expected generic type parameter").lexeme)
+                if len(params)>4:
+                    raise ParseError("Native generics require at most four type parameters", span=self._prev().span, source=self.source)
+                if not self._match(TokenType.COMMA):
+                    break
+            self._expect(TokenType.RBRACKET, "Expected ']' after generic parameters")
+        return params
+
+    def _parse_native_type(self, depth=0) -> str:
         """Read an explicit native-only value or call-scoped reference type."""
+        if depth>=24:
+            raise ParseError("Native type nesting limit exceeded", span=self._peek().span, source=self.source)
         if self._match(TokenType.AMPERSAND):
             mutable = self._check(TokenType.IDENT) and self._peek().lexeme == "mut"
             if mutable:
                 self._advance()
             if self._check(TokenType.AMPERSAND):
                 raise ParseError("Nested reference types are not supported", span=self._peek().span, source=self.source)
-            return ("&mut " if mutable else "&") + self._parse_native_type()
+            return ("&mut " if mutable else "&") + self._parse_native_type(depth+1)
         if self._match(TokenType.LBRACKET):
             item = self._expect(TokenType.IDENT, "Expected native array element type")
             self._expect(TokenType.SEMICOLON, "Expected ';' before array length")
@@ -315,6 +330,16 @@ class Parser:
         name = self._expect(TokenType.IDENT, "Expected native type name").lexeme
         if self._match(TokenType.DOT):
             name += "." + self._expect(TokenType.IDENT, "Expected qualified native type name").lexeme
+        if self._match(TokenType.LBRACKET):
+            args=[]
+            while True:
+                args.append(self._parse_native_type(depth+1))
+                if len(args)>4:
+                    raise ParseError("Native generic types require at most four arguments", span=self._prev().span, source=self.source)
+                if not self._match(TokenType.COMMA):
+                    break
+            self._expect(TokenType.RBRACKET, "Expected ']' after generic type arguments")
+            name += "[" + ",".join(args) + "]"
         return name
 
     def _parse_let(self) -> LetStmt:
@@ -523,6 +548,7 @@ class Parser:
     def _parse_struct(self) -> StructStmt:
         kw = self._advance()  # 'struct'
         name_tok = self._expect(TokenType.IDENT, "Expected struct name after `struct`")
+        type_params = self._parse_native_type_params()
         self._skip_separators()
 
         invariants: List[ContractClause] = []
@@ -574,18 +600,13 @@ class Parser:
             methods=methods,
             span=kw.span,
             native_fields=native_fields,
+            type_params=type_params,
         )
 
     def _parse_fn_stmt(self) -> FnStmt:
         kw = self._advance()  # 'fn'
         name_tok = self._expect(TokenType.IDENT, "Expected function name after `fn`")
-        type_params = []
-        if self.native_types and self._match(TokenType.LBRACKET):
-            while True:
-                type_params.append(self._expect(TokenType.IDENT, "Expected generic type parameter").lexeme)
-                if not self._match(TokenType.COMMA):
-                    break
-            self._expect(TokenType.RBRACKET, "Expected ']' after generic parameters")
+        type_params = self._parse_native_type_params()
         params, contracts, body, return_type = self._parse_fn_tail(kw.span, allow_expression_body=True)
         self._consume_stmt_end()
         return FnStmt(

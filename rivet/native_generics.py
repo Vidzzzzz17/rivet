@@ -1,4 +1,4 @@
-"""Bounded ahead-of-time native function specialization.
+"""Bounded ahead-of-time native function and value-data specialization.
 
 Generic templates are syntax, not runtime values. Every concrete instance is
 rechecked by the ordinary native emitter (including borrowing and contracts).
@@ -9,6 +9,7 @@ from dataclasses import fields, replace
 
 from . import ast_nodes as a
 from .errors import RivetError
+from .native_type_syntax import split_application
 
 
 class NativeGenericError(RivetError):
@@ -26,10 +27,15 @@ class _Specializer:
         self.instances = {}
         self.instantiating = set()
         self.output = []
+        self.type_output = []
+        self.data_templates = {}
+        self.data_instances = {}
+        self.data_instantiating = set()
         self.nodes = 0
         self.generic_names = {
             s.name for s in program.statements if isinstance(s, a.FnStmt) and s.type_params
         }
+        self.data_names = {s.name for s in program.statements if isinstance(s, (a.StructStmt,a.EnumStmt)) and s.type_params}
         self.function_names = {s.name for s in program.statements if isinstance(s, a.FnStmt)}
         self.user_names = {
             s.name for s in program.statements if isinstance(s, (a.FnStmt, a.EnumStmt, a.StructStmt))
@@ -39,6 +45,33 @@ class _Specializer:
         raise NativeGenericError(message, span=node.span,
                                  source=self.sources.get(node.span.filename),
                                  hint="See docs/native-generics.md.")
+
+    def validate_type(self, node, typ, params, *, allow_ref=False):
+        if typ.startswith("&"):
+            if not allow_ref:
+                self.fail(node, "References are allowed only as native parameters")
+            target=typ[5:] if typ.startswith("&mut ") else typ[1:]
+            return self.validate_type(node,target,params)
+        if typ.startswith("["):
+            item,count=typ[1:-1].split(";")
+            if not 1<=int(count)<=1024 or item not in set(params)|{"i64","u8","bool","i16","u16","i32","u32"}:
+                self.fail(node,"Invalid generic fixed array annotation")
+            return
+        applied=split_application(typ)
+        if applied:
+            name,args=applied
+            template=self.data_templates.get(name)
+            if template is None:
+                self.fail(node, f"Unknown or recursive generic data type {name!r}")
+            if len(args)!=len(template.type_params):
+                self.fail(node,f"{name} expects {len(template.type_params)} type arguments")
+            for arg in args:
+                self.validate_type(node,arg,params)
+                if arg.startswith(("[","&")) or arg=="bytes":
+                    self.fail(node,"Generic data type arguments require copyable named types")
+            return
+        if typ not in set(params)|self.types:
+            self.fail(node,f"Unknown native type {typ!r}")
 
     def annotation(self, node, value, substitutions):
         if value is None:
@@ -50,15 +83,94 @@ class _Specializer:
         if value.startswith("["):
             item, count = value[1:-1].split(";")
             return "[" + substitutions.get(item, item) + ";" + count + "]"
-        return substitutions.get(value, value)
+        if value in substitutions:
+            return substitutions[value]
+        if value in self.types:
+            return value
+        applied=split_application(value)
+        if applied:
+            name,args=applied
+            args=[self.annotation(node,arg,substitutions) for arg in args]
+            return self.data_instance(node,name,args)
+        if value in self.data_names:
+            self.fail(node,"Generic data types require explicit type arguments")
+        return value
 
-    def type_argument(self, node, substitutions):
+    def type_argument(self, node, substitutions, depth=0):
+        if depth>=24:
+            self.fail(node,"Native type nesting limit exceeded")
+        if isinstance(node,(a.IndexExpr,a.TypeApplyExpr)):
+            target=node.target
+            if not isinstance(target,a.IdentExpr) or target.name not in self.data_names:
+                self.fail(node,"Native type arguments require concrete named types")
+            items=[node.index] if isinstance(node,a.IndexExpr) else node.arguments
+            return self.data_instance(node,target.name,[self.type_argument(arg,substitutions,depth+1) for arg in items])
         if not isinstance(node, a.IdentExpr):
             self.fail(node, "Native generic arguments must be concrete named types")
         value = substitutions.get(node.name, node.name)
         if value not in self.types:
             self.fail(node, f"Unknown native generic type {value!r}")
         return value
+
+    def data_instance(self,node,name,args):
+        template=self.data_templates.get(name)
+        if template is None:
+            self.fail(node,f"Unknown or forward generic data type {name!r}")
+        if len(args)!=len(template.type_params):
+            self.fail(node,f"{name} expects {len(template.type_params)} type arguments")
+        if any(arg not in self.types or arg=="bytes" for arg in args):
+            self.fail(node,"Generic data type arguments require copyable named types; owned bytes are not supported")
+        key=(name,tuple(args))
+        if key in self.data_instantiating:
+            self.fail(node,"Recursive generic data layout is not supported")
+        if key in self.data_instances:
+            return self.data_instances[key]
+        if len(self.data_instances)+len(self.data_instantiating)>=128 or len(self.data_instantiating)>=24:
+            self.fail(node,"Native data specialization limit exceeded")
+        self.data_instantiating.add(key)
+        symbol=name+"["+",".join(args)+"]"
+        if len(symbol.encode("utf-8"))>4096:
+            self.data_instantiating.remove(key)
+            self.fail(node,"Concrete generic data type name exceeds 4 KiB")
+        substitutions=dict(zip(template.type_params,args))
+        try:
+            if isinstance(template,a.StructStmt):
+                fields=[replace(field,type_annotation=self.annotation(field,field.type_annotation,substitutions)) for field in template.native_fields]
+                clone=replace(template,name=symbol,type_params=[],native_fields=fields)
+            else:
+                payloads=[self.annotation(template,payload,substitutions) for payload in template.payload_annotations]
+                clone=replace(template,name=symbol,type_params=[],payload_annotations=payloads)
+            self.data_instances[key]=symbol
+            self.types.add(symbol)
+            self.type_output.append(clone)
+        finally:
+            self.data_instantiating.remove(key)
+        return symbol
+
+    def validate_data_template(self,node):
+        params=node.type_params
+        if not 1<=len(params)<=4 or len(set(params))!=len(params):
+            self.fail(node,"Native generic data types require 1..4 distinct type parameters")
+        if any(p in self.reserved or p in self.user_names for p in params):
+            self.fail(node,"Generic type parameters cannot shadow existing types or symbols")
+        if isinstance(node,a.StructStmt):
+            if node.methods or node.invariants or not 1<=len(node.native_fields)<=64:
+                self.fail(node,"Native generic records require 1..64 fields without methods or invariants")
+            names=[field.name for field in node.native_fields]
+            if len(set(names))!=len(names):
+                self.fail(node,"Duplicate field name")
+            for field in node.native_fields:
+                if field.type_annotation=="bytes":
+                    self.fail(field,"Owned heap buffers cannot be generic record fields")
+                self.validate_type(field,field.type_annotation,params)
+        else:
+            if not 1<=len(node.variants)<=64 or len(set(node.variants))!=len(node.variants):
+                self.fail(node,"Native generic enums require 1..64 distinct variants")
+            for payload in node.payload_annotations:
+                if payload is not None:
+                    if payload=="bytes":
+                        self.fail(node,"Owned heap buffers cannot be generic enum payloads")
+                    self.validate_type(node,payload,params)
 
     def instance(self, node, name, args, visible_templates):
         if name not in visible_templates:
@@ -103,29 +215,38 @@ class _Specializer:
             for pattern, _ in node.arms:
                 if isinstance(pattern, a.CallExpr):
                     for arg in pattern.args:
-                        if isinstance(arg, a.IdentExpr) and (arg.name in self.generic_names or arg.name in substitutions):
+                        if isinstance(arg, a.IdentExpr) and (arg.name in self.generic_names or arg.name in self.data_names or arg.name in substitutions):
                             self.fail(arg, f"Native pattern binding cannot shadow generic symbol {arg.name!r}")
         if isinstance(node, (a.Param, a.LetStmt, a.ForStmt)):
             name = node.var_name if isinstance(node, a.ForStmt) else node.name
-            if name in self.generic_names or name in substitutions:
+            if name in self.generic_names or name in self.data_names or name in substitutions:
                 self.fail(node, f"Native local cannot shadow generic symbol {name!r}")
         if isinstance(node, a.CallExpr):
             callee = node.callee
             if isinstance(callee, (a.IndexExpr, a.TypeApplyExpr)):
                 target = callee.target
-                if not isinstance(target, a.IdentExpr) or target.name not in self.generic_names:
-                    self.fail(callee, "Native type application requires a declared generic function")
+                if not isinstance(target, a.IdentExpr) or target.name not in self.generic_names|self.data_names:
+                    self.fail(callee, "Native type application requires a declared generic function or data type")
                 type_nodes = [callee.index] if isinstance(callee, a.IndexExpr) else callee.arguments
                 args = [self.type_argument(arg, substitutions) for arg in type_nodes]
-                symbol = self.instance(callee, target.name, args, visible_templates)
+                symbol = (self.data_instance(callee,target.name,args) if target.name in self.data_names
+                          else self.instance(callee, target.name, args, visible_templates))
                 return replace(node, callee=a.IdentExpr(symbol, target.span), args=rw(node.args))
             if isinstance(callee, a.IdentExpr):
-                if callee.name in self.generic_names:
-                    self.fail(callee, "Generic function calls require explicit type arguments")
+                if callee.name in self.generic_names or callee.name in self.data_names:
+                    self.fail(callee, "Generic calls require explicit type arguments")
                 if callee.name in self.function_names and callee.name not in visible_functions:
                     self.fail(callee, f"Unknown or forward native function {callee.name!r}")
+        if isinstance(node,a.GetAttrExpr) and isinstance(node.target,(a.IndexExpr,a.TypeApplyExpr)):
+            target=node.target.target
+            if isinstance(target,a.IdentExpr) and target.name in self.data_names:
+                items=[node.target.index] if isinstance(node.target,a.IndexExpr) else node.target.arguments
+                symbol=self.data_instance(node,target.name,[self.type_argument(arg,substitutions) for arg in items])
+                return replace(node,target=a.IdentExpr(symbol,target.span))
         if isinstance(node, a.TypeApplyExpr):
-            self.fail(node, "Native type application must be immediately called")
+            self.fail(node, "Native type application must be immediately called or select a variant")
+        if isinstance(node,a.IndexExpr) and isinstance(node.target,a.IdentExpr) and node.target.name in self.generic_names|self.data_names:
+            self.fail(node,"Native type application must be immediately called or select a variant")
         if isinstance(node, a.GetAttrExpr) and isinstance(node.target, a.IdentExpr):
             if node.target.name in substitutions:
                 return replace(node, target=replace(node.target, name=substitutions[node.target.name]))
@@ -146,24 +267,11 @@ class _Specializer:
             self.fail(node, "Generic type parameters cannot shadow existing types or symbols")
         if node.return_type is None or any(p.type_annotation is None for p in node.params):
             self.fail(node, "Generic functions require explicit parameter and return types")
-        def known_type(origin, typ, *, allow_ref=False):
-            if typ.startswith("&"):
-                if not allow_ref:
-                    self.fail(origin, "References are allowed only as native parameters")
-                target = typ[5:] if typ.startswith("&mut ") else typ[1:]
-                return known_type(origin, target)
-            if typ.startswith("["):
-                item, count = typ[1:-1].split(";")
-                if not 1 <= int(count) <= 1024 or item not in set(params) | {"i64", "u8", "bool", "i16", "u16", "i32", "u32"}:
-                    self.fail(origin, "Invalid generic fixed array annotation")
-                return
-            if typ not in set(params) | self.types:
-                self.fail(origin, f"Unknown native type {typ!r}")
-        known_type(node, node.return_type)
+        self.validate_type(node,node.return_type,params)
         for p in node.params:
-            known_type(p, p.type_annotation, allow_ref=True)
+            self.validate_type(p,p.type_annotation,params,allow_ref=True)
             if p.default is not None or p.is_rest:
-                self.fail(p, "Native generics do not support default or variadic parameters")
+                self.fail(p,"Native generics do not support default or variadic parameters")
         if self.contains_nested_template(node.body):
             self.fail(node, "Nested generic declarations are not supported")
 
@@ -187,8 +295,16 @@ class _Specializer:
                 if isinstance(stmt, (a.StructStmt, a.EnumStmt)):
                     if phase != 0:
                         self.fail(stmt, "Native type declarations must precede functions and statements")
-                    self.types.add(stmt.name)
-                    self.output.append(stmt)
+                    if stmt.type_params:
+                        self.validate_data_template(stmt)
+                        self.data_templates[stmt.name]=stmt
+                    else:
+                        if isinstance(stmt,a.StructStmt):
+                            stmt=replace(stmt,native_fields=[replace(field,type_annotation=self.annotation(field,field.type_annotation,{})) for field in stmt.native_fields])
+                        else:
+                            stmt=replace(stmt,payload_annotations=[self.annotation(stmt,payload,{}) for payload in stmt.payload_annotations])
+                        self.types.add(stmt.name)
+                        self.type_output.append(stmt)
                 else:
                     if phase == 2:
                         self.fail(stmt, "Native functions must precede executable statements")
@@ -205,11 +321,11 @@ class _Specializer:
                 phase = 2
                 main.append(self.rewrite(stmt, {}, frozenset(self.templates),
                                          frozenset(self.declared & self.function_names - self.generic_names)))
-        return a.Program([*self.output, *main])
+        return a.Program([*self.type_output,*self.output,*main])
 
 
 def specialize_program(program, sources, reserved):
     # Unchanged path for ordinary native programs.
-    if not any(isinstance(s, a.FnStmt) and s.type_params for s in program.statements):
+    if not any(isinstance(s,(a.FnStmt,a.StructStmt,a.EnumStmt)) and s.type_params for s in program.statements):
         return program
     return _Specializer(program, sources, reserved).run()
