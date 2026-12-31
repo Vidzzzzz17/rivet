@@ -27,3 +27,19 @@ html,body{overflow-x:clip}
 @media(min-width:821px){.hero-inner{grid-template-columns:1.05fr 1.26fr}.hero-text h1{font-size:clamp(3.1rem,4.65vw,5.2rem)}}
 /* Keep the brand visible on the first frame, even with animation enabled. */
 @keyframes logo-enter{from{opacity:.85;transform:translateY(7px) scale(.992)}to{opacity:1;transform:none}}
+
+/* Native starter walkthrough, using the existing reference visual system. */
+.starter{margin:1rem 0 1.4rem;border:1px solid var(--line);border-radius:15px;background:#ffffffbc;overflow:hidden}
+.starter>summary{display:flex;align-items:center;justify-content:space-between;gap:1rem;cursor:pointer;list-style:none;padding:1.1rem 1.25rem}
+.starter>summary::-webkit-details-marker{display:none}
+.starter>summary strong{display:block;font-size:1.15rem;font-weight:650;letter-spacing:-.025em}
+.starter>summary small{display:block;margin-top:.35rem;font-size:.875rem;color:var(--muted)}
+.starter-expand{display:grid;place-items:center;width:30px;height:30px;flex:none;border-radius:50%;border:1px solid var(--line);font-size:1.2rem;transition:transform .2s}
+.starter[open]>summary{border-bottom:1px solid var(--line)}
+.starter[open] .starter-expand{transform:rotate(45deg)}
+.starter-content{padding:1rem 1.2rem 1.2rem;min-width:0}
+.starter-run{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.8rem}
+.starter-run>div{min-width:0}
+.starter-run>div>span{display:block;color:var(--muted);font-size:.86rem;font-weight:600}
+@media(max-width:700px){.starter-run{grid-template-columns:minmax(0,1fr)}.starter>summary{padding:.9rem}.starter-content{padding:.75rem}}
+.starter-run .code-block pre{white-space:pre-wrap;overflow-wrap:anywhere}

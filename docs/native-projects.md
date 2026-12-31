@@ -5,7 +5,36 @@ This is a local-project build tool, not a network package registry or
 dependency resolver. It does not download packages, update dependencies, or
 run installation scripts.
 
-## Create a project
+## Create a project with the CLI
+
+Create a new directory (the parent must already exist) from one of two
+offline native templates. The command writes a portable manifest, checked
+source, a build-directory ignore rule and a deterministic source lock.
+It never overwrites an existing project directory.
+
+```sh
+python -m rivet.project --root hello init
+python -m rivet.project --root hello status
+python -m rivet.project --root hello check
+python -m rivet.project --root hello build
+./hello/build/hello
+```
+
+On Windows, run `.\hello\build\hello.exe`. The default template prints
+`Hello, Rivet!`. Choose `--template module` for a two-file example that
+prints `42`. Set `--name NAME` if the directory name does not make a
+portable project name. A failed filesystem operation during initialization
+can leave a partial new directory; inspect it rather than overwriting it.
+
+After editing source, `check` validates native types, contracts' syntax,
+and imports without reading or updating the lock. `status --json` reports
+source count, manifest version, compiler version, entry and byte-lock
+state (`missing`, `current`, or `stale`). It reports output presence only,
+not binary provenance or semantic correctness. Use `verify` to check both
+the lock and native semantics, and `lock --update` only after reviewing
+the changes. None of these commands executes your application.
+
+## Create a project manually
 
 At the project root, create `rivet.json`:
 

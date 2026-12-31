@@ -1,4 +1,4 @@
-# Rivet v1.2 (development alpha 10)
+# Rivet v1.2 (development alpha 11)
 
 > *"Easier than Python, fastened by proof."*
 
@@ -57,11 +57,26 @@ the VM's standard library can access the filesystem and network.
 
 ## Systems tooling
 
-- [Locked local projects](docs/native-projects.md): `python -m rivet.project lock/verify/build` with exact source hashes and a locked snapshot.
+- [Locked local projects](docs/native-projects.md): `init/check/status/lock/verify/build` with starter templates, exact source hashes and a locked snapshot.
 - [Language server](docs/language-server.md): `python -m rivet.lsp` for stdio LSP diagnostics and declaration symbols.
 - [Independent affine proof certificates](docs/proof-certificates.md): `python -m rivet.proof_certificate prove/check` over explicit bounded IR, not the compiled machine code.
 - [Unsigned preview packages](docs/native-runtime.md#preview-distribution): compiler wheel, native demo executables and SHA-256 manifests.
 - [Native benchmark](docs/native-runtime.md#benchmark): `python -m benchmarks.compare` compares a single checksum workload against C and Rust if installed; no broad performance claim.
+
+## Native project quickstart
+
+```sh
+python -m rivet.project --root myapp init --template module
+python -m rivet.project --root myapp check
+python -m rivet.project --root myapp status --json
+python -m rivet.project --root myapp build
+./myapp/build/myapp
+```
+
+The two-file starter prints `42`. On Windows, run
+`.\myapp\build\myapp.exe`. Create a new directory; existing projects are
+never overwritten by `init`. A lock made by a previous compiler version
+needs explicit review and `lock --update` before building with Alpha 11.
 
 ## Quick Start
 

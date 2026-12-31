@@ -1,6 +1,6 @@
 # Rivet website
 
-Editorial static site with 13 pages, 88 indexed documentation sections and the original RGB wordmark. The content snapshot corresponds to Rivet 1.2 alpha 10 at commit `2944fa4bbd4fb1161b5044ccaa72cee33374f690`. No runtime framework, keys, network search or analytics.
+Editorial static site with 14 pages, 95 indexed documentation entries and the original RGB wordmark. The core content snapshot corresponds to Rivet 1.2 alpha 10 at commit `2944fa4bbd4fb1161b5044ccaa72cee33374f690`. The separate Project quickstart documents the Alpha 11 source workflow, not the older Alpha 10 artifacts. No runtime framework, keys, network search or analytics.
 
 Run from the repository root:
 
