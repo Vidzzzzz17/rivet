@@ -60,6 +60,11 @@ class _Specializer:
         applied=split_application(typ)
         if applied:
             name,args=applied
+            if name == "Vec":
+                if len(args) != 1 or args[0].startswith(("[", "&", "Vec[")) or args[0] == "bytes":
+                    self.fail(node, "Vec requires one copyable named type")
+                self.validate_type(node,args[0],params)
+                return
             template=self.data_templates.get(name)
             if template is None:
                 self.fail(node, f"Unknown or recursive generic data type {name!r}")
@@ -91,6 +96,8 @@ class _Specializer:
         if applied:
             name,args=applied
             args=[self.annotation(node,arg,substitutions) for arg in args]
+            if name == "Vec":
+                return "Vec["+",".join(args)+"]"
             return self.data_instance(node,name,args)
         if value in self.data_names:
             self.fail(node,"Generic data types require explicit type arguments")
@@ -160,7 +167,7 @@ class _Specializer:
             if len(set(names))!=len(names):
                 self.fail(node,"Duplicate field name")
             for field in node.native_fields:
-                if field.type_annotation=="bytes":
+                if field.type_annotation=="bytes" or field.type_annotation.startswith("Vec["):
                     self.fail(field,"Owned heap buffers cannot be generic record fields")
                 self.validate_type(field,field.type_annotation,params)
         else:
@@ -168,7 +175,7 @@ class _Specializer:
                 self.fail(node,"Native generic enums require 1..64 distinct variants")
             for payload in node.payload_annotations:
                 if payload is not None:
-                    if payload=="bytes":
+                    if payload=="bytes" or payload.startswith("Vec["):
                         self.fail(node,"Owned heap buffers cannot be generic enum payloads")
                     self.validate_type(node,payload,params)
 

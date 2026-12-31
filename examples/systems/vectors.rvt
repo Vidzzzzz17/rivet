@@ -1,0 +1,35 @@
+# A real native, growable vector; no GC or Python runtime.
+struct Point
+field x:i64
+field y:i64
+end
+fn append[T](values:&mut Vec[T], value:T):i64 = push(&mut values,value)
+fn make():Vec[i64]
+    let values:Vec[i64]=vec()
+    reserve(&mut values,100)
+    for i in 0..100
+        append[i64](&mut values,i)
+    end
+    return move(values)
+end
+fn consume(values:Vec[i64]):i64
+    let total=0
+    while len(values)>0
+        total+=pop(&mut values)
+    end
+    return total
+end
+let values=make()
+say len(values)
+say values[42]
+values[42]+=1
+say values[42]
+say consume(move(values))
+let points:Vec[Point]=vec()
+let p=Point(7,9)
+push(&mut points,p)
+p.x=11
+let copied=pop(&mut points)
+say copied.x
+say len(points)
+say capacity(&points)

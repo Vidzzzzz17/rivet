@@ -20,6 +20,7 @@ from . import ast_nodes as a
 from .errors import RivetError
 from .lexer import Lexer
 from .parser import Parser
+from .native_type_syntax import split_application
 
 
 class NativeError(RivetError):
@@ -143,7 +144,7 @@ static size_t rv_index(int64_t index, int64_t length, int l) {
     if (index < 0 || index >= length) rv_fail("array index out of bounds", l);
     return (size_t)index;
 }
-typedef struct { uint8_t *data; int64_t len; } rv_buffer;
+typedef struct { uint8_t *data; int64_t len; int64_t cap; } rv_buffer;
 #ifdef RIVET_TRACK_HEAP
 static size_t rv_heap_live = 0;
 #endif
@@ -151,6 +152,7 @@ static rv_buffer rv_allocate(int64_t length, int l) {
     if (length < 0 || length > INT64_C(16777216)) rv_fail("buffer length out of range", l);
     rv_buffer value;
     value.len = length;
+    value.cap = 0;
     value.data = (uint8_t *)calloc((size_t)(length ? length : 1), 1);
     if (value.data == NULL) rv_fail("buffer allocation failed", l);
 #ifdef RIVET_TRACK_HEAP
@@ -163,6 +165,7 @@ static rv_buffer rv_take(rv_buffer *source, int l) {
     rv_buffer moved = *source;
     source->data = NULL;
     source->len = 0;
+    source->cap = 0;
     return moved;
 }
 static void rv_drop(rv_buffer *value) {
@@ -175,7 +178,30 @@ static void rv_drop(rv_buffer *value) {
     free(value->data);
     value->data = NULL;
     value->len = 0;
+    value->cap = 0;
 }
+/* Vectors use this same uniquely owned descriptor, but len/cap count elements.
+   The type checker prohibits mixing vector and byte-buffer operations. */
+static int64_t rv_vector_reserve(rv_buffer *v, int64_t request, size_t width, int l) {
+    int64_t max = (int64_t)(INT64_C(16777216) / width);
+    if (request < 0 || request > max) rv_fail("vector capacity out of range", l);
+    if (request <= v->cap) return v->cap;
+    int64_t cap = v->cap ? v->cap : (max < 4 ? max : 4);
+    while (cap < request) cap = cap > max / 2 ? max : cap * 2;
+    uint8_t *data = (uint8_t *)realloc(v->data, (size_t)cap * width);
+    if (!data) rv_fail("vector allocation failed", l);
+    v->data = data; v->cap = cap;
+    return cap;
+}
+static size_t rv_vector_push_slot(rv_buffer *v, size_t width, int l) {
+    rv_vector_reserve(v, v->len + 1, width, l);
+    return (size_t)v->len++;
+}
+static size_t rv_vector_pop_slot(rv_buffer *v, int l) {
+    if (v->len == 0) rv_fail("pop from empty vector", l);
+    return (size_t)--v->len;
+}
+static int64_t rv_vector_clear(rv_buffer *v) { v->len = 0; return 0; }
 static void rv_heap_check(void) {
 #ifdef RIVET_TRACK_HEAP
     if (rv_heap_live != 0) rv_fail("unreleased heap buffer", 1);
@@ -490,7 +516,7 @@ static rv_net_status rv_tcp_exchange(const rv_buffer *host, int64_t port,
     addr.sin_port = htons((uint16_t)port);
     rv_net_status status = RV_NET_SOCKET;
     rv_socket sock = RV_BAD_SOCKET;
-    rv_buffer temporary = {NULL, 0};
+    rv_buffer temporary = {NULL, 0, 0};
 #ifdef _WIN32
     if (InetPtonA(AF_INET, ip, &addr.sin_addr) != 1) { status = RV_NET_INVALID_ADDRESS; goto done; }
 #else
@@ -665,14 +691,23 @@ _SCALARS = _NUMBERS | {"bool"}
 _TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "string": "rv_str", **_WIDTHS}
 _ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "str": "string", **{name: name for name in _WIDTHS}}
 _INTRINSICS = {"i64", "u8", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange"} | set(_WIDTHS)
-_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear"} | set(_WIDTHS)
+_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus", "Vec"}
 
 
 @dataclass(frozen=True)
 class _RefType:
     target: object
     mutable: bool
+
+
+@dataclass(frozen=True)
+class _VectorType:
+    element: object
+
+
+def _owned(typ):
+    return typ == "buffer" or isinstance(typ, _VectorType)
 
 
 @dataclass(frozen=True)
@@ -715,6 +750,8 @@ _NET_STATUS = _EnumType("NetStatus", "rv_net_status", (
 def _type_label(typ):
     if isinstance(typ, _RefType):
         return ("&mut " if typ.mutable else "&") + _type_label(typ.target)
+    if isinstance(typ, _VectorType):
+        return f"Vec[{_type_label(typ.element)}]"
     if isinstance(typ, (_RecordType, _EnumType)):
         return typ.name
     if isinstance(typ, tuple):
@@ -768,6 +805,8 @@ class _Emitter:
     def ctype(self, typ):
         if isinstance(typ, _RefType):
             return ('' if typ.mutable else 'const ') + self.ctype(typ.target) + ' *'
+        if isinstance(typ, _VectorType):
+            return "rv_buffer"
         if isinstance(typ, (_RecordType, _EnumType)):
             return typ.c_name
         if isinstance(typ, tuple):
@@ -784,6 +823,15 @@ class _Emitter:
             if item not in {'i64', 'u8', 'bool', *_WIDTHS} or not 1 <= size <= 1024:
                 self.err(node, "Native arrays require scalar elements and length 1..1024")
             return (_ANNOTATIONS[item], size)
+        applied = split_application(annotation)
+        if applied and applied[0] == "Vec":
+            args = applied[1]
+            if len(args) != 1 or args[0].startswith(("&", "[")) or args[0] == "bytes" or args[0].startswith("Vec["):
+                self.err(node, "Vec requires one copyable named element type")
+            elem = self.annotation(node, args[0])
+            if _owned(elem) or isinstance(elem, (tuple, _RefType)):
+                self.err(node, "Vec elements must be copyable named values")
+            return _VectorType(elem)
         if annotation in self.enums:
             return self.enums[annotation]
         if annotation in self.records:
@@ -800,7 +848,7 @@ class _Emitter:
         return self.annotation(node, annotation) if annotation else "int"
 
     def temp(self, typ, expression):
-        if typ == 'buffer':
+        if _owned(typ):
             raise NativeError('Internal error: heap buffer values are not copyable')
         name = self.fresh()
         self.emit(f"{self.ctype(typ)} {name} = {expression};")
@@ -852,8 +900,8 @@ class _Emitter:
             self.err(e, "Native literals require signed 64-bit integers, booleans or plain strings")
         if isinstance(e, a.IdentExpr):
             typ, c = self.lookup(e, e.name)
-            if typ == 'buffer':
-                self.err(e, 'Owned heap buffers cannot be copied; borrow them or access elements')
+            if _owned(typ):
+                self.err(e, 'Owned heap buffers and vectors cannot be copied; borrow them or access elements')
             return self.temp(typ, c)
         if isinstance(e, a.ListExpr):
             if not 1 <= len(e.elements) <= 1024:
@@ -878,10 +926,12 @@ class _Emitter:
         if isinstance(e, a.IndexExpr):
             if isinstance(e.target, a.IdentExpr):
                 typ, c = self.lookup(e.target, e.target.name)
-                if typ == "buffer":
+                if _owned(typ):
                     idx = self.need(e.index, self.expr(e.index), "int")
                     self.lookup(e.target, e.target.name)  # index evaluation may transfer an owner
-                    return self.temp("byte", f"{c}.data[rv_index({idx}, {c}.len, {e.span.line})]")
+                    elem = typ.element if isinstance(typ, _VectorType) else "byte"
+                    data = f"((const {self.ctype(elem)} *){c}.data)" if isinstance(typ, _VectorType) else f"{c}.data"
+                    return self.temp(elem, f"{data}[rv_index({idx}, {c}.len, {e.span.line})]")
             target = self.expr(e.target)
             if target[0] == "string":
                 if isinstance(e.index, a.BinaryExpr) and e.index.op == "..":
@@ -961,7 +1011,7 @@ class _Emitter:
         if self.contract:
             self.err(e, "Native contracts cannot call user functions")
         c, param_types, result_type = self.functions[name]
-        if (result_type == "buffer") != want_owner:
+        if _owned(result_type) != want_owner:
             self.err(e, "Owned results require a let binding or an owned return")
         if len(e.args) != len(param_types):
             self.err(e, f"{name} expects {len(param_types)} arguments")
@@ -971,10 +1021,10 @@ class _Emitter:
             for arg, typ in zip(e.args, param_types):
                 if isinstance(typ, _RefType):
                     args.append(self.borrow_arg(arg, typ, loans))
-                elif typ == "buffer":
+                elif _owned(typ):
                     # Require an explicit transfer of a named owner at the call
                     # boundary; no implicit copies of allocation descriptors.
-                    value = self.take(arg)
+                    value = self.need(arg, self.take(arg), typ)
                     args.append(f"rv_take(&{value}, {arg.span.line})")
                 else:
                     args.append(self.need(arg, self.expr(arg), typ))
@@ -982,7 +1032,7 @@ class _Emitter:
             if want_owner:
                 c_result = self.fresh()
                 self.emit(f"rv_buffer {c_result} = {invocation};")
-                return "buffer", c_result
+                return result_type, c_result
             return self.temp(result_type, invocation)
         finally:
             for loan in reversed(loans):
@@ -997,7 +1047,7 @@ class _Emitter:
             self.err(e, "Owned heap transfer requires move(local_owner)")
         name = e.args[0].name
         typ, cname = self.lookup(e, name, borrowing=True)
-        if typ != "buffer" or name in self.ref_params:
+        if not _owned(typ) or name in self.ref_params:
             self.err(e, "move() requires a uniquely owned local heap buffer")
         if self.active_loans.get(name):
             self.err(e, f"Cannot move {name!r} during an active loan")
@@ -1009,21 +1059,27 @@ class _Emitter:
         self.moved.add(cname)
         value = self.fresh()
         self.emit(f"rv_buffer {value} = rv_take(&{cname}, {e.span.line});")
-        return value
+        return typ, value
 
     def is_owned_expr(self, e):
         if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr):
             name = e.callee.name
-            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes") or (
-                name in self.functions and self.functions[name][2] == "buffer")
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec") or (
+                name in self.functions and _owned(self.functions[name][2]))
         return False
 
-    def owned_expr(self, e):
+    def owned_expr(self, e, expected=None):
         if not self.is_owned_expr(e):
             self.err(e, "Expected an owned buffer expression or a function returning bytes")
         name = e.callee.name
         if name == "move":
             return self.take(e)
+        if name == "vec":
+            if not isinstance(expected, _VectorType) or e.args:
+                self.err(e, "vec() requires an explicit Vec[T] binding or return type and no arguments")
+            value = self.fresh()
+            self.emit(f"rv_buffer {value} = rv_allocate(0, {e.span.line});")
+            return expected, value
         if name in ("buffer", "arg_bytes"):
             if len(e.args) != 1:
                 self.err(e, f"{name}() expects exactly one i64 argument")
@@ -1031,14 +1087,14 @@ class _Emitter:
             value = self.fresh()
             helper = "rv_allocate" if name == "buffer" else "rv_arg_bytes"
             self.emit(f"rv_buffer {value} = {helper}({size}, {e.span.line});")
-            return value
+            return "buffer", value
         if name == "bytes_from":
             if len(e.args) != 1:
                 self.err(e, "bytes_from requires one str")
             value = self.need(e, self.expr(e.args[0]), "string")
             result = self.fresh()
             self.emit(f"rv_buffer {result} = rv_bytes_from({value}, {e.span.line});")
-            return result
+            return "buffer", result
         if name == "slice_bytes":
             if len(e.args) != 3:
                 self.err(e, "slice_bytes requires &source, i64 start, i64 end")
@@ -1048,7 +1104,7 @@ class _Emitter:
                 start, end = [self.need(arg, self.expr(arg), "int") for arg in e.args[1:]]
                 result = self.fresh()
                 self.emit(f"rv_buffer {result} = rv_slice_bytes({src}, {start}, {end}, {e.span.line});")
-                return result
+                return "buffer", result
             finally:
                 for loan in reversed(loans):
                     self.active_loans[loan].pop()
@@ -1063,13 +1119,13 @@ class _Emitter:
                 limit = self.need(e.args[1], self.expr(e.args[1]), "int")
                 value = self.fresh()
                 self.emit(f"rv_buffer {value} = rv_read_file({path}, {limit}, {e.span.line});")
-                return value
+                return "buffer", value
             finally:
                 for loan in reversed(loans):
                     self.active_loans[loan].pop()
                     if not self.active_loans[loan]:
                         del self.active_loans[loan]
-        return self.call(e, name, want_owner=True)[1]
+        return self.call(e, name, want_owner=True)
 
     def borrow_arg(self, arg, expected, loans):
         if not isinstance(arg, a.BorrowExpr) or arg.mutable != expected.mutable:
@@ -1095,7 +1151,7 @@ class _Emitter:
         if name not in self.functions:
             self.err(node, f"{purpose} requires a declared native function")
         _, params, result = self.functions[name]
-        if any(isinstance(t, _RefType) or t == "buffer" for t in params) or result == "buffer":
+        if any(isinstance(t, _RefType) or _owned(t) for t in params) or _owned(result):
             self.err(node, f"{purpose}s cannot use borrowed or owned heap parameters/results")
         pure = {"old", "len", "i64", "u8", "idiv", "bit_and", "bit_or", "bit_xor",
                 "bit_not", "shl", "shr", "str_slice", *_WIDTHS}
@@ -1127,8 +1183,46 @@ class _Emitter:
         visit(self.function_nodes[name].contracts)
 
     def intrinsic(self, e, name):
-        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes"):
+        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
+        if name in ("push", "pop", "reserve", "capacity", "clear"):
+            writes = name != "capacity"
+            if self.contract and writes:
+                self.err(e, "Vector mutation is not allowed in native contracts")
+            arity = 2 if name in ("push", "reserve") else 1
+            if len(e.args) != arity or not isinstance(e.args[0], a.BorrowExpr):
+                self.err(e, f"{name} expects an explicit vector borrow and {arity-1} additional arguments")
+            target = e.args[0]
+            typ, _ = self.lookup(target, target.name, borrowing=True)
+            if not isinstance(typ, _VectorType):
+                self.err(e, f"{name} requires Vec[T]")
+            elem = typ.element
+            ctype = self.ctype(elem)
+            loans = []
+            try:
+                ptr = self.borrow_arg(target, _RefType(typ, writes), loans)
+                line = e.span.line
+                if name == "capacity":
+                    return self.temp("int", f"({ptr})->cap")
+                if name == "reserve":
+                    size = self.need(e.args[1], self.expr(e.args[1]), "int")
+                    return self.temp("int", f"rv_vector_reserve({ptr}, {size}, sizeof({ctype}), {line})")
+                if name == "clear":
+                    return self.temp("int", f"rv_vector_clear({ptr})")
+                if name == "pop":
+                    idx = self.fresh()
+                    self.emit(f"size_t {idx} = rv_vector_pop_slot({ptr}, {line});")
+                    return self.temp(elem, f"(({ctype} *)({ptr})->data)[{idx}]")
+                value = self.need(e.args[1], self.expr(e.args[1]), elem)
+                idx = self.fresh()
+                self.emit(f"size_t {idx} = rv_vector_push_slot({ptr}, sizeof({ctype}), {line});")
+                self.emit(f"(({ctype} *)({ptr})->data)[{idx}] = {value};")
+                return self.temp("int", f"({ptr})->len")
+            finally:
+                for loan in reversed(loans):
+                    self.active_loans[loan].pop()
+                    if not self.active_loans[loan]:
+                        del self.active_loans[loan]
         if name == "worker_lane":
             if e.args:
                 self.err(e, "worker_lane takes no arguments")
@@ -1268,7 +1362,7 @@ class _Emitter:
                         del self.active_loans[loan]
         if name == "len" and len(e.args) == 1 and isinstance(e.args[0], a.IdentExpr):
             typ, c = self.lookup(e.args[0], e.args[0].name)
-            if typ == "buffer":
+            if _owned(typ):
                 return self.temp("int", f"{c}.len")
         if name in ("read_byte", "write_byte") and self.contract:
             self.err(e, "I/O is not allowed in native contracts")
@@ -1459,10 +1553,11 @@ class _Emitter:
     def stmt(self, s):
         if isinstance(s, a.LetStmt):
             if self.is_owned_expr(s.value):
-                if s.type_annotation is not None and s.type_annotation != "bytes":
-                    self.err(s, "Owned buffer initializer requires bytes type")
-                transferred = self.owned_expr(s.value)
-                c = self.define(s, s.name, "buffer", f"rv_take(&{transferred}, {s.span.line})")
+                declared = self.annotation(s, s.type_annotation) if s.type_annotation is not None else None
+                typ, transferred = self.owned_expr(s.value, declared)
+                if declared is not None:
+                    self.need(s, (typ, transferred), declared)
+                c = self.define(s, s.name, typ, f"rv_take(&{transferred}, {s.span.line})")
                 self.owner_scopes[-1].append(c)
                 return
             typ, value = self.expr(s.value)
@@ -1489,8 +1584,8 @@ class _Emitter:
                 if self.ref_params.get(s.name) is False:
                     self.err(s, f"Cannot write through shared reference {s.name!r}")
                 typ, c = self.lookup(s, s.name)
-                if typ == 'buffer':
-                    self.err(s, 'Owned heap buffers cannot be reassigned')
+                if _owned(typ):
+                    self.err(s, 'Owned heap buffers and vectors cannot be reassigned')
                 val = self.expr(s.value)
             else:
                 recheck = None
@@ -1578,8 +1673,8 @@ class _Emitter:
         elif isinstance(s, a.ReturnStmt):
             if not self.in_function or s.value is None:
                 self.err(s, "Native return requires a value in a function")
-            if self.return_type == "buffer":
-                value = self.owned_expr(s.value)
+            if _owned(self.return_type):
+                value = self.need(s, self.owned_expr(s.value, self.return_type), self.return_type)
                 self.emit(f"rv_result = rv_take(&{value}, {s.span.line});")
             else:
                 self.emit(f"rv_result = {self.need(s, self.expr(s.value), self.return_type)};")
@@ -1606,8 +1701,8 @@ class _Emitter:
 
     def array_lvalue(self, node, target, index):
         typ, c = self.place(target)
-        if typ == 'buffer':
-            elem, length = "byte", f"{c}.len"
+        if _owned(typ):
+            elem, length = (typ.element if isinstance(typ, _VectorType) else "byte"), f"{c}.len"
         elif isinstance(typ, tuple):
             elem, length = typ
         else:
@@ -1619,8 +1714,9 @@ class _Emitter:
         self.emit(f"size_t {checked} = rv_index({idx}, {length}, {node.span.line});")
         # A RHS call may resize an owned buffer after the original index check.
         # Revalidate against the current length without evaluating the index twice.
-        recheck = f"(void)rv_index((int64_t){checked}, {c}.len, {node.span.line});" if typ == "buffer" else None
-        return elem, f"{c}.data[{checked}]", recheck
+        recheck = f"(void)rv_index((int64_t){checked}, {c}.len, {node.span.line});" if _owned(typ) else None
+        data = f"(({self.ctype(elem)} *){c}.data)" if isinstance(typ, _VectorType) else f"{c}.data"
+        return elem, f"{data}[{checked}]", recheck
 
     def returns(self, body):
         return any(isinstance(s, a.ReturnStmt) or (
@@ -1668,7 +1764,7 @@ class _Emitter:
             if isinstance(typ, _RefType):
                 self.ref_params[p.name] = typ.mutable
                 self.scopes[0][p.name] = (typ.target, f"(*{c_param})")
-            elif typ == "buffer":
+            elif _owned(typ):
                 self.owner_scopes[0].append(c_param)
         self.emit(f"static {self.ctype(self.return_type)} {c}({', '.join(params) or 'void'}) {{")
         self.depth += 1
@@ -1676,7 +1772,7 @@ class _Emitter:
         self.old = {}
         for p in s.params:
             typ, value = self.lookup(p, p.name)
-            if typ != 'buffer':
+            if not _owned(typ):
                 self.old[p.name] = self.temp(typ, value)
         self.emit(f"{self.ctype(self.return_type)} rv_result = {{0}};")
         for clause in s.contracts:
@@ -1718,7 +1814,7 @@ class _Emitter:
             if field.name in fields:
                 self.err(field, f"Duplicate field {field.name!r}")
             field_type = self.annotation(field, field.type_annotation)
-            if field_type == 'buffer':
+            if _owned(field_type):
                 self.err(field, 'Owned heap buffers cannot be record fields')
             size_bound += (field_type.size_bound if isinstance(field_type, (_RecordType, _SumType))
                            else 8 * field_type[1] if isinstance(field_type, tuple) else 16 if field_type == "string" else 8)
@@ -1746,7 +1842,7 @@ class _Emitter:
             if annotation is None:
                 continue
             value_type = self.annotation(s, annotation)
-            if value_type == "buffer":
+            if _owned(value_type):
                 self.err(s, "Owned heap buffers cannot be enum payloads")
             size = (value_type.size_bound if isinstance(value_type, (_RecordType, _SumType))
                     else 8 * value_type[1] if isinstance(value_type, tuple)
