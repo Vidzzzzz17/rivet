@@ -1,0 +1,7 @@
+trait Measure
+    fn measure(value: &Self): i64
+end
+
+fn twice[T: Measure](value: &T): i64
+    return Measure.measure[T](&value) * 2
+end

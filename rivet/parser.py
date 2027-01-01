@@ -302,24 +302,30 @@ class Parser:
         self._consume_stmt_end()
         return TraitStmt(name.lexeme, methods, start.span)
 
+    def _parse_native_qualified_name(self, message):
+        name = self._expect(TokenType.IDENT, message).lexeme
+        if self._match(TokenType.DOT):
+            name += "." + self._expect(TokenType.IDENT, "Expected qualified native symbol").lexeme
+        return name
+
     def _parse_native_impl(self):
         start = self._advance()
-        trait = self._expect(TokenType.IDENT, "Expected implemented trait name")
+        trait = self._parse_native_qualified_name("Expected implemented trait name")
         self._expect(TokenType.FOR, "Expected for after trait name")
-        target = self._expect(TokenType.IDENT, "Expected concrete implementation type")
+        target = self._parse_native_qualified_name("Expected concrete implementation type")
         self._consume_stmt_end()
         bindings = []
         while not self._at_end() and not self._check(TokenType.END):
             method = self._expect(TokenType.IDENT, "Expected implemented method")
             self._expect(TokenType.EQUAL, "Expected '=' before native implementation function")
-            function = self._expect(TokenType.IDENT, "Expected native implementation function")
-            bindings.append((method.lexeme, function.lexeme))
+            function = self._parse_native_qualified_name("Expected native implementation function")
+            bindings.append((method.lexeme, function))
             if len(bindings)>8:
                 raise ParseError("Implementation exceeds eight methods", span=start.span, source=self.source)
             self._consume_stmt_end()
         self._expect(TokenType.END, "Expected end after trait implementation")
         self._consume_stmt_end()
-        return ImplStmt(trait.lexeme, target.lexeme, bindings, start.span)
+        return ImplStmt(trait, target, bindings, start.span)
 
     def _parse_native_enum(self):
         kw = self._advance()
@@ -366,8 +372,8 @@ class Parser:
                 name = self._expect(TokenType.IDENT, "Expected generic type parameter").lexeme
                 params.append(name)
                 if self._match(TokenType.COLON):
-                    bound = self._expect(TokenType.IDENT, "Expected native type bound")
-                    bounds.append((name, bound.lexeme))
+                    bound = self._parse_native_qualified_name("Expected native type bound")
+                    bounds.append((name, bound))
                 if len(params)>4:
                     raise ParseError("Native generics require at most four type parameters", span=self._prev().span, source=self.source)
                 if not self._match(TokenType.COMMA):

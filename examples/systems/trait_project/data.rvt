@@ -1,0 +1,5 @@
+struct Meter
+    field value: i64
+end
+
+fn read(value: &Meter): i64 = value.value

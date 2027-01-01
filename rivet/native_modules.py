@@ -13,6 +13,7 @@ from .errors import RivetError
 from .lexer import Lexer
 from .parser import Parser
 from .native_type_syntax import split_application
+from .native_generics import TYPE_BOUNDS
 
 
 class NativeModuleError(RivetError):
@@ -28,6 +29,9 @@ class _Linker:
         self.visiting = set()
         self.records = []
         self.functions = []
+        self.traits = []
+        self.impls = []
+        self.trait_symbols = set()
         self.serial = 0
         self.bytes_loaded = 0
 
@@ -77,15 +81,20 @@ class _Linker:
 
     def process(self, path, program, *, is_entry):
         self.visiting.add(path)
-        imports, records, funcs, statements = [], [], [], []
+        imports, records, funcs, traits, impls, statements = [], [], [], [], [], []
         phase = 0
         for stmt in program.statements:
-            if isinstance(stmt, (a.TraitStmt, a.ImplStmt)):
-                self.fail(stmt, "Native traits and implementations currently require a single source file")
             if isinstance(stmt, (a.ImportStmt, a.FromImportStmt)):
                 if phase:
                     self.fail(stmt, "Native imports must precede declarations and statements")
                 imports.append(stmt)
+            elif isinstance(stmt, (a.TraitStmt, a.ImplStmt)):
+                if phase > 2:
+                    self.fail(stmt, "Native traits and implementations must precede executable statements")
+                # Trait declarations do not force the type/function phase,
+                # but imports must precede them like any declaration.
+                phase = max(phase, 1)
+                (traits if isinstance(stmt,a.TraitStmt) else impls).append(stmt)
             elif isinstance(stmt, (a.StructStmt, a.EnumStmt)):
                 if phase > 1:
                     self.fail(stmt, "Native type declarations must precede functions and statements")
@@ -105,10 +114,14 @@ class _Linker:
         self.serial += 1
         prefix = f"@module{self.serial}."
         exports = {}
-        for decl in [*records, *funcs]:
+        for decl in [*records, *funcs, *traits]:
             if decl.name in exports or decl.name in self.reserved:
                 self.fail(decl, f"Duplicate or reserved native symbol {decl.name!r}")
+            if isinstance(decl,a.TraitStmt) and decl.name in set(TYPE_BOUNDS)|{"Self"}:
+                self.fail(decl, f"Reserved trait name {decl.name!r}")
             exports[decl.name] = decl.name if is_entry else prefix + decl.name
+            if isinstance(decl,a.TraitStmt):
+                self.trait_symbols.add(exports[decl.name])
 
         symbols = dict(exports)
         namespaces = {}
@@ -127,6 +140,8 @@ class _Linker:
                         self.fail(stmt, f"Module {location.name!r} has no export {original!r}")
                     if name in symbols or name in namespaces or name in self.reserved:
                         self.fail(stmt, f"Duplicate or reserved imported symbol {name!r}")
+                    if imported[original] in self.trait_symbols and name in set(TYPE_BOUNDS)|{"Self"}:
+                        self.fail(stmt,f"Imported trait alias shadows reserved type family {name!r}")
                     symbols[name] = imported[original]
 
         def qualified(node, alias, name):
@@ -159,6 +174,14 @@ class _Linker:
                 return tuple(rewrite(x) for x in node)
             if not isinstance(node, (a.Node, a.Param, a.ContractClause, a.NativeField)):
                 return node
+            if isinstance(node,a.TraitStmt):
+                # Trait method argument names are signature-local, and Self
+                # is a contextual placeholder rather than a module symbol.
+                return replace(node,name=exports[node.name])
+            if isinstance(node,a.ImplStmt):
+                return replace(node,trait=annotation(node,node.trait),
+                               target=annotation(node,node.target),
+                               bindings=[(method,annotation(node,fn)) for method,fn in node.bindings])
             if isinstance(node, a.MatchStmt):
                 for pattern, _ in node.arms:
                     if isinstance(pattern, a.CallExpr):
@@ -225,6 +248,9 @@ class _Linker:
                 value = getattr(node, field.name)
                 if field.name in ("type_annotation", "return_type"):
                     changes[field.name] = annotation(node, value)
+                elif field.name == "type_bounds" and isinstance(node,(a.FnStmt,a.StructStmt,a.EnumStmt)):
+                    changes[field.name] = [(param,bound if bound in TYPE_BOUNDS else annotation(node,bound))
+                                           for param,bound in value]
                 elif field.name == "payload_annotations" and isinstance(node, a.EnumStmt):
                     changes[field.name] = [annotation(node, typ) for typ in value]
                 elif field.name == "name" and isinstance(node, (a.FnStmt, a.StructStmt, a.EnumStmt)):
@@ -233,6 +259,8 @@ class _Linker:
                     changes[field.name] = rewrite(value)
             return replace(node, **changes)
 
+        self.traits.extend(rewrite(traits))
+        self.impls.extend(rewrite(impls))
         self.records.extend(rewrite(records))
         self.functions.extend(rewrite(funcs))
         rewritten = rewrite(statements)
@@ -256,4 +284,4 @@ def link_project(program, source, filename, module_root, reserved):
         raise NativeModuleError("Native entry source exceeds 1 MiB")
     linker.bytes_loaded = len(source.encode("utf-8"))
     _, statements = linker.process(entry, program, is_entry=True)
-    return a.Program([*linker.records, *linker.functions, *statements]), linker.sources
+    return a.Program([*linker.traits, *linker.records, *linker.functions, *linker.impls, *statements]), linker.sources

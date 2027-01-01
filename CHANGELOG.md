@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a32 (development preview)
+## 1.2.0a33 (development preview)
+
+- Native module-linked traits and implementations with qualified names, aliases, canonical identity and project-wide duplicate rejection. Native linked examples and locked project build validate static dispatch.
+
+## 1.2.0a32
 
 - Native single-source traits with explicit method signatures, checked concrete implementations, generic trait bounds and monomorphized static method calls. Ordinary borrow, contract and effect checks remain active.
 

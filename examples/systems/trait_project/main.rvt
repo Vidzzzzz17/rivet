@@ -1,0 +1,12 @@
+import "api.rvt" as api
+import "data.rvt" as data
+import "implementation.rvt" as implementations
+
+fn twice_again[T: api.Measure](value: &T): i64
+    return api.Measure.measure[T](&value) * 2
+end
+
+let m = data.Meter(21)
+say api.twice[data.Meter](&m)
+say twice_again[data.Meter](&m)
+say api.Measure.measure[data.Meter](&m)

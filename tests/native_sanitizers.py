@@ -85,6 +85,13 @@ def main():
                 raise RuntimeError(f"{name}: sanitizer or numeric trap mismatch: {result.stderr!r}")
         print("f64 overflow, division, signed conversion bounds: checked traps precede UB")
 
+        trait_entry=Path("examples/systems/trait_project/main.rvt").resolve()
+        result=run("module_traits",trait_entry.read_text(encoding="utf-8"),
+                   filename=str(trait_entry),module_root=trait_entry.parent)
+        if result.returncode or result.stdout!=b"42\n42\n21\n" or result.stderr:
+            raise RuntimeError(f"module trait sanitizer failure: {result.stderr!r}")
+        print("Linked static traits: UBSan passed")
+
         entry = Path("examples/systems/project/main.rvt").resolve()
         result = run("project", entry.read_text(encoding="utf-8"),
                      filename=str(entry), module_root=entry.parent)

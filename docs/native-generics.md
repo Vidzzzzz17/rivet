@@ -121,7 +121,7 @@ AST expansion budget. Names must not shadow existing declared types or
 symbols. The ordinary native compiler performs all concrete type checks and
 emits ordinary checked C11.
 
-Dynamic trait objects, cross-module trait declarations, inferred type arguments, lifetime parameters, type-level
+Dynamic trait objects, inferred type arguments, lifetime parameters, type-level
 arithmetic, or arbitrary type expressions as type arguments. Signature
 annotations are validated at declaration; unused template bodies are not
 fully type checked until instantiated. The legacy VM/interpreter syntax

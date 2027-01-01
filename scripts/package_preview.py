@@ -45,6 +45,12 @@ def main():
     foreign=subprocess.run([str(foreign_exe)],capture_output=True,check=True,timeout=20)
     if foreign.stdout.splitlines()!=[b"42",b"5",b"true",b"7"]:
         raise RuntimeError("Packaged foreign scalar demo output mismatch")
+    trait_project=root/"examples"/"systems"/"trait_project"/"main.rvt"
+    trait_demo=build_native(trait_project.read_text(encoding="utf-8"),
+        output/("rivet-module-traits"+extension),filename=str(trait_project),module_root=trait_project.parent)
+    module_traits=subprocess.run([str(trait_demo)],capture_output=True,check=True,timeout=20)
+    if module_traits.stdout.splitlines()!=[b"42",b"42",b"21"]:
+        raise RuntimeError("Packaged linked trait fixture output mismatch")
     traits=subprocess.run([str(output/("rivet-static-traits"+extension))],capture_output=True,check=True,timeout=20)
     if traits.stdout.splitlines()!=[b"42",b"18"]:
         raise RuntimeError("Packaged static traits fixture output mismatch")

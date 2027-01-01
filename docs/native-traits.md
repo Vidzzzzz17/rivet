@@ -1,4 +1,4 @@
-# Native static traits (Alpha 32)
+# Native static traits (Alpha 32–33)
 
 Traits describe a reusable interface. A concrete type opts in through one
 explicit implementation mapping each method to an ordinary typed native function.
@@ -34,6 +34,59 @@ runtime dispatch checks or hidden allocations. The borrow, move, checked
 arithmetic, effect and contract rules of the native compiler still apply to
 the actual function and call.
 
+## Interfaces across modules (Alpha 33)
+
+Traits are ordinary named module declarations, exported through the existing
+local import system. A separate file can implement an imported trait for an
+imported or locally declared type. For example, in `implementation.rvt`:
+
+```rivet
+import "api.rvt" as api
+import "data.rvt" as data
+
+impl api.Measure for data.Meter
+    measure = data.read
+end
+```
+
+The file containing the trait can define generic functions constrained by it;
+the calling file imports the trait declaration and implementation module:
+
+```rivet
+import "api.rvt" as api
+import "data.rvt" as data
+import "implementation.rvt" as implementations
+
+fn twice_again[T: api.Measure](value: &T): i64
+    return api.Measure.measure[T](&value) * 2
+end
+
+let m = data.Meter(21)
+say api.twice[data.Meter](&m)
+say twice_again[data.Meter](&m)
+say api.Measure.measure[data.Meter](&m)
+```
+
+Explicit `from ... import ... as ...` aliases are also supported. The linker
+resolves traits, types and functions to canonical module identities.
+Two different modules may export the same trait name; two implementations
+of the *same* trait and concrete type across linked files are rejected.
+Importing a file more than once does not duplicate its implementations.
+An implementation module must be explicitly included in the local import
+graph; the compiler does not search packages or load code dynamically.
+The normal source-lock workflow covers the implementation source.
+
+Try the real project:
+
+```sh
+python -m rivet.project --root examples/systems/trait_project check
+python -m rivet.project --root examples/systems/trait_project lock
+python -m rivet.project --root examples/systems/trait_project build
+```
+
+The resulting native program prints 42, 42, 21. The compiler requires the
+project's explicit local source list and a matching lock before building.
+
 ## Rules and boundaries
 
 - Define traits, implementations, types and ordinary functions before the
@@ -48,9 +101,9 @@ the actual function and call.
   Implementation bodies are compiled and checked even if unused.
 - Implementation targets are named concrete scalar or nongeneric value
   types. No blanket/generic implementations, inheritance, associated types,
-  dynamic trait objects, argument inference, method-call sugar, or
-  cross-module traits yet. A program importing other files with a trait
-  declaration receives a diagnostic instead of silently skipping validation.
+  dynamic trait objects, argument inference or method-call sugar yet.
+  Projects use explicit local imports, canonical names and fully checked
+  implementation signatures.
 - Limits: 32 traits, 8 methods per trait, 16 parameters per method, and 128
   implementations. Existing specialization limits continue to apply.
 - Trait bodies are signatures, not default implementations. Generic template
