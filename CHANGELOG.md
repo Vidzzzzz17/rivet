@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a41 (development preview)
+## 1.2.0a42 (development preview)
+
+- Checked owned subvalue replacement via `replace_owned(&mut record.field,new_owner)` or checked vector element projection. Returns the previous unique owner and fills the slot with an initialized new owner; preserves siblings, vector length/capacity and enclosing ownership. Nested values and disjoint replacements, checked evaluation order, alias/escape rejection, recursive drop/UBSan tests.
+
+## 1.2.0a41
 
 - Checked dynamic disjoint mutable slices: `let left,right=split_at(&mut root,midpoint)` validates one dynamic boundary and produces two zero-copy sibling views. Nested splits, independent reborrows, fixed arrays, bytes, copyable vectors and projected storage; parent stays borrowed until lexical block exit. No slice escape or pair storage. Real native and Linux UBSan, independent 325-case partition oracle and lexical ownership rejection tests.
 

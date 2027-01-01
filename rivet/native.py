@@ -1460,7 +1460,7 @@ _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_
 _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
                       "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "take_field"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "take_field", "replace_owned"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "NetStatus", "ServerStatus", "Vec", "Slice"}
 
 
@@ -1855,7 +1855,7 @@ class _Emitter:
             if isinstance(e.target, (a.IdentExpr, a.GetAttrExpr)) and self.projection_root(e.target):
                 typ, value = self.read_place(e)
                 if _owned(typ):
-                    self.err(e, "Owned fields cannot be copied; use take_field(move(record), field_name)")
+                    self.err(e, "Owned fields cannot be copied; use replace_owned or take_field(move(record), field_name)")
                 return self.temp(typ, value)
             typ, value = self.expr(e.target)
             member_type, c_member = self.field(e, typ, e.name)
@@ -2076,7 +2076,7 @@ class _Emitter:
             if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
                 typ = self.borrow_target_type(e.args[0])
                 return isinstance(typ, _VectorType) and _owned(typ.element)
-            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "file_handle", "socket_handle", "listener_handle") or (
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "file_handle", "socket_handle", "listener_handle") or (
                 name in self.functions and _owned(self.functions[name][2])) or (
                 name in self.records and self.records[name][0].owned)
         return False
@@ -2133,6 +2133,8 @@ class _Emitter:
             return "file_handle",value
         if name == "pop":
             return self.vector_operation(e, name, want_owner=True)
+        if name == "replace_owned":
+            return self.replace_owned(e)
         if name == "take_field":
             if self.contract or len(e.args) != 2 or not isinstance(e.args[1], a.LiteralExpr) or not isinstance(e.args[1].value, str):
                 self.err(e, "take_field requires move(record) and a literal field name")
@@ -2207,6 +2209,37 @@ class _Emitter:
                 for loan in reversed(loans):
                     self.release_loan(loan)
         return self.call(e, name, want_owner=True)
+
+    def replace_owned(self, e):
+        """Move a live projected owner out while replacing its storage.
+
+        Register an exclusive, checked projected loan before evaluating
+        the replacement. Its initialized owner is materialized before the
+        old descriptor is taken. No user expression runs between taking
+        the old owner and installing the replacement.
+        """
+        if self.contract or len(e.args) != 2:
+            self.err(e, "replace_owned requires an exclusive projected borrow and an owned replacement")
+        target, replacement = e.args
+        if not isinstance(target, a.BorrowExpr) or not target.mutable or not target.projections:
+            self.err(e, "replace_owned requires &mut record.field or &mut vector[index]")
+        typ = self.borrow_target_type(target)
+        if not _owned(typ):
+            self.err(e, "replace_owned target must contain a uniquely owned value")
+        # Resource handles remain standalone under the type checker.
+        loans = []
+        try:
+            ptr = self.borrow_arg(target, _RefType(typ, True), loans)
+            value = self.need(replacement, self.owned_expr(replacement, typ), typ)
+            incoming = self.fresh()
+            self.emit(f"{self.ctype(typ)} {incoming} = {self.transfer(typ, value, replacement.span.line)};")
+            old = self.fresh()
+            self.emit(f"{self.ctype(typ)} {old} = {self.transfer(typ, f'(*({ptr}))', e.span.line)};")
+            self.emit(f"*({ptr}) = {self.transfer(typ, incoming, e.span.line)};")
+            return typ, old
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
 
     def projection_element(self, arg, typ):
         if typ == "buffer":
@@ -2444,7 +2477,7 @@ class _Emitter:
             self.err(e, "view() must be bound to a lexical let or passed to a Slice parameter; views cannot escape")
         if name == "split_at":
             self.err(e, "split_at() requires a two-name lexical let binding")
-        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","file_handle","socket_handle","listener_handle"):
+        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","replace_owned","file_handle","socket_handle","listener_handle"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
         if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
             writes = name != "sum_range"

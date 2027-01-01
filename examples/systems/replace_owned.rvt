@@ -1,0 +1,19 @@
+# Swap an owned field and vector element without consuming their containers.
+struct Packet
+    field id:i64
+    field payload:bytes
+end
+
+let text=bytes_from("before")
+let packet=Packet(42,move(text))
+let previous=replace_owned(&mut packet.payload,bytes_from("after"))
+say_utf8(&previous)
+say_utf8(&packet.payload)
+say packet.id
+
+let items:Vec[bytes]=vec()
+push(&mut items,move(previous))
+let prior=replace_owned(&mut items[0],bytes_from("replacement"))
+say_utf8(&prior)
+say_utf8(&items[0])
+say len(items)
