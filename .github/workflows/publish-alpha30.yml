@@ -1,0 +1,58 @@
+name: Publish Rivet Alpha 30 preview
+on:
+  workflow_run:
+    workflows: ["Rivet CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: rivet-alpha30-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Vidzzzzz17/rivet' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: write
+    env:
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Only the intended Alpha 30 integration commit is eligible
+        id: intent
+        run: |
+          if [ "$(git rev-parse HEAD^)" = "034b68bddce8f1c8fd306024e4a2cef529068699" ]; then
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No release intent introduced by this commit"
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify release intent and collect exact successful CI artifacts
+        if: steps.intent.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_alpha30.py collect
+      - name: Upload draft, independently verify every downloaded release asset, publish
+        if: steps.intent.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_alpha30.py publish

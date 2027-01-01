@@ -1098,6 +1098,8 @@ class _Emitter:
         self.serial = 0
         self.scopes = [{}]
         self.functions = {}
+        self.foreign_functions = set()
+        self.foreign_symbols = set()
         self.function_nodes = {}
         self.slice_return_params = {}  # function name -> designated borrowed input index
         self.view_origins = {}  # C binding -> original caller-owned slice parameter
@@ -1459,6 +1461,14 @@ class _Emitter:
                 c_result = self.fresh()
                 self.emit(f"{self.ctype(result_type)} {c_result} = {invocation};")
                 return result_type, c_result
+            if name in self.foreign_functions:
+                if result_type == "bool":
+                    raw = self.fresh()
+                    self.emit(f"uint8_t {raw} = {invocation};")
+                    self.emit(f'if ({raw} > 1) rv_fail("invalid foreign boolean result", {e.span.line});')
+                    return self.temp("bool", f"{raw} != 0")
+                if result_type == "f64":
+                    return self.temp("f64", f"rv_finite({invocation}, {e.span.line})")
             return self.temp(result_type, invocation)
         finally:
             for loan in reversed(loans):
@@ -1739,6 +1749,8 @@ class _Emitter:
         seen.add(name)
         if name not in self.functions:
             self.err(node, f"{purpose} requires a declared native function")
+        if name in self.foreign_functions:
+            self.err(node, f"{purpose} cannot call trusted foreign functions")
         _, params, result = self.functions[name]
         if any(isinstance(t, (_RefType, _SliceType)) or _owned(t) for t in params) or _owned(result) or isinstance(result, _SliceType):
             self.err(node, f"{purpose}s cannot use borrowed or owned heap parameters/results")
@@ -1776,6 +1788,8 @@ class _Emitter:
         visit(self.function_nodes[name].contracts)
 
     def server_handler(self, node, name, seen):
+        if name in self.foreign_functions:
+            self.err(node, "TCP handlers cannot call trusted foreign functions")
         if name in seen:
             return
         if len(seen) >= 256:
@@ -2590,6 +2604,9 @@ class _Emitter:
             self.err(s, "Duplicate or reserved function name")
         if s.type_params:
             self.err(s, "Unresolved generic function")
+        if s.foreign_symbol is not None:
+            self.declare_foreign(s)
+            return
         if not self.returns(s.body):
             self.err(s, "Native functions must return a value on every path")
         types = []
@@ -2633,6 +2650,34 @@ class _Emitter:
         self.functions[s.name] = (c, types, result)
         self.function_nodes[s.name] = s
         self.prototypes.append(f"static {self.ctype(result)} {c}({', '.join(self.ctype(t) for t in types) or 'void'});")
+
+    def declare_foreign(self, s):
+        # Explicit, concrete adapters only. A reserved C prefix avoids
+        # colliding with generated runtime symbols and standard C functions.
+        symbol = s.foreign_symbol
+        if not re.fullmatch(r"rivet_ffi_[A-Za-z][A-Za-z0-9_]{0,63}", symbol):
+            self.err(s, "Foreign C symbol must use the rivet_ffi_ prefix and a simple identifier")
+        if symbol in self.foreign_symbols:
+            self.err(s, "Duplicate foreign C symbol declaration")
+        if len(self.foreign_symbols) >= 64 or len(s.params) > 16:
+            self.err(s, "Foreign imports support at most 64 functions and 16 scalar parameters")
+        if s.return_from or s.contracts or s.body:
+            self.err(s, "Foreign declaration cannot have a body, contracts or borrowed return")
+        if s.return_type not in _ANNOTATIONS or _ANNOTATIONS[s.return_type] not in _SCALARS:
+            self.err(s, "Foreign return must be an explicit native scalar")
+        params = []
+        for p in s.params:
+            if p.default is not None or p.is_rest or p.type_annotation not in _ANNOTATIONS or _ANNOTATIONS[p.type_annotation] not in _SCALARS:
+                self.err(p, "Foreign parameters must be explicit native scalars by value")
+            params.append(_ANNOTATIONS[p.type_annotation])
+        result = _ANNOTATIONS[s.return_type]
+        # Use the same external bool representation as scalar C exports.
+        abi = lambda t: "uint8_t" if t == "bool" else self.ctype(t)
+        self.foreign_symbols.add(symbol)
+        self.foreign_functions.add(s.name)
+        self.functions[s.name] = (symbol, params, result)
+        self.function_nodes[s.name] = s
+        self.prototypes.append(f"extern {abi(result)} {symbol}({', '.join(abi(t) for t in params) or 'void'});")
 
     def function(self, s):
         c, param_types, result = self.functions[s.name]
@@ -2860,11 +2905,15 @@ class _Emitter:
                 if main:
                     self.err(s, "Native functions must precede executable statements")
                 self.declare_function(s)
-                functions.append(s)
+                if s.foreign_symbol is None:
+                    functions.append(s)
             else:
                 main.append(s)
         if library_exports is not None and main:
             self.err(main[0], "Native libraries cannot contain top-level executable statements")
+        if library_exports is not None and self.foreign_functions:
+            self.err(next(s for s in program.statements if isinstance(s, a.FnStmt) and s.foreign_symbol is not None),
+                     "Foreign imports are not allowed in checked scalar C ABI libraries")
         for s in functions:
             self.function(s)
         if library_exports is not None:
@@ -2884,7 +2933,7 @@ class _Emitter:
             f"typedef struct {{ {_TYPES[item]} data[{length}]; }} rv_array_{item}_{length};"
             for item, length in sorted(self.array_types)
         )
-        features = ("#define RIVET_THREADS 1\n" if self.uses_threads else "") + ("#define RIVET_NET 1\n" if self.uses_net else "") + ("#define RIVET_LIBRARY 1\n" if library_exports is not None else "") + ("#define RIVET_MATH 1\n" if self.uses_math else "")
+        features = ("#define RIVET_THREADS 1\n" if self.uses_threads else "") + ("#define RIVET_NET 1\n" if self.uses_net else "") + ("#define RIVET_LIBRARY 1\n" if library_exports is not None else "") + ("#define RIVET_MATH 1\n" if self.uses_math else "") + ("#define RIVET_FOREIGN 1\n" if self.foreign_functions else "")
         return features + _PRELUDE + "\n" + arrays + "\n" + "\n".join(self.record_declarations) + "\n" + "\n".join(self.prototypes) + "\n" + "\n".join(self.lines) + "\n"
 
 
@@ -2921,10 +2970,38 @@ def _optimization_flags(opt_level, intrinsic_checks):
 
 
 def build_native(source: str, output: Path, *, filename: str = "<native>",
-                 compiler: str = None, module_root: Path = None, opt_level="2", intrinsic_checks=False) -> Path:
-    """Build a standalone executable using an installed GCC-compatible compiler."""
+                 compiler: str = None, module_root: Path = None, opt_level="2", intrinsic_checks=False,
+                 link_c=()) -> Path:
+    """Build using installed GCC/Clang, with explicit trusted adapters only."""
     flags = _optimization_flags(opt_level, intrinsic_checks)
     c_source = emit_c(source, filename=filename, module_root=module_root)
+    foreign = "#define RIVET_FOREIGN 1\n" in c_source
+    if isinstance(link_c, (str, bytes, Path)):
+        raise NativeError("link_c requires a sequence of explicit trusted adapter paths")
+    try:
+        links = tuple(link_c)
+    except TypeError as exc:
+        raise NativeError("link_c requires a sequence of explicit trusted adapter paths") from exc
+    if foreign and not links:
+        raise NativeError("Foreign imports require explicit trusted --link-c file(s)")
+    if links and not foreign:
+        raise NativeError("--link-c requires an explicit foreign declaration in Rivet source")
+    if len(links) > 16:
+        raise NativeError("At most 16 trusted C adapter inputs are allowed")
+    linked_paths = []
+    for item in links:
+        try:
+            path = Path(item)
+            if path.is_symlink() or path.suffix.lower() not in (".c", ".o", ".obj"):
+                raise NativeError("Trusted C input must be a regular .c, .o or .obj file, not a symlink")
+            path = path.resolve(strict=True)
+            if not path.is_file() or not 0 < path.stat().st_size <= 16 * 1024 * 1024:
+                raise NativeError("Trusted C input must be a nonempty regular file up to 16 MiB")
+            if str(path) in linked_paths:
+                raise NativeError("Duplicate trusted C input")
+            linked_paths.append(str(path))
+        except (OSError, TypeError, ValueError) as exc:
+            raise NativeError(f"Cannot resolve trusted C input: {exc}") from exc
     cc = shutil.which(compiler) if compiler else next(
         (p for name in ("clang", "gcc", "cc") if (p := shutil.which(name))), None)
     if not cc:
@@ -2939,8 +3016,8 @@ def build_native(source: str, output: Path, *, filename: str = "<native>",
             c_path.write_text(c_source, encoding="utf-8")
             thread_flags = ["-pthread"] if os.name != "nt" and c_source.startswith("#define RIVET_THREADS 1") else []
             net_flags = ["-lws2_32"] if os.name == "nt" and "#define RIVET_NET 1\n" in c_source else []
-            math_flags = ["-lm"] if os.name != "nt" and "#define RIVET_MATH 1\n" in c_source else []
-            result = subprocess.run([cc, "-std=c11", *flags, *thread_flags, str(c_path), "-o", str(binary), *net_flags, *math_flags],
+            math_flags = ["-lm"] if os.name != "nt" and ("#define RIVET_MATH 1\n" in c_source or linked_paths) else []
+            result = subprocess.run([cc, "-std=c11", *flags, *thread_flags, str(c_path), *linked_paths, "-o", str(binary), *net_flags, *math_flags],
                                     capture_output=True, text=True, timeout=120, check=False)
             if result.returncode != 0:
                 raise NativeError("C compiler failed:\n" + result.stderr[:4000])

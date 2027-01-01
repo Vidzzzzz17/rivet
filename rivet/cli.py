@@ -424,6 +424,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_native.add_argument("--opt-level",choices=("0","1","2","3","s"),default="2",help="C optimizer level; checked semantics retained")
     p_native.add_argument("--intrinsic-checks",action="store_true",help="Experimental compiler overflow intrinsics, benchmark on your workload")
     p_native.add_argument("--project-root", help="Explicit root allowed for native imports")
+    p_native.add_argument("--link-c", action="append", default=[], metavar="FILE", help="Explicit trusted C adapter .c/.o/.obj (repeatable; foreign imports only)")
 
     p_library = sub.add_parser("build-lib", help="Build a checked native scalar C ABI library")
     p_library.add_argument("file", help="Path to declarations-only .rvt source")
@@ -539,7 +540,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             else:
                 suffix = ".exe" if os.name == "nt" else ".native"
                 out = Path(args.out or str(Path(args.file).with_suffix(suffix)))
-                built = build_native(source, out, filename=args.file, compiler=args.cc, module_root=root,opt_level=args.opt_level,intrinsic_checks=args.intrinsic_checks)
+                built = build_native(source, out, filename=args.file, compiler=args.cc, module_root=root,opt_level=args.opt_level,intrinsic_checks=args.intrinsic_checks,link_c=args.link_c)
                 print(f"Built native executable: {built}")
         except RivetError as exc:
             print(exc.format(), file=sys.stderr)

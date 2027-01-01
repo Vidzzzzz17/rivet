@@ -28,6 +28,7 @@ The repository contains the Rivet lexer/parser, managed checker and bytecode VM,
 - The managed runtime exposes filesystem, system and networking functions; native programs inherit the process's OS permissions. Treat source, bytecode, native binaries and external modules as executable code. The compiler and trusted host GCC/Clang toolchain are **not sandbox isolation mechanisms**.
 - Local project locks bind exact source bytes and reject unlisted or escaping imports; a lock is not a signature or permission boundary for arbitrary execution.
 - The native backend checks bounds, conversions, ownership, borrow origins, typed operations, and contract conditions. Its generated C and platform toolchain remain part of the trusted computing base.
+- Explicitly linked foreign C adapters and object files are trusted executable code. Rivet checks declared scalar argument/result types and specific boundary values, not the foreign implementation’s ABI correctness, memory safety or effects. Never link untrusted inputs; no implicit foreign-code download or loading.
 - Scoped native IPv4 clients/listeners have checked limits and I/O deadlines. A trusted handler is not preempted by its I/O deadline. The network protocol has no implicit TLS or authentication.
 
 ## Security invariants

@@ -12,12 +12,12 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
 
-        def run(name, source, data=b"", *, filename="<native>", module_root=None, args=(), cwd=None):
+        def run(name, source, data=b"", *, filename="<native>", module_root=None, args=(), cwd=None, link_c=()):
             c = root / (name + ".c")
             executable = root / name
             c.write_text(emit_c(source, filename=filename, module_root=module_root), encoding="utf-8")
             subprocess.run(["cc", "-std=c11", "-O1", "-pthread", "-fsanitize=undefined,float-cast-overflow", "-ffp-contract=off",
-                            "-fno-sanitize-recover=all", "-DRIVET_TRACK_HEAP", str(c), "-o", str(executable), "-lm"],
+                            "-fno-sanitize-recover=all", "-DRIVET_TRACK_HEAP", str(c), *map(str,link_c), "-o", str(executable), "-lm"],
                            check=True, timeout=120)
             return subprocess.run([str(executable), *args], input=data, cwd=cwd, capture_output=True, timeout=10)
 
@@ -54,6 +54,18 @@ def main():
             if result.returncode or result.stdout != expected or result.stderr:
                 raise RuntimeError(f"{name}: wrong output or sanitizer error: {result.stderr!r}")
             print(f"{name}: UBSan passed ({len(result.stdout)} output bytes)")
+
+        ffi_root = Path("examples/systems")
+        foreign = run("foreign_scalar", (ffi_root/"foreign_scalar.rvt").read_text(encoding="utf-8"),
+                      link_c=(ffi_root/"foreign_scalar.c",))
+        if foreign.returncode or foreign.stdout != b"42\n5\ntrue\n7\n" or foreign.stderr:
+            raise RuntimeError(f"foreign adapter sanitizer failure: {foreign.stderr!r}")
+        invalid_c = root/"invalid_adapter.c"
+        invalid_c.write_text("#include <stdint.h>\nuint8_t rivet_ffi_bad(void){return 2;}\n",encoding="utf-8")
+        invalid = run("foreign_invalid_bool","extern fn bad():bool as rivet_ffi_bad\nsay bad()\n",link_c=(invalid_c,))
+        if invalid.returncode != 1 or invalid.stdout or b"invalid foreign boolean result" not in invalid.stderr or b"runtime error:" in invalid.stderr:
+            raise RuntimeError(f"foreign boolean guard sanitizer failure: {invalid.stderr!r}")
+        print("foreign scalar C adapter and invalid boolean result: UBSan passed")
 
         for name, source, diagnostic in (
             ("math_sqrt_domain", "say f64_sqrt(-1.0)\n", b"f64_sqrt domain"),

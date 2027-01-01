@@ -64,6 +64,8 @@ def _expression_function(code: str) -> bool:
 
 def _net_block_delta(line: str) -> int:
     code = _strip_comments_and_strings(line)
+    if re.match(r"^extern\s+fn\b", code):
+        return 0
     tokens = re.findall(r"\b(?:fn|if|while|for|struct|try|end)\b", code)
     delta = 0
     for tok in tokens:

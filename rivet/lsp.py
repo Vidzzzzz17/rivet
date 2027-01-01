@@ -137,6 +137,8 @@ def analyze(source: str, mode: str, uri: str) -> tuple[list, list]:
                 span = stmt.span
                 if 0 <= i < len(tokens) - 1 and tokens[i + 1].lexeme == stmt.name:
                     span = tokens[i + 1].span
+                elif isinstance(stmt, a.FnStmt) and stmt.foreign_symbol is not None and 0 <= i < len(tokens) - 2 and tokens[i + 2].lexeme == stmt.name:
+                    span = tokens[i + 2].span
                 symbols.append({
                     "name": stmt.name[:256], "kind": kind,
                     "location": {"uri": uri, "range": _range(source, span)},
