@@ -106,10 +106,10 @@ class PartialChecks(unittest.TestCase):
                         with self.assertRaises(RivetError):
                             emit_c(source)
 
-    def test_whole_borrow_and_nested_partial_projection_rejected(self):
+    def test_whole_borrow_and_invalid_partial_projection_rejected(self):
         for source in (
             DECL+"fn show(x:&Box):i64=x.id\n"+RECORD[len(DECL):]+TAKE+"say show(&box)\n",
-            DECL+"struct Outer\nfield inner:Box\nfield id:i64\nend\n"+RECORD[len(DECL):]+"let p=Outer(move(box),2)\nlet x=take_member(&mut p.inner.data)\n",
+            DECL+"struct Outer\nfield inner:Box\nfield id:i64\nend\n"+RECORD[len(DECL):]+"let p=Outer(move(box),2)\nlet x=take_member(&mut p.inner.data[0])\n",
             RECORD+TAKE+"let r=view(&box.data,0,0)\n",
             RECORD+"let x=take_member(&mut box.data)\nlet v=view(&box.sibling,0,1)\nrestore_member(&mut box.data,move(x))\n",
         ):

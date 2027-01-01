@@ -2203,16 +2203,38 @@ class _Emitter:
                 typ, cname = scope[name]
                 if cname in self.moved:
                     self.err(node, f"Use of moved or possibly moved buffer {name!r}")
-                # Partial entries name a direct field of an owned local record.
-                # A whole-record use includes every field; a projected use
-                # includes just its first field and that complete subtree.
-                if projection is None:
-                    if any(isinstance(item, tuple) and item[0] == cname for item in self.moved):
-                        self.err(node, f"Use of partially moved record {name!r}; restore missing members first")
-                elif not allow_missing and (cname, projection) in self.moved:
-                    self.err(node, f"Use of moved or possibly moved member {name}.{projection}")
+                # Missing paths contain only statically named record fields.
+                # Any ancestor/descendant overlap makes a complete value
+                # unavailable; disjoint branches of the record remain live.
+                path = projection or ()
+                for missing in self.missing_members(cname):
+                    if allow_missing:
+                        # Rebuilding this subtree may replace a missing or
+                        # partially initialized subtree. A strict ancestor
+                        # must still be live to address the target safely.
+                        conflict = len(missing) < len(path) and path[:len(missing)] == missing
+                    else:
+                        conflict = path[:len(missing)] == missing or missing[:len(path)] == path
+                    if conflict:
+                        if not path:
+                            self.err(node, f"Use of partially moved record {name!r}; restore missing members first")
+                        self.err(node, f"Use of moved or possibly moved member {name}.{'.'.join(path)}")
                 return typ, cname
         self.err(node, f"Unknown native variable {name!r}")
+
+    def missing_members(self, cname):
+        return [item[1] for item in self.moved
+                if isinstance(item, tuple) and item[0] == cname]
+
+    def record_prefix(self, projections):
+        # Partial moves cannot cross an index. Any indexed access overlaps
+        # its entire containing record-field subtree conservatively.
+        path = []
+        for part in projections:
+            if not isinstance(part, str):
+                break
+            path.append(part)
+        return tuple(path)
 
     def define(self, node, name, typ, value=None):
         if name in self.functions or name in self.records or name in self.enums or any(name in s for s in self.scopes) or name in _RESERVED:
@@ -2714,16 +2736,20 @@ class _Emitter:
                 self.release_loan(loan)
 
     def partial_member(self, arg, *, restore=False):
-        """Resolve a direct owned local record field, never an aliased place."""
+        """Resolve a static owned local record path, never an aliased place."""
         if (self.contract or not isinstance(arg, a.BorrowExpr) or not arg.mutable
-                or len(arg.projections) != 1 or not isinstance(arg.projections[0], str)):
-            self.err(arg, "Partial ownership requires &mut local_record.owned_field")
-        name, field = arg.name, arg.projections[0]
-        typ, cname = self.lookup(arg, name, borrowing=True, projection=field, allow_missing=restore)
+                or not 1 <= len(arg.projections) <= 64
+                or any(not isinstance(part, str) for part in arg.projections)):
+            self.err(arg, "Partial ownership requires &mut local_record.owned_field path")
+        name, path = arg.name, tuple(arg.projections)
+        typ, cname = self.lookup(arg, name, borrowing=True, projection=path, allow_missing=restore)
         if not isinstance(typ, _RecordType) or not typ.owned or name in self.ref_params:
             self.err(arg, "Partial ownership requires a uniquely owned local record")
-        field_type, member = self.field(arg, typ, field)
-        if not _owned(field_type):
+        place = cname
+        for field in path:
+            typ, member = self.field(arg, typ, field)
+            place += "." + member
+        if not _owned(typ):
             self.err(arg, "Partial ownership requires an owned record member")
         if self.active_loans.get(name):
             self.err(arg, "Cannot change partial ownership during an active loan")
@@ -2732,15 +2758,14 @@ class _Emitter:
             self.err(arg, "Partial ownership requires a live local owner")
         if self.loop_scopes and owner_scope < self.loop_scopes[-1]:
             self.err(arg, "Cannot change partial ownership of an outer record in a repeating loop")
-        return field_type, f"{cname}.{member}", (cname, field)
+        return typ, place, (cname, path)
 
     def take_member(self, e):
         if len(e.args) != 1:
-            self.err(e, "take_member requires one exclusive direct owned field")
+            self.err(e, "take_member requires one exclusive owned field path")
         typ, place, key = self.partial_member(e.args[0])
-        # Existing transfer helpers clear the child's runtime live marker.
-        # Parent cleanup can then drop every slot safely, even on branches
-        # with different initialized fields.
+        # Transfer empties only the selected child; recursive cleanup drops
+        # every intact sibling and ignores already moved child descriptors.
         value = self.fresh()
         self.emit(f"{self.ctype(typ)} {value} = {self.transfer(typ, place, e.span.line)};")
         self.moved.add(key)
@@ -2748,24 +2773,27 @@ class _Emitter:
 
     def restore_member(self, e):
         if len(e.args) != 2:
-            self.err(e, "restore_member requires one exclusive direct field and owned replacement")
+            self.err(e, "restore_member requires one exclusive field path and owned replacement")
         target, replacement = e.args
         typ, place, key = self.partial_member(target, restore=True)
-        if key not in self.moved:
+        cname, path = key
+        covered = {(cname, missing) for missing in self.missing_members(cname)
+                   if missing[:len(path)] == path}
+        if not covered:
             self.err(e, "restore_member requires a moved or possibly moved member")
-        # Hold a whole-root loan while evaluating replacement, preventing
-        # transfer, reentry or access to the field's backing storage.
+        # Hold a whole-root loan throughout replacement evaluation.
         loan = _Loan(target.name, (), True)
         self.active_loans.setdefault(target.name, []).append(loan)
         try:
             value = self.need(replacement, self.owned_expr(replacement, typ), typ)
             incoming = self.fresh()
             self.emit(f"{self.ctype(typ)} {incoming} = {self.transfer(typ, value, replacement.span.line)};")
-            # A conservative branch join may mean the field is still live
-            # on one path. Drop is idempotent for a moved descriptor.
+            # A conservative join can leave this subtree live, partially
+            # initialized, or moved in different branches. Recursive drop
+            # touches only still-live descriptors before replacement.
             self.emit(self.drop(typ, place))
             self.emit(f"{place} = {self.transfer(typ, incoming, e.span.line)};")
-            self.moved.remove(key)
+            self.moved.difference_update(covered)
         finally:
             self.release_loan(loan)
 
@@ -2780,7 +2808,7 @@ class _Emitter:
 
     def borrow_target_type(self, arg):
         # Resolve the static type without evaluating dynamic indices.
-        projection = arg.projections[0] if arg.projections and isinstance(arg.projections[0], str) else None
+        projection = self.record_prefix(arg.projections)
         typ, _ = self.lookup(arg, arg.name, borrowing=True, projection=projection)
         for part in arg.projections:
             typ = self.field(arg, typ, part)[0] if isinstance(part, str) else self.projection_element(arg, typ)
@@ -2813,7 +2841,7 @@ class _Emitter:
             return pointer
         if not isinstance(arg, a.BorrowExpr) or arg.mutable != expected.mutable:
             self.err(arg, f"Expected explicit {_type_label(expected)} borrow")
-        projection = arg.projections[0] if arg.projections and isinstance(arg.projections[0], str) else None
+        projection = self.record_prefix(arg.projections)
         root_type, c = self.lookup(arg, arg.name, borrowing=True, projection=projection)
         typ = self.borrow_target_type(arg)
         if typ != expected.target:
@@ -2879,8 +2907,7 @@ class _Emitter:
         if depth >= 64:
             self.err(expr, "Borrowed origin chain exceeds 64 calls")
         if isinstance(expr, (a.BorrowExpr, a.IdentExpr)):
-            projection = (expr.projections[0] if isinstance(expr, a.BorrowExpr) and expr.projections
-                          and isinstance(expr.projections[0], str) else None)
+            projection = self.record_prefix(expr.projections) if isinstance(expr, a.BorrowExpr) else ()
             typ, binding = self.lookup(expr, expr.name, borrowing=True, projection=projection)
             return self.view_origins.get(binding)
         if self.is_slice_call(expr) or self.is_reference_call(expr):
@@ -3993,7 +4020,7 @@ class _Emitter:
 
     def read_place(self, target):
         root, parts = self.field_path(target)
-        typ, value = self.lookup(root, root.name, projection=parts[0].name if parts else None)
+        typ, value = self.lookup(root, root.name, projection=tuple(part.name for part in parts))
         for part in parts:
             typ, member = self.field(part, typ, part.name)
             value = f"{value}.{member}"
@@ -4010,7 +4037,7 @@ class _Emitter:
             self.err(root, f"Cannot write through shared reference {root.name!r}")
         if self.active_loans.get(root.name):
             self.err(root, f"Cannot write {root.name!r} during an active loan")
-        typ, value = self.lookup(root, root.name, projection=parts[0].name if parts else None)
+        typ, value = self.lookup(root, root.name, projection=tuple(part.name for part in parts))
         if isinstance(typ, _SliceType) and not typ.mutable:
             self.err(root, f"Cannot write through shared view {root.name!r}")
         for part in parts:

@@ -217,13 +217,14 @@ def accept(package, cc=None):
             ("foreign-project", ["2", "42"]),
             ("split-views", ["42", "2", "2", "12", "30"]),
             ("partial-members", ["payload", "header", "8", "restored"]),
+            ("nested-partial", ["body", "meta", "header", "restored"]),
         ):
             run(package / ("rivet-" + name + suffix), expected=expected)
         from .accept_systems import accept_systems
         accept_systems(root, package, suffix, run, rivet, cc)
     print(f"PASS: Rivet {manifest['rivet']}, {len(manifest['assets'])} asset hashes, "
           "offline clean install, native module build 42, stale-lock rejection, rebuild 63, "
-          "preserved original binary 42, seven shipped native examples.")
+          "preserved original binary 42, eight shipped native examples.")
 
 
 def main():
