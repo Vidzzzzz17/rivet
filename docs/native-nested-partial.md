@@ -28,5 +28,26 @@ replacement clears all missing paths inside it. Restoring a descendant
 through an ancestor that may itself be absent is rejected.
 
 Direct and nested record ownership are not a general borrow/lifetime
-solver. Dynamic vector holes, reference escapes, and partial state
-changes to owners outside repeating loops remain deliberately unsupported.
+solver. Dynamic vector holes, reference escapes, and loop-carried ownership
+state changes remain deliberately unsupported.
+
+## Alpha 52: balanced partial ownership inside loops
+
+An outer record can temporarily lose a field within either a native
+`for` or `while` loop, if its conservative missing-path state matches
+the entry state at normal fallthrough, every `break` and `continue`,
+and after evaluating a while condition. Nested loops check their own
+entry state. For example:
+
+```rivet
+for i in 0..3
+    let part = take_member(&mut packet.inner.body)
+    say_utf8(&part)
+    restore_member(&mut packet.inner.body, move(part))
+end
+```
+
+A loop may execute zero times, so subsequent code uses the same
+conservative state as before entry. It is not a general data-flow
+fixed-point solver: changed entry states, whole outer-owner moves,
+and even some safe but unproven control-flow paths remain rejected.

@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a51 (development preview)
+## 1.2.0a52 (development preview)
+
+- Scoped temporary partial ownership across native for/while loops: outer-record member extraction is allowed when every backedge, break, continue and while-condition exit preserves the conservative entry state. Nested loops, branch restoration, existing missing paths and recursive destruction tested; whole outer-owner moves and loop-carried ownership state changes remain rejected.
+
+## 1.2.0a51
 
 - Nested static partial ownership paths: `take_member(&mut packet.inner.body)` moves the selected child without consuming initialized siblings. Ancestor/descendant overlap rejection across control-flow joins; restoring an ancestor safely drops the still-live portion and clears all covered missing paths. 125 independent nested overlap oracle cases, recursive cleanup and sanitizer tests. Dynamic vector holes and generalized lifetime inference remain unsupported.
 

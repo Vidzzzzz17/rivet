@@ -37,8 +37,8 @@ same field becomes initialized on every continuing path. To swap a fully
 live owner and keep the original, use `replace_owned` instead.
 
 Scope/return/loop cleanup drops intact members exactly once; a missing
-child has an empty runtime ownership descriptor. Partial state changes
-to outer records in repeating loops, nested member extraction, dynamic
-vector holes, borrowed-record extraction and arbitrary escaping
-references are not supported. Partial moves are forbidden in contracts
+child has an empty runtime ownership descriptor. Alpha 51 supports nested paths; Alpha 52 supports temporary extraction
+inside repeating loops with a checked invariant at every edge. Dynamic
+vector holes, borrowed-record extraction, changes to loop-carried
+ownership state and arbitrary escaping references remain unsupported. Partial moves are forbidden in contracts
 and restricted worker/library contexts.

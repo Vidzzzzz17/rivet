@@ -16,6 +16,10 @@ let extracted=take_member(&mut packet.inner.body)
 say_utf8(&extracted)
 say_utf8(&packet.inner.metadata)
 say_utf8(&packet.header)
-restore_member(&mut packet.inner.body,bytes_from("restored"))
+restore_member(&mut packet.inner.body,bytes_from("temporary"))
+for round in 0..3
+    let previous=take_member(&mut packet.inner.body)
+    restore_member(&mut packet.inner.body,bytes_from("restored"))
+end
 let whole=move(packet)
 say_utf8(&whole.inner.body)
