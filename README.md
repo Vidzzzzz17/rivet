@@ -6,7 +6,7 @@ Rivet by Vidit Sharma · [Canonical repository](https://github.com/Vidzzzzz17/ri
 
 Rivet (`.rvt`) is an experimental systems programming language with its own syntax, checked native C11-to-machine-code compiler, and a Python 3.9+ compiler toolchain. It also includes an **optimizing bytecode compiler, JSON `.rvtc` bytecode serializer, stack-based VM, disassembler, branch-sensitive contract prover, structs with invariants, module/import system, error handling, formatter, test runner, and built-in standard library**.
 
-Latest compiler version: [package metadata](pyproject.toml). The [cross-platform CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) show the verified commit, tests and available unsigned preview artifacts (temporary, not stable installers). [Alpha 26 integrated verification](https://github.com/Vidzzzzz17/rivet/actions/runs/53118990488) passed 305 tests per platform; earlier results are historical, not a speed guarantee.
+Latest compiler version: [package metadata](pyproject.toml). The [cross-platform CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) show the verified commit, tests and available unsigned preview artifacts (temporary, not stable installers). [Alpha 27 main verification](https://github.com/Vidzzzzz17/rivet/actions/runs/53121546941) passed 314 tests per platform; earlier results are historical, not a speed guarantee.
 
 ## Highlights
 
@@ -23,7 +23,7 @@ Latest compiler version: [package metadata](pyproject.toml). The [cross-platform
 ## Experimental native compiler
 
 Rivet’s native compiler emits checked C11 with explicit scalar types, value records, fixed arrays,
-checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers, native modules, command-line arguments, binary file I/O, typed enums with value payloads, exhaustive pattern binding, recoverable file-copy status, statically specialized generic functions and value data types, immutable UTF-8 strings, checked binary slicing, bounded recursion, additional integer widths, resizable owned memory, structured native thread pairs, recoverable file reads/writes and bounded IPv4 TCP exchanges, and uses an installed GCC or Clang toolchain to
+checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers, native modules, command-line arguments, binary file I/O, typed enums with value payloads, exhaustive pattern binding, recoverable file-copy status, statically specialized generic functions and value data types, immutable UTF-8 strings, checked binary slicing, bounded recursion, additional integer widths, resizable owned memory, structured native thread pairs, recoverable file reads/writes and bounded IPv4 TCP clients and callback-based scoped listeners, and uses an installed GCC or Clang toolchain to
 build a real platform executable. The resulting program does not need Python
 or Rivet installed.
 
