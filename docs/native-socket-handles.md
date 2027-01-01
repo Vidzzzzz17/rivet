@@ -56,7 +56,7 @@ I/O and socket construction are unavailable in contracts, isolated parallel
 workers, scoped TCP handlers, and scalar C libraries. The read-only local
 state predicate is allowed in contracts.
 
-There are no persistent listeners, accepted socket owners, DNS, TLS,
+[Persistent listeners and accepted socket owners](native-listener-handles.md) are available in Alpha 38. There is no DNS, TLS,
 async I/O, user-facing descriptors or cross-thread sharing yet. Connections
 use normal process network permissions. Test on your own authorized endpoint.
 

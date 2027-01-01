@@ -86,7 +86,7 @@ Use a real listening server you own or are authorized to test. On Windows use
 (`-lws2_32`) when networking is used; when compiling emitted C manually,
 include that library on Windows. Unix uses POSIX sockets and no new library.
 No dependency is downloaded. This native subset still omits asynchronous
-I/O, TLS, DNS, arbitrary FFI, persistent listeners and general lifetimes.
+I/O, TLS, DNS, arbitrary FFI, general lifetimes.
 
 ## Scoped TCP listeners
 
@@ -206,3 +206,7 @@ The [FileHandle resource API](native-file-handles.md) adds checked, recoverable 
 ## Persistent TCP connections (Alpha 37)
 
 The [SocketHandle API](native-socket-handles.md) adds independently bounded connect, send, read, write shutdown and close operations with unique ownership. The earlier one-shot client and scoped listener are unchanged.
+
+## Persistent TCP listeners (Alpha 38)
+
+The [ListenerHandle API](native-listener-handles.md) binds and listens once, accepts independent owned connections, and releases resources automatically. The scoped listener remains available.

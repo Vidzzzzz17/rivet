@@ -1,0 +1,55 @@
+# Serve two one-byte echo requests on loopback; use only on authorized hosts.
+fn decimal_port(text:&bytes):i64
+    if len(text)==0 or len(text)>5
+        return -1
+    end
+    let port=0
+    for i in 0..len(text)
+        let digit=i64(text[i])-48
+        if digit<0 or digit>9
+            return -1
+        end
+        port=port*10+digit
+    end
+    return port
+end
+if arg_count()!=1
+    say "Usage: tcp_listener PORT"
+    exit_status(2)
+end
+let port_text=arg_bytes(0)
+let port=decimal_port(&port_text)
+let host=bytes_from("127.0.0.1")
+let listener=listener_handle()
+if port<=0 or listener_open(&host,port,&mut listener,4)!=ListenerStatus.Ok
+    say "Unable to listen."
+    exit_status(1)
+end
+for i in 0..2
+    let peer=socket_handle()
+    if listener_accept(&mut listener,&mut peer,10000)!=ListenerStatus.Ok
+        say "Accept failed."
+        exit_status(1)
+    end
+    let data=buffer(0)
+    if socket_read(&mut peer,&mut data,1,5000)!=SocketStatus.Ok
+        say "Read failed."
+        exit_status(1)
+    end
+    if socket_send(&mut peer,&data,5000)!=SocketStatus.Ok
+        say "Send failed."
+        exit_status(1)
+    end
+    if socket_shutdown_write(&mut peer)!=SocketStatus.Ok
+        say "Shutdown failed."
+        exit_status(1)
+    end
+    if socket_close(&mut peer)!=SocketStatus.Ok
+        say "Close failed."
+        exit_status(1)
+    end
+end
+if listener_close(&mut listener)!=ListenerStatus.Ok
+    say "Listener close failed."
+    exit_status(1)
+end

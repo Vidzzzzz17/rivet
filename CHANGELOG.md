@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a37 (development preview)
+## 1.2.0a38 (development preview)
+
+- Native move-only persistent ListenerHandle, strict numeric IPv4/IPv6 bind/listen, optional OS-assigned port, bounded accept into independently owned SocketHandle, bind collision rejection, recoverable statuses and automatic cleanup. Live two-connection loopback with close-independent accepted ownership and scoped cleanup checks.
+
+## 1.2.0a37
 
 - Native move-only persistent TCP client sockets with strict IPv4/IPv6 literals, bounded per-call connect/send/read deadlines, explicit write half-close, EOF, recoverable statuses and automatic scope cleanup. Real native loopback tests, handle/heap tracking, and a streaming example. DNS, TLS and persistent listeners remain unimplemented.
 

@@ -245,6 +245,7 @@ typedef struct { void *data; int64_t len; } rv_mut_slice;
 static size_t rv_heap_live = 0;
 static size_t rv_file_live = 0;
 static size_t rv_socket_live = 0;
+static size_t rv_listener_live = 0;
 #endif
 static rv_buffer rv_allocate(int64_t length, int l) {
     if (length < 0 || length > INT64_C(16777216)) rv_fail("buffer length out of range", l);
@@ -319,6 +320,7 @@ static void rv_heap_check(void) {
 #ifdef RIVET_TRACK_HEAP
     if (rv_heap_live != 0) rv_fail("unreleased heap buffer", 1);
     if (rv_socket_live != 0) rv_fail("unreleased native socket", 1);
+    if (rv_listener_live != 0) rv_fail("unreleased native listener", 1);
     if (rv_file_live != 0) rv_fail("unreleased native file handle", 1);
 #endif
 }
@@ -662,6 +664,12 @@ typedef enum {
     RV_SOCK_RECEIVE_ERROR, RV_SOCK_TIMEOUT, RV_SOCK_EOF, RV_SOCK_WRITE_CLOSED,
     RV_SOCK_CLOSE_ERROR
 } rv_socket_status;
+typedef enum {
+    RV_LIST_OK, RV_LIST_CLOSED, RV_LIST_ALREADY_OPEN, RV_LIST_TARGET_OPEN,
+    RV_LIST_INVALID_ADDRESS, RV_LIST_INVALID_PORT, RV_LIST_INVALID_BACKLOG,
+    RV_LIST_INVALID_TIMEOUT, RV_LIST_SOCKET_ERROR, RV_LIST_BIND_ERROR,
+    RV_LIST_LISTEN_ERROR, RV_LIST_ACCEPT_ERROR, RV_LIST_TIMEOUT, RV_LIST_CLOSE_ERROR
+} rv_listener_status;
 #ifdef RIVET_NET
 #ifdef _WIN32
 typedef SOCKET rv_socket;
@@ -952,6 +960,151 @@ static rv_socket_status rv_socket_shutdown_write(rv_socket_handle *h,int line) {
     if (shutdown(h->sock,RV_SHUT_WRITE)!=0) return RV_SOCK_SEND_ERROR;
     h->write_closed=true;
     return RV_SOCK_OK;
+}
+
+/* One uniquely owned listening descriptor. An accepted connection receives
+   its own ownership (and Winsock reference), independent of the listener. */
+typedef struct { rv_socket sock; int64_t port; bool alive,open; } rv_listener_handle;
+static rv_listener_handle rv_listener_new(void) {
+    return (rv_listener_handle){RV_BAD_SOCKET,0,true,false};
+}
+static void rv_listener_require_live(const rv_listener_handle *h,int line) {
+    if (!h->alive) rv_fail("use after listener handle move",line);
+}
+static rv_listener_handle rv_listener_take(rv_listener_handle *h,int line) {
+    rv_listener_require_live(h,line);
+    rv_listener_handle result=*h;
+    *h=(rv_listener_handle){0};
+    return result;
+}
+static rv_listener_status rv_listener_close(rv_listener_handle *h,int line) {
+    rv_listener_require_live(h,line);
+    if (!h->open) return RV_LIST_CLOSED;
+    rv_socket sock=h->sock;
+    *h=rv_listener_new();
+    int result=RV_CLOSE_SOCKET(sock);
+#ifdef _WIN32
+    if (WSACleanup()!=0) result=-1;
+#endif
+#ifdef RIVET_TRACK_HEAP
+    if (!rv_listener_live) rv_fail("unbalanced listener close",line);
+    --rv_listener_live;
+#endif
+    return result==0 ? RV_LIST_OK : RV_LIST_CLOSE_ERROR;
+}
+static void rv_listener_drop(rv_listener_handle *h) {
+    if (!h->alive) return;
+    if (h->open) (void)rv_listener_close(h,1);
+    h->alive=false;
+}
+static bool rv_listener_is_open(const rv_listener_handle *h,int line) {
+    rv_listener_require_live(h,line);
+    return h->open;
+}
+static int64_t rv_listener_port(const rv_listener_handle *h,int line) {
+    rv_listener_require_live(h,line);
+    return h->port;
+}
+static rv_listener_status rv_listener_open(const rv_buffer *host,int64_t port,
+                                           rv_listener_handle *h,int64_t backlog,int line) {
+    rv_listener_require_live(h,line);
+    if (h->open) return RV_LIST_ALREADY_OPEN;
+    char ip[46];
+    int family=rv_ip_literal(host,ip);
+    if (family==AF_UNSPEC) return RV_LIST_INVALID_ADDRESS;
+    if (port<0 || port>65535) return RV_LIST_INVALID_PORT;
+    if (backlog<1 || backlog>128) return RV_LIST_INVALID_BACKLOG;
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2,2),&wsa)!=0) return RV_LIST_SOCKET_ERROR;
+#elif !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
+    if (signal(SIGPIPE,SIG_IGN)==SIG_ERR) return RV_LIST_SOCKET_ERROR;
+#endif
+    rv_listener_status status=RV_LIST_SOCKET_ERROR;
+    rv_socket sock=RV_BAD_SOCKET;
+    struct sockaddr_storage addr;
+    rv_socklen length=0;
+    if (!rv_tcp_address(ip,family,port,&addr,&length)) {
+        status=RV_LIST_INVALID_ADDRESS; goto failed;
+    }
+    sock=socket(family,SOCK_STREAM,IPPROTO_TCP);
+    if (sock==RV_BAD_SOCKET || !rv_ip_socket_family(sock,family) || !rv_nonblocking(sock)) goto failed;
+    /* Never opt into Windows port sharing. POSIX reuse permits a closed
+       listener to rebind after its old connections enter TIME_WAIT. */
+    int yes=1;
+#ifdef _WIN32
+    if (setsockopt(sock,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,(const char *)&yes,sizeof(yes))!=0) goto failed;
+#else
+    if (setsockopt(sock,SOL_SOCKET,SO_REUSEADDR,(const char *)&yes,sizeof(yes))!=0) goto failed;
+#endif
+    if (bind(sock,(const struct sockaddr *)&addr,length)!=0) {
+        status=RV_LIST_BIND_ERROR; goto failed;
+    }
+    if (listen(sock,(int)backlog)!=0) {
+        status=RV_LIST_LISTEN_ERROR; goto failed;
+    }
+    length=(rv_socklen)sizeof(addr);
+    if (getsockname(sock,(struct sockaddr *)&addr,&length)!=0) goto failed;
+    int64_t actual;
+    if (family==AF_INET) {
+        struct sockaddr_in v4;
+        if (length<(rv_socklen)sizeof(v4)) goto failed;
+        memcpy(&v4,&addr,sizeof(v4)); actual=ntohs(v4.sin_port);
+    } else {
+        struct sockaddr_in6 v6;
+        if (length<(rv_socklen)sizeof(v6)) goto failed;
+        memcpy(&v6,&addr,sizeof(v6)); actual=ntohs(v6.sin6_port);
+    }
+    if (!actual) goto failed;
+    *h=(rv_listener_handle){sock,actual,true,true};
+#ifdef RIVET_TRACK_HEAP
+    ++rv_listener_live;
+#endif
+    return RV_LIST_OK;
+failed:
+    if (sock!=RV_BAD_SOCKET) RV_CLOSE_SOCKET(sock);
+#ifdef _WIN32
+    WSACleanup();
+#endif
+    return status;
+}
+static rv_listener_status rv_listener_accept(rv_listener_handle *h,rv_socket_handle *conn,
+                                             int64_t timeout,int line) {
+    rv_listener_require_live(h,line);
+    rv_socket_require_live(conn,line);
+    if (!h->open) return RV_LIST_CLOSED;
+    if (conn->open) return RV_LIST_TARGET_OPEN;
+    if (timeout<1 || timeout>10000) return RV_LIST_INVALID_TIMEOUT;
+    int64_t deadline;
+    if (!rv_socket_deadline(timeout,&deadline)) return RV_LIST_SOCKET_ERROR;
+    rv_socket peer=RV_BAD_SOCKET;
+    for (;;) {
+        int ready=rv_wait_socket(h->sock,false,deadline);
+        if (ready<=0) return ready==0 ? RV_LIST_TIMEOUT : RV_LIST_ACCEPT_ERROR;
+        peer=accept(h->sock,NULL,NULL);
+        if (peer==RV_BAD_SOCKET && rv_would_block()) continue;
+        if (peer==RV_BAD_SOCKET) return RV_LIST_ACCEPT_ERROR;
+        break;
+    }
+    /* An accepted socket does not portably inherit nonblocking mode. */
+    if (!rv_nonblocking(peer)) { RV_CLOSE_SOCKET(peer); return RV_LIST_SOCKET_ERROR; }
+#ifdef SO_NOSIGPIPE
+    int yes=1;
+    if (setsockopt(peer,SOL_SOCKET,SO_NOSIGPIPE,(const char *)&yes,sizeof(yes))!=0) {
+        RV_CLOSE_SOCKET(peer); return RV_LIST_SOCKET_ERROR;
+    }
+#endif
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2,2),&wsa)!=0) {
+        RV_CLOSE_SOCKET(peer); return RV_LIST_SOCKET_ERROR;
+    }
+#endif
+    *conn=(rv_socket_handle){peer,true,true,false,false};
+#ifdef RIVET_TRACK_HEAP
+    ++rv_socket_live;
+#endif
+    return RV_LIST_OK;
 }
 
 static rv_net_status rv_tcp_exchange(const rv_buffer *host, int64_t port,
@@ -1291,8 +1444,8 @@ static int64_t rv_mod(int64_t x, int64_t y, int l) {
 _WIDTHS = {"i16": "int16_t", "u16": "uint16_t", "i32": "int32_t", "u32": "uint32_t"}
 _NUMBERS = {"int", "byte", *_WIDTHS}
 _SCALARS = _NUMBERS | {"bool", "f64"}
-_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "file_handle": "rv_file_handle", "socket_handle": "rv_socket_handle", "string": "rv_str", "f64": "double", **_WIDTHS}
-_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "FileHandle": "file_handle", "SocketHandle": "socket_handle", "str": "string", "f64": "f64", **{name: name for name in _WIDTHS}}
+_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "file_handle": "rv_file_handle", "socket_handle": "rv_socket_handle", "listener_handle": "rv_listener_handle", "string": "rv_str", "f64": "double", **_WIDTHS}
+_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "FileHandle": "file_handle", "SocketHandle": "socket_handle", "ListenerHandle": "listener_handle", "str": "string", "f64": "f64", **{name: name for name in _WIDTHS}}
 _FLOAT_MATH = {
     **{f"f64_{name}": 1 for name in ("sqrt", "abs", "floor", "ceil", "trunc", "round",
                                      "sin", "cos", "tan", "asin", "acos", "atan",
@@ -1300,13 +1453,15 @@ _FLOAT_MATH = {
     **{f"f64_{name}": 2 for name in ("pow", "hypot", "atan2", "min", "max")},
     "f64_clamp": 3, "f64_fma": 3,
 }
+_LISTENER_INTRINSICS = {"listener_handle", "listener_open", "listener_accept", "listener_close",
+                        "listener_port", "listener_is_open"}
 _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_read",
                       "socket_shutdown_write", "socket_close", "socket_is_open"}
 _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
                       "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "take_field"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS
-_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "NetStatus", "ServerStatus", "Vec", "Slice"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "take_field"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS
+_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "NetStatus", "ServerStatus", "Vec", "Slice"}
 
 
 @dataclass(frozen=True)
@@ -1351,7 +1506,7 @@ class _SliceType:
 
 
 def _owned(typ):
-    return typ in ("buffer","file_handle","socket_handle") or isinstance(typ, _VectorType) or (isinstance(typ, (_RecordType, _SumType)) and typ.owned)
+    return typ in ("buffer","file_handle","socket_handle","listener_handle") or isinstance(typ, _VectorType) or (isinstance(typ, (_RecordType, _SumType)) and typ.owned)
 
 
 def _typed_vector(typ):
@@ -1407,6 +1562,15 @@ _HANDLE_STATUS = _EnumType("HandleStatus", "rv_handle_status", (
     ("Eof","RV_HANDLE_EOF"),
 ))
 
+_LISTENER_STATUS = _EnumType("ListenerStatus", "rv_listener_status", (
+    ("Ok","RV_LIST_OK"), ("Closed","RV_LIST_CLOSED"), ("AlreadyOpen","RV_LIST_ALREADY_OPEN"),
+    ("TargetOpen","RV_LIST_TARGET_OPEN"), ("InvalidAddress","RV_LIST_INVALID_ADDRESS"),
+    ("InvalidPort","RV_LIST_INVALID_PORT"), ("InvalidBacklog","RV_LIST_INVALID_BACKLOG"),
+    ("InvalidTimeout","RV_LIST_INVALID_TIMEOUT"), ("SocketError","RV_LIST_SOCKET_ERROR"),
+    ("BindError","RV_LIST_BIND_ERROR"), ("ListenError","RV_LIST_LISTEN_ERROR"),
+    ("AcceptError","RV_LIST_ACCEPT_ERROR"), ("Timeout","RV_LIST_TIMEOUT"),
+    ("CloseError","RV_LIST_CLOSE_ERROR"),
+))
 _SOCKET_STATUS = _EnumType("SocketStatus", "rv_socket_status", (
     ("Ok","RV_SOCK_OK"), ("Closed","RV_SOCK_CLOSED"),
     ("AlreadyOpen","RV_SOCK_ALREADY_OPEN"), ("InvalidAddress","RV_SOCK_INVALID_ADDRESS"),
@@ -1448,7 +1612,7 @@ def _type_label(typ):
         return typ.name
     if isinstance(typ, tuple):
         return f"[{_type_label(typ[0])}; {typ[1]}]"
-    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes", "file_handle": "FileHandle", "socket_handle": "SocketHandle", "string": "str", "f64": "f64", **{name: name for name in _WIDTHS}}[typ]
+    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes", "file_handle": "FileHandle", "socket_handle": "SocketHandle", "listener_handle": "ListenerHandle", "string": "str", "f64": "f64", **{name: name for name in _WIDTHS}}[typ]
 _ARITH = {"+": "rv_add", "-": "rv_sub", "*": "rv_mul", "%": "rv_mod"}
 
 
@@ -1479,7 +1643,7 @@ class _Emitter:
         self.old = {}
         self.array_types = set()
         self.records = {}
-        self.enums = {'FileStatus': _FILE_STATUS, 'HandleStatus': _HANDLE_STATUS, 'SocketStatus': _SOCKET_STATUS, 'NetStatus': _NET_STATUS, 'ServerStatus': _SERVER_STATUS}
+        self.enums = {'FileStatus': _FILE_STATUS, 'HandleStatus': _HANDLE_STATUS, 'SocketStatus': _SOCKET_STATUS, 'ListenerStatus': _LISTENER_STATUS, 'NetStatus': _NET_STATUS, 'ServerStatus': _SERVER_STATUS}
         self.record_declarations = []
         self.typed_vector_helpers = {}
         self.return_type = None
@@ -1505,7 +1669,7 @@ class _Emitter:
         return "rv_v" + str(self.serial)
 
     def ctype(self, typ):
-        if typ == "socket_handle":
+        if typ in ("socket_handle","listener_handle"):
             self.uses_net = True
         if isinstance(typ, _RefType):
             return ('' if typ.mutable else 'const ') + self.ctype(typ.target) + ' *'
@@ -1537,7 +1701,7 @@ class _Emitter:
             if len(args) != 1 or args[0].startswith(("&", "[")):
                 self.err(node, "Vec requires one named or owned vector element type")
             elem = self.annotation(node, args[0])
-            if isinstance(elem, (tuple, _RefType, _SliceType)) or elem in ("file_handle","socket_handle"):
+            if isinstance(elem, (tuple, _RefType, _SliceType)) or elem in ("file_handle","socket_handle","listener_handle"):
                 self.err(node, "Vec elements cannot be arrays, borrowed values or standalone resource handles")
             return _VectorType(elem)
         if annotation in self.enums:
@@ -1565,7 +1729,8 @@ class _Emitter:
         return self.annotation(node, annotation) if annotation else "int"
 
     def transfer(self, typ, value, line):
-        helper = ("rv_socket_take" if typ=="socket_handle" else
+        helper = ("rv_listener_take" if typ=="listener_handle" else
+                  "rv_socket_take" if typ=="socket_handle" else
                   "rv_file_take" if typ=="file_handle" else
                   f"{typ.c_name}_take" if isinstance(typ, (_RecordType, _SumType)) else "rv_take")
         return f"{helper}(&({value}), {line})"
@@ -1589,6 +1754,8 @@ class _Emitter:
         return name
 
     def drop(self, typ, value):
+        if typ == "listener_handle":
+            return f"rv_listener_drop(&({value}));"
         if typ == "socket_handle":
             return f"rv_socket_drop(&({value}));"
         if typ == "file_handle":
@@ -1886,7 +2053,7 @@ class _Emitter:
             if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
                 typ = self.borrow_target_type(e.args[0])
                 return isinstance(typ, _VectorType) and _owned(typ.element)
-            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "file_handle", "socket_handle") or (
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "file_handle", "socket_handle", "listener_handle") or (
                 name in self.functions and _owned(self.functions[name][2])) or (
                 name in self.records and self.records[name][0].owned)
         return False
@@ -1921,6 +2088,13 @@ class _Emitter:
         name = e.callee.name
         if name == "move":
             return self.take(e)
+        if name == "listener_handle":
+            if e.args or self.contract:
+                self.err(e,"listener_handle() requires no arguments outside contracts")
+            self.uses_net=True
+            value=self.fresh()
+            self.emit(f"rv_listener_handle {value} = rv_listener_new();")
+            return "listener_handle",value
         if name == "socket_handle":
             if e.args or self.contract:
                 self.err(e,"socket_handle() requires no arguments outside contracts")
@@ -2219,7 +2393,7 @@ class _Emitter:
         seen.add(name)
         effects = {"tcp_serve", "tcp_exchange", "try_read_file", "try_write_file_new",
                    "copy_file_new", "read_file", "write_file_new", "read_byte",
-                   "write_byte", "say_utf8", "parallel_pair", "exit_status"} | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS
+                   "write_byte", "say_utf8", "parallel_pair", "exit_status"} | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS
         def visit(value):
             if isinstance(value, (tuple, list)):
                 for item in value:
@@ -2245,7 +2419,7 @@ class _Emitter:
     def intrinsic(self, e, name):
         if name == "view":
             self.err(e, "view() must be bound to a lexical let or passed to a Slice parameter; views cannot escape")
-        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","file_handle","socket_handle"):
+        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","file_handle","socket_handle","listener_handle"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
         if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
             writes = name != "sum_range"
@@ -2287,6 +2461,8 @@ class _Emitter:
             finally:
                 for loan in reversed(loans):
                     self.release_loan(loan)
+        if name in _LISTENER_INTRINSICS:
+            return self.listener_handle_operation(e,name)
         if name in _SOCKET_INTRINSICS:
             return self.socket_handle_operation(e,name)
         if name in _HANDLE_INTRINSICS:
@@ -2294,6 +2470,32 @@ class _Emitter:
         if name in ("push", "pop", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
+
+    def listener_handle_operation(self,e,name):
+        if self.contract and name not in ("listener_is_open","listener_port"):
+            self.err(e,"Listener I/O is not allowed in native contracts")
+        self.uses_net=True
+        owner=_RefType("listener_handle",True)
+        signatures={
+            "listener_open": (_RefType("buffer",False),"int",owner,"int"),
+            "listener_accept": (owner,_RefType("socket_handle",True),"int"),
+            "listener_close": (owner,),
+            "listener_is_open": (_RefType("listener_handle",False),),
+            "listener_port": (_RefType("listener_handle",False),),
+        }
+        types=signatures[name]
+        if len(e.args)!=len(types):
+            self.err(e,f"{name} expects {len(types)} arguments with explicit borrows")
+        loans=[]
+        try:
+            args=[self.borrow_arg(arg,typ,loans) if isinstance(typ,_RefType)
+                  else self.need(arg,self.expr(arg),typ) for arg,typ in zip(e.args,types)]
+            args.append(str(e.span.line))
+            result={"listener_port":"int","listener_is_open":"bool"}.get(name,_LISTENER_STATUS)
+            return self.temp(result,f"rv_{name}({', '.join(args)})")
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
 
     def socket_handle_operation(self,e,name):
         if self.contract and name!="socket_is_open":
@@ -3267,7 +3469,7 @@ class _Emitter:
             if field.name in fields:
                 self.err(field, f"Duplicate field {field.name!r}")
             field_type = self.annotation(field, field.type_annotation)
-            if field_type in ("file_handle","socket_handle"):
+            if field_type in ("file_handle","socket_handle","listener_handle"):
                 self.err(field,"Native resources must be standalone owners, not record fields")
             size_bound += (field_type.size_bound if isinstance(field_type, (_RecordType, _SumType))
                            else 8 * field_type[1] if isinstance(field_type, tuple) else
@@ -3310,7 +3512,7 @@ class _Emitter:
             if annotation is None:
                 continue
             value_type = self.annotation(s, annotation)
-            if value_type in ("file_handle","socket_handle"):
+            if value_type in ("file_handle","socket_handle","listener_handle"):
                 self.err(s,"Native resources must be standalone owners, not enum payloads")
             size = (value_type.size_bound if isinstance(value_type, (_RecordType, _SumType))
                     else 8 * value_type[1] if isinstance(value_type, tuple)
