@@ -102,3 +102,30 @@ reallocation, mutation or transfer that could invalidate its elements.
 ## Alpha 42: owned element replacement
 
 Use `let prior=replace_owned(&mut items[index],move(new))` to exchange an owned vector element without changing vector length or capacity. See [owned replacement rules](native-owned-records.md#alpha-42-replace-an-owned-subvalue).
+
+## Alpha 53: checked indexed removal
+
+`remove_at(&mut items, index)` transfers one selected value and shifts the
+remaining suffix to retain order (O(n) in the number of trailing elements).
+`swap_remove(&mut items, index)` instead fills the gap with the last item
+(O(1) element relocations); it does not preserve order. Both shrink length by
+one, retain capacity, and return the old item. The index is an i64 evaluated
+once under an exclusive borrow, checked against initialized length before
+any mutation. Empty/out-of-range indices trap. For uniquely owned element
+types, bind or return the result explicitly. There is no exposed hole or
+duplicate owner, including in vectors of records, enums, and nested vectors.
+
+```rivet
+let items:Vec[i64]=vec()
+push(&mut items,10)
+push(&mut items,20)
+push(&mut items,30)
+say remove_at(&mut items,1)  # 20
+say swap_remove(&mut items,0)  # 10
+say items[0]  # 30
+```
+
+These are native operations, not managed list aliases. Mutation is forbidden
+in contracts, pure workers and restricted library exports. Outstanding
+conflicting borrows are rejected. Arbitrary indexed ownership holes or
+escaping references remain outside this feature.

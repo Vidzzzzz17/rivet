@@ -333,6 +333,18 @@ static size_t rv_vector_pop_slot(rv_buffer *v, int l) {
     if (v->len == 0) rv_fail("pop from empty vector", l);
     return (size_t)--v->len;
 }
+/* Relocate already-initialized slots only after extracting the selected item.
+   No user code runs here, and the old tail is no longer a live owner. */
+static void rv_vector_close_gap(rv_buffer *v, size_t index, size_t width, bool swap) {
+    size_t last = (size_t)v->len - 1;
+    if (index < last) {
+        if (swap) memcpy(v->data + index * width, v->data + last * width, width);
+        else memmove(v->data + index * width, v->data + (index + 1) * width,
+                     (last - index) * width);
+    }
+    memset(v->data + last * width, 0, width);
+    --v->len;
+}
 static int64_t rv_vector_clear(rv_buffer *v) { v->len = 0; return 0; }
 static void rv_heap_check(void) {
 #ifdef RIVET_TRACK_HEAP
@@ -1870,7 +1882,7 @@ _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_
 _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
                       "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "Vec", "Slice"}
 
 
@@ -2556,7 +2568,7 @@ class _Emitter:
             return True
         if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr):
             name = e.callee.name
-            if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
+            if name in ("pop", "remove_at", "swap_remove") and len(e.args) == (1 if name == "pop" else 2) and isinstance(e.args[0], a.BorrowExpr):
                 typ = self.borrow_target_type(e.args[0])
                 return isinstance(typ, _VectorType) and _owned(typ.element)
             return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "take_member", "file_handle", "socket_handle", "listener_handle", "atomic_i64", "parallel_map") or (
@@ -2624,7 +2636,7 @@ class _Emitter:
             value=self.fresh()
             self.emit(f"rv_file_handle {value} = rv_file_new();")
             return "file_handle",value
-        if name == "pop":
+        if name in ("pop", "remove_at", "swap_remove"):
             return self.vector_operation(e, name, want_owner=True)
         if name == "replace_owned":
             return self.replace_owned(e)
@@ -3108,7 +3120,7 @@ class _Emitter:
             return self.socket_handle_operation(e,name)
         if name in _HANDLE_INTRINSICS:
             return self.file_handle_operation(e,name)
-        if name in ("push", "pop", "reserve", "capacity", "clear"):
+        if name in ("push", "pop", "remove_at", "swap_remove", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
 
@@ -3271,7 +3283,7 @@ class _Emitter:
         writes = name != "capacity"
         if self.contract and writes:
             self.err(e, "Vector mutation is not allowed in native contracts")
-        arity = 2 if name in ("push", "reserve") else 1
+        arity = 2 if name in ("push", "reserve", "remove_at", "swap_remove") else 1
         if len(e.args) != arity or not isinstance(e.args[0], a.BorrowExpr):
             self.err(e, f"{name} expects an explicit vector borrow and {arity-1} additional arguments")
         target = e.args[0]
@@ -3294,6 +3306,21 @@ class _Emitter:
                     return self.temp("int", f"{self.vector_helper(typ)}_clear({ptr})")
                 depth = _owner_depth(typ)
                 return self.temp("int", f"rv_clear_nested({ptr}, {depth})" if depth else f"rv_vector_clear({ptr})")
+            if name in ("remove_at", "swap_remove"):
+                if _owned(elem) != want_owner:
+                    self.err(e, "Owned vector removal requires a let binding or owned return")
+                # The whole vector is exclusively borrowed while evaluating
+                # the index, extracting the slot, and closing the gap.
+                index = self.need(e.args[1], self.expr(e.args[1]), "int")
+                checked = self.fresh()
+                self.emit(f"size_t {checked} = rv_index({index}, ({ptr})->len, {line});")
+                slot = f"(({ctype} *)({ptr})->data)[{checked}]"
+                result = self.fresh()
+                extracted = self.transfer(elem, slot, line) if want_owner else slot
+                self.emit(f"{ctype} {result} = {extracted};")
+                swap = "true" if name == "swap_remove" else "false"
+                self.emit(f"rv_vector_close_gap({ptr}, {checked}, sizeof({ctype}), {swap});")
+                return elem, result
             if name == "pop":
                 if _owned(elem) != want_owner:
                     self.err(e, "Owned vector pop requires a let binding or owned return")
