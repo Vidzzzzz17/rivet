@@ -1,0 +1,53 @@
+# Systems language release readiness
+
+Rivet remains an experimental alpha. The aim is a usable, independently
+verified systems language, not a claim of parity based on a benchmark or
+a list of implemented syntax. This audit distinguishes working subsystems
+from release gates that are not yet satisfied.
+
+| Area | Working evidence | Remaining gate |
+| --- | --- | --- |
+| Core native language | Real C11-to-native executables, static scalar types, strings, arrays, functions, records, generic data, exhaustive matches, modules | Native floating point, trait/interface constraints, broader inference, specification consistency, wider standard library |
+| Ownership | Explicit moves, borrowed slices, nested vectors, owned records, owned enum variants, typed cleanup on scope exits | General projected loans, partial moves, escaping reference lifetimes, richer move joins and proof of alias safety |
+| System ABI | Scalar C ABI export tests and actual dynamic libraries | Foreign-function imports, structured ABI layouts, resource/handle lifetime guarantees |
+| OS | Bounded recoverable file I/O and real IPv4 loopback exchange, isolated thread pairs | Server sockets, DNS, IPv6, TLS, async, atomics, cancellation and process APIs |
+| Compiler | Real native code through C11 and host optimizer, bounded bulk operations and benchmark harness | Optimizing language IR, expanded differential and fuzz testing, equivalent workload coverage with regression limits |
+| Tools | CLI, formatter, source lock + offline project build, basic stdio LSP diagnostics and symbols | Project-aware completion, debugger, packaged IDE extension, registry/resolution and supply-chain workflow |
+| Verification | Runtime guards, advisory checker and independent affine integer proof certificates | Independently verified source lowering and ownership/loop reasoning; no unchecked removal of guards |
+| Distribution | Unsigned versioned previews, cross-platform CI artifacts and reproducible wheel checks | Signed releases, verified installation on clean physical systems, reproducible native binaries and rollback |
+
+## Direct checks
+
+The Alpha 23 candidate before the typed-vector change rejected sample native floating-point,
+escaping-reference return, trait declaration, foreign import, async syntax,
+HTTP request and listening-socket examples. Those are not implemented
+capabilities. Alpha 23 adds owned nominal vectors and owned enum payloads;
+other rejected areas remain open. The CLI lists native build, scalar library
+build, ABI header, type check, formatter, VM and interpreter support. The
+project CLI supports init, check, status, lock, verify and build, not a package
+registry. The language server advertises synchronization and document symbols,
+not full IDE/debugger support. The included editor grammar is a syntax
+definition, not a standalone packaged extension.
+
+## Performance checks
+
+Local Linux GCC 14.2, five samples, fresh-process medians with equivalent
+checksums, on Alpha 22/23 candidate before the typed nominal-vector change:
+
+- 500,000 elements, 8 passes: checked Rivet scalar reduction 8.570 ms;
+  bulk reduction 5.974 ms; C 8.415 ms. Sum 2,014,988,424.
+- 1,000,000 vector elements: Rivet O2 7.500 ms; O3 9.264 ms;
+  C 6.983 ms. Sum 499,999,500,000.
+
+Rust was unavailable locally; CI has a Rust comparison harness. These
+workloads do not establish that Rivet is generally faster than Rust or C.
+A performance gate requires repeatable CPU, allocation, I/O, parallel
+and compiler workloads with equivalent semantics and environment metadata.
+
+## Release decision
+
+No stable production-release claim until the [completion gates](completion-plan.md)
+pass. A working native compiler and independently tested alpha are valuable,
+but they are not proof of full systems-language parity. Prioritize complete
+ownership and borrow checking, native numerics, ABI/OS features, tooling,
+and reproducible signed distribution. Preserve all existing passing tests.

@@ -1,0 +1,43 @@
+struct Packet
+field body:bytes
+end
+enum Outcome
+Ok(Packet)
+Empty
+end
+struct Bag
+field values:Vec[Vec[Outcome]]
+end
+let batches:Vec[Vec[Outcome]]=vec()
+for i in 0..100
+let v:Vec[Outcome]=vec()
+for j in 0..9
+let data=buffer(4096)
+let p=Packet(move(data))
+let item=Outcome.Ok(move(p))
+push(&mut v,move(item))
+end
+let empty=Outcome.Empty
+push(&mut v,move(empty))
+push(&mut batches,move(v))
+end
+let bag=Bag(move(batches))
+let recovered=take_field(move(bag),"values")
+let last=pop(&mut recovered)
+let e=pop(&mut last)
+match move(e)
+case Outcome.Ok(p)
+say len(p.body)
+case Outcome.Empty
+say 0
+end
+let next_item=pop(&mut last)
+match move(next_item)
+case Outcome.Ok(p)
+say len(p.body)
+case Outcome.Empty
+say 0
+end
+let cap=capacity(&recovered)
+say clear(&mut recovered)
+say capacity(&recovered)==cap

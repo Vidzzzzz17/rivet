@@ -770,7 +770,15 @@ class _SliceType:
 
 
 def _owned(typ):
-    return typ == "buffer" or isinstance(typ, _VectorType) or (isinstance(typ, _RecordType) and typ.owned)
+    return typ == "buffer" or isinstance(typ, _VectorType) or (isinstance(typ, (_RecordType, _SumType)) and typ.owned)
+
+
+def _typed_vector(typ):
+    """Whether a vector's owner tree includes a nominal value layout."""
+    if not isinstance(typ, _VectorType):
+        return False
+    elem = typ.element
+    return (isinstance(elem, (_RecordType, _SumType)) and _owned(elem)) or _typed_vector(elem)
 
 
 def _owner_depth(typ):
@@ -799,6 +807,7 @@ class _EnumType:
 class _SumType(_EnumType):
     payloads: tuple
     size_bound: int
+    owned: bool = False
 
 
 _FILE_STATUS = _EnumType("FileStatus", "rv_file_status", (
@@ -855,6 +864,7 @@ class _Emitter:
         self.records = {}
         self.enums = {'FileStatus': _FILE_STATUS, 'NetStatus': _NET_STATUS}
         self.record_declarations = []
+        self.typed_vector_helpers = {}
         self.return_type = None
         self.uses_input = False
         self.uses_output = False
@@ -910,8 +920,6 @@ class _Emitter:
             elem = self.annotation(node, args[0])
             if isinstance(elem, (tuple, _RefType, _SliceType)):
                 self.err(node, "Vec elements cannot be arrays or borrowed values")
-            if isinstance(elem, _RecordType) and elem.owned:
-                self.err(node, "Vectors of owned records require typed element destruction; not supported yet")
             return _VectorType(elem)
         if annotation in self.enums:
             return self.enums[annotation]
@@ -938,12 +946,32 @@ class _Emitter:
         return self.annotation(node, annotation) if annotation else "int"
 
     def transfer(self, typ, value, line):
-        helper = f"{typ.c_name}_take" if isinstance(typ, _RecordType) else "rv_take"
+        helper = f"{typ.c_name}_take" if isinstance(typ, (_RecordType, _SumType)) else "rv_take"
         return f"{helper}(&({value}), {line})"
 
+    def vector_helper(self, typ):
+        """Generate one typed clear/drop pair for this nominal owner tree."""
+        if typ in self.typed_vector_helpers:
+            return self.typed_vector_helpers[typ]
+        name = self.fresh()
+        elem = typ.element
+        ctype = self.ctype(elem)
+        # Child helpers are emitted first; layouts have no recursive types.
+        child_drop = self.drop(elem, "items[--value->len]")
+        self.typed_vector_helpers[typ] = name
+        self.record_declarations.append(
+            f"static int64_t {name}_clear(rv_buffer *value) {{ "
+            f"if (value->data) {{ {ctype} *items = ({ctype} *)value->data; "
+            f"while (value->len > 0) {{ {child_drop} }} }} value->len = 0; return 0; }}")
+        self.record_declarations.append(
+            f"static void {name}_drop(rv_buffer *value) {{ {name}_clear(value); rv_drop(value); }}")
+        return name
+
     def drop(self, typ, value):
-        if isinstance(typ, _RecordType):
+        if isinstance(typ, (_RecordType, _SumType)):
             return f"{typ.c_name}_drop(&({value}));"
+        if _typed_vector(typ):
+            return f"{self.vector_helper(typ)}_drop(&({value}));"
         depth = _owner_depth(typ)
         return f"rv_drop_nested(&({value}), {depth});" if depth else f"rv_drop(&({value}));"
 
@@ -1179,7 +1207,17 @@ class _Emitter:
         self.emit(f"{self.ctype(typ)} {value} = {self.transfer(typ, cname, e.span.line)};")
         return typ, value
 
+    def enum_constructor(self, e):
+        callee = e.callee if isinstance(e, a.CallExpr) else e
+        if (isinstance(callee, a.GetAttrExpr) and isinstance(callee.target, a.IdentExpr)
+                and callee.target.name in self.enums):
+            return self.variant(callee)
+        return None
+
     def is_owned_expr(self, e):
+        variant = self.enum_constructor(e)
+        if variant and _owned(variant[0]):
+            return True
         if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr):
             name = e.callee.name
             if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
@@ -1193,6 +1231,30 @@ class _Emitter:
     def owned_expr(self, e, expected=None):
         if not self.is_owned_expr(e):
             self.err(e, "Expected an owned buffer expression or a function returning bytes")
+        variant = self.enum_constructor(e)
+        if variant and _owned(variant[0]):
+            if self.contract:
+                self.err(e, "Owned enum construction is not allowed in contracts")
+            typ, tag = variant
+            payload = self.payload(typ, tag)
+            args = e.args if isinstance(e, a.CallExpr) else []
+            if payload:
+                if len(args) != 1:
+                    self.err(e, "Enum constructor requires exactly one declared payload")
+                field_type, member = payload
+                if _owned(field_type):
+                    value = self.need(args[0], self.take(args[0]), field_type)
+                    value = self.transfer(field_type, value, args[0].span.line)
+                else:
+                    value = self.need(args[0], self.expr(args[0]), field_type)
+                initializer = f".alive=true,.tag={tag},.value.{member}={value}"
+            else:
+                if isinstance(e, a.CallExpr):
+                    self.err(e, "Payload-free variant requires bare qualified name")
+                initializer = f".alive=true,.tag={tag}"
+            result = self.fresh()
+            self.emit(f"{typ.c_name} {result} = ({typ.c_name}){{{initializer}}};")
+            return typ, result
         name = e.callee.name
         if name == "move":
             return self.take(e)
@@ -1340,6 +1402,8 @@ class _Emitter:
                 return
             if isinstance(value, a.SayStmt):
                 self.err(value, f"{purpose}s cannot perform I/O")
+            if isinstance(value, a.GetAttrExpr) and isinstance(value.target, a.IdentExpr) and value.target.name in self.enums and _owned(self.enums[value.target.name]):
+                self.err(value, f"{purpose} cannot construct or match owned enums")
             if isinstance(value, a.CallExpr):
                 callee = value.callee
                 if isinstance(callee, a.GetAttrExpr) and isinstance(callee.target, a.IdentExpr) and callee.target.name in self.enums:
@@ -1432,6 +1496,8 @@ class _Emitter:
                 size = self.need(e.args[1], self.expr(e.args[1]), "int")
                 return self.temp("int", f"rv_vector_reserve({ptr}, {size}, sizeof({ctype}), {line})")
             if name == "clear":
+                if _typed_vector(typ):
+                    return self.temp("int", f"{self.vector_helper(typ)}_clear({ptr})")
                 depth = _owner_depth(typ)
                 return self.temp("int", f"rv_clear_nested({ptr}, {depth})" if depth else f"rv_vector_clear({ptr})")
             if name == "pop":
@@ -1442,7 +1508,7 @@ class _Emitter:
                 slot = f"(({ctype} *)({ptr})->data)[{idx}]"
                 if want_owner:
                     result = self.fresh()
-                    self.emit(f"rv_buffer {result} = rv_take(&{slot}, {line});")
+                    self.emit(f"{self.ctype(elem)} {result} = {self.transfer(elem, slot, line)};")
                     return elem, result
                 return self.temp(elem, slot)
             if _owned(elem):
@@ -1451,7 +1517,7 @@ class _Emitter:
                 value = self.need(e.args[1], self.expr(e.args[1]), elem)
             idx = self.fresh()
             self.emit(f"size_t {idx} = rv_vector_push_slot({ptr}, sizeof({ctype}), {line});")
-            transferred = f"rv_take(&{value}, {line})" if _owned(elem) else value
+            transferred = self.transfer(elem, value, line) if _owned(elem) else value
             self.emit(f"(({ctype} *)({ptr})->data)[{idx}] = {transferred};")
             return self.temp("int", f"({ptr})->len")
         finally:
@@ -1755,7 +1821,20 @@ class _Emitter:
         return None
 
     def match(self, s):
-        typ, value = self.expr(s.value)
+        # A consuming match owns its temporary for the whole match statement.
+        # Keep it in the cleanup stack so return, continue and break drop it.
+        consuming = self.is_owned_expr(s.value)
+        if consuming:
+            self.emit("{")
+            self.depth += 1
+            self.enter_scope()
+            typ, value = self.owned_expr(s.value)
+            if not isinstance(typ, _SumType) or not typ.owned:
+                self.err(s, "Consuming match requires an owned enum")
+            self.owner_scopes[-1].append(value)
+            self.owner_types[value] = typ
+        else:
+            typ, value = self.expr(s.value)
         if not isinstance(typ, _EnumType):
             self.err(s, "Native match requires an enum value")
         seen = set()
@@ -1792,7 +1871,13 @@ class _Emitter:
             self.depth += 1
             if binding and binding.name != "_":
                 value_type, field = payload
-                self.define(binding, binding.name, value_type, f"{value}.value.{field}")
+                projection = f"{value}.value.{field}"
+                if _owned(value_type):
+                    local = self.define(binding, binding.name, value_type, self.transfer(value_type, projection, binding.span.line))
+                    self.owner_scopes[-1].append(local)
+                    self.owner_types[local] = value_type
+                else:
+                    self.define(binding, binding.name, value_type, projection)
             for statement in body:
                 self.stmt(statement)
             self.leave_scope()
@@ -1801,6 +1886,10 @@ class _Emitter:
             self.emit("}")
         self.emit(f'else {{ rv_fail("invalid enum tag", {s.span.line}); }}')
         self.moved = merged
+        if consuming:
+            self.leave_scope()
+            self.depth -= 1
+            self.emit("}")
 
     def make_view(self, call, loans):
         if len(call.args) != 3 or not isinstance(call.args[0], a.BorrowExpr):
@@ -2184,11 +2273,9 @@ class _Emitter:
             if annotation is None:
                 continue
             value_type = self.annotation(s, annotation)
-            if _owned(value_type):
-                self.err(s, "Owned heap buffers cannot be enum payloads")
             size = (value_type.size_bound if isinstance(value_type, (_RecordType, _SumType))
                     else 8 * value_type[1] if isinstance(value_type, tuple)
-                    else 16 if value_type == "string" else 8)
+                    else 32 if _owned(value_type) else 16 if value_type == "string" else 8)
             max_size = max(max_size, size)
             payloads.append((tag, value_type, f"p{len(payloads)}"))
         tags = ", ".join(member for _, member in variants)
@@ -2196,14 +2283,26 @@ class _Emitter:
             self.enums[s.name] = _EnumType(s.name, c_name, variants)
             self.record_declarations.append(f"typedef enum {{ {tags} }} {c_name};")
             return
-        size_bound = max_size + 8
+        owned = any(_owned(t) for _, t, _ in payloads)
+        size_bound = max_size + (16 if owned else 8)
         if size_bound > 16384:
             self.err(s, "Native enum exceeds the conservative 16 KiB value limit")
         tag_type = self.fresh()
-        self.enums[s.name] = _SumType(s.name, c_name, variants, tuple(payloads), size_bound)
+        self.enums[s.name] = _SumType(s.name, c_name, variants, tuple(payloads), size_bound, owned)
         members = " ".join(f"{self.ctype(t)} {field};" for _, t, field in payloads)
         self.record_declarations.append(f"typedef enum {{ {tags} }} {tag_type};")
-        self.record_declarations.append(f"typedef struct {{ {tag_type} tag; union {{ {members} }} value; }} {c_name};")
+        marker = "bool alive; " if owned else ""
+        self.record_declarations.append(f"typedef struct {{ {marker}{tag_type} tag; union {{ {members} }} value; }} {c_name};")
+        if owned:
+            drops = " ".join(f"case {tag}: {self.drop(t, 'value->value.' + field)} break;"
+                             for tag, t, field in payloads if _owned(t))
+            self.record_declarations.append(
+                f"static void {c_name}_drop({c_name} *value) {{ if (!value->alive) return; "
+                f"switch (value->tag) {{ {drops} default: break; }} value->alive = false; }}")
+            self.record_declarations.append(
+                f"static {c_name} {c_name}_take({c_name} *source, int line) {{ "
+                f'if (!source->alive) rv_fail("use after move", line); '
+                f"{c_name} value = *source; *source = ({c_name}){{0}}; return value; }}")
 
     def emit_abi(self, exports):
         if not exports or len(exports) > 64 or any(not isinstance(name,str) for name in exports) or len(set(exports)) != len(exports):

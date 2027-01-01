@@ -39,7 +39,6 @@ class VectorCheckTests(unittest.TestCase):
             "fn bad(x:&Vec[i64]):i64\nx[0]=1\nreturn 0\nend\n",
             "fn bad(x:&mut Vec[i64]):Vec[i64]=move(x)\n",
             "fn double(x:&mut Vec[i64],y:&Vec[i64]):i64=len(y)\n"+V+"say double(&mut values,&values)\n",
-            "enum Bad\nSome(Vec[i64])\nend\n",
             "fn make():Vec[i64]\nreturn buffer(1)\nend\n",
             "fn make():Vec[i64]\nreturn vec()\nend\nmake()\n",
         ]

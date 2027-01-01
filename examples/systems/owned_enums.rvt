@@ -1,0 +1,33 @@
+struct Packet
+    field number:i64
+    field body:bytes
+end
+enum Outcome[T]
+    Ok(T)
+    Failed(i64)
+    Empty
+end
+fn make():Outcome[Packet]
+    let text=bytes_from("hello")
+    let packet=Packet(42,move(text))
+    return Outcome[Packet].Ok(move(packet))
+end
+let result_value=make()
+match move(result_value)
+case Outcome[Packet].Ok(packet)
+    say packet.number
+    let body=take_field(move(packet),"body")
+    say_utf8(&body)
+case Outcome[Packet].Failed(code)
+    say code
+case Outcome[Packet].Empty
+    say 0
+end
+match Outcome[bytes].Empty
+case Outcome[bytes].Ok(_)
+    say 1
+case Outcome[bytes].Failed(code)
+    say code
+case Outcome[bytes].Empty
+    say 0
+end

@@ -14,7 +14,6 @@ DECL="enum E\n A(i64)\n B\nend\n"
 class PayloadTypeTests(unittest.TestCase):
     def test_bad_constructors_patterns_and_ownership(self):
         cases=[
-            "enum E\n A(bytes)\nend\n",
             "enum E\n A(&i64)\nend\n",
             "enum E\n A(E)\nend\n",
             DECL+"let x=E.A\n",

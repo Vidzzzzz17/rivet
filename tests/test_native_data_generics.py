@@ -37,7 +37,6 @@ class GenericDataTypeTests(unittest.TestCase):
             BOX+"let Box=1\n",
             OPTION+"let x=Option[i64].Some(true)\n",
             OPTION+"let x=Option[i64].Some\n",
-            OPTION+"let x=Option[bytes].None\n",
             OPTION+"match Option[i64].Some(1)\ncase Option[bool].Some(x)\nsay x\ncase Option[i64].None\nsay 0\nend\n",
             OPTION+"match Option[i64].Some(1)\ncase Option[i64].Some(x)\nsay x\nend\n",
             BOX+"fn update(x:&Box[i64]):i64\nx.value=2\nreturn x.value\nend\nlet v=Box[i64](1)\nsay update(&v)\n",
