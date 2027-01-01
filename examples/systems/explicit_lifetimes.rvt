@@ -1,0 +1,27 @@
+# The output borrows items, not unrelated scratch storage.
+fn suffix[T](items:&Slice[T], scratch:&mut bytes, start:i64):&Slice[T] from items
+    resize(&mut scratch,1)
+    scratch[0]=u8(9)
+    return view(&items,start,len(items))
+end
+
+# A direct borrowed container can provide a zero-copy returned slice.
+fn head(items:&mut Vec[i64], count:i64):&mut Slice[i64] from items
+    return view(&mut items,0,count)
+end
+
+let data=[10,20,30]
+let scratch=buffer(0)
+let part=suffix[i64](view(&data,0,3),&mut scratch,1)
+say part[0]
+scratch[0]=u8(42)
+say i64(scratch[0])
+let values:Vec[i64]=vec()
+push(&mut values,7)
+if true
+    let first=head(&mut values,1)
+    first[0]=42
+end
+push(&mut values,8)
+say values[0]
+say len(values)

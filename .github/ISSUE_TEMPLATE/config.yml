@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerabilities
+    url: https://github.com/Vidzzzzz17/rivet/security/policy
+    about: Read the private reporting policy before disclosing a vulnerability.
+  - name: Documentation and support
+    url: https://github.com/Vidzzzzz17/rivet/blob/main/SUPPORT.md
+    about: Check existing guidance before opening an issue.

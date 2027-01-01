@@ -1,129 +1,69 @@
-# Rivet v1.2 (development preview)
+<div align="center">
+  <img src="website/assets/rivet-logo.png" alt="Rivet" width="250" />
+  <h1>Rivet</h1>
+  <p><strong>Easier than Python, fastened by proof.</strong></p>
+  <p>A readable, contract-oriented systems programming language by Vidit Sharma.</p>
 
-> *"Easier than Python, fastened by proof."*
+  [![Rivet CI](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml/badge.svg)](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml)
+  [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+  ![Development status](https://img.shields.io/badge/status-experimental%20alpha-orange)
+  ![Python](https://img.shields.io/badge/toolchain-Python%203.9%2B-blue)
 
-Rivet by Vidit Sharma · [Canonical repository](https://github.com/Vidzzzzz17/rivet)
+  [Get started](#get-started) · [Language](#language-at-a-glance) · [Documentation](docs/README.md) · [Benchmarks](#performance-and-verification) · [Contribute](CONTRIBUTING.md)
+</div>
 
-Rivet (`.rvt`) is an experimental systems programming language with its own syntax, checked native C11-to-machine-code compiler, and a Python 3.9+ compiler toolchain. It also includes an **optimizing bytecode compiler, JSON `.rvtc` bytecode serializer, stack-based VM, disassembler, branch-sensitive contract prover, structs with invariants, module/import system, error handling, formatter, test runner, and built-in standard library**.
+## About Rivet
 
-Latest compiler version: [package metadata](pyproject.toml). The [cross-platform CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) show the verified commit, tests and available unsigned preview artifacts (temporary, not stable installers). [Alpha 27 main verification](https://github.com/Vidzzzzz17/rivet/actions/runs/53121546941) passed 314 tests per platform; earlier results are historical, not a speed guarantee.
+Rivet (`.rvt`) explores readable, Python-inspired syntax alongside compile-time type and ownership checking, checked arithmetic, runtime contracts and native execution. The project has two execution paths: an interpreter and optimizing bytecode VM for the managed language, and a statically checked systems subset that emits C11 and builds real platform executables using GCC or Clang. Native output does not require Python to run.
 
-## Highlights
+**Status: experimental development preview (1.2 alpha).** Rivet is not yet a production-ready replacement for Rust or other established systems languages. The native and managed subsets differ; not every feature works in both. The [release-readiness audit](docs/release-readiness.md) and [completion plan](docs/completion-plan.md) distinguish working features from open gaps.
 
-- **Optimizing Bytecode VM + `.rvtc` Compilation** — peephole optimizer (constant folding, dead literal removal, redundant jump elimination), JSON `.rvtc` bytecode cache (`rivet compile`), `--time` profiling, and `rivet dis` disassembly (`--engine vm` or `--engine interp`)
-- **Branch-Sensitive Contract Prover (`rivet check --proofs`)** — reports every call-site precondition as `PROVEN`, `RUNTIME`, or `VIOLATED` using constant propagation, interval/non-zero facts across `if`/`elif`/`else`/`while` branches, and catches stdlib export typos with fuzzy suggestions
-- **Built-in Formal Contracts** — `requires`, `ensures` (with `result` and `old(...)` entry snapshots), and `struct` `invariant`s with concrete witness values on failure
-- **Fuzzy "Did you mean...?" Diagnostics** — helpful suggestions on typos in variables, struct fields/methods, map keys, stdlib imports, and built-in methods
-- **Structs, Methods, Range Slicing & Dot Access** — `struct Name ... invariant ... fn init(...) ... end`, `self`, bound methods, method chaining (`" hi ".trim().upper()`, `nums.filter(...).map(...)`), and range slicing (`nums[1..4]`, `text[0..5]`)
-- **Error Handling** — `try ... catch err ... finally ... end` and `throw` (with full `finally` unwinding on `return` and `ContractError` catching)
-- **Modules & Standard Library** — `import "math"`, `import "helpers.rvt" as h`, `from "json" import parse, stringify`, with zero-dep stdlib: `math`, `fs`, `json`, `time`, `random`, `sys`, `re`, `http`
-- **Modern Ergonomics** — default params, variadic `*rest`, compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`), `{expr}` interpolation, lexical closures, explicit `end` blocks
-- **Tooling** — `run`, `compile`, `check --proofs`, `dis`, `fmt`, `test` (both `vm` and `interp`), `ast`, `tokens`, REPL (`:help`, `:vars`, `:dis`, `:check`, `:engine`), `pyproject.toml`, and VS Code grammar (`editors/rivet.tmLanguage.json`)
+- Current package version: [`pyproject.toml`](pyproject.toml)
+- Verified build evidence and temporary unsigned preview artifacts: [GitHub Actions](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml)
+- Alpha 28 cross-platform verification: [324 tests per platform, including native TCP tests](https://github.com/Vidzzzzz17/rivet/actions/runs/53124288956). This is a pinned historical verification, not a claim about later builds.
 
-## Experimental native compiler
+## Get started
 
-Rivet’s native compiler emits checked C11 with explicit scalar types, value records, fixed arrays,
-checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers, native modules, command-line arguments, binary file I/O, typed enums with value payloads, exhaustive pattern binding, recoverable file-copy status, statically specialized generic functions and value data types, immutable UTF-8 strings, checked binary slicing, bounded recursion, additional integer widths, resizable owned memory, structured native thread pairs, recoverable file reads/writes and bounded IPv4 TCP clients and callback-based scoped listeners, and uses an installed GCC or Clang toolchain to
-build a real platform executable. The resulting program does not need Python
-or Rivet installed.
+Prerequisites: **Python 3.9+**. For native builds, also install GCC or Clang (including the required platform SDK and libraries). The compiler has no third-party Python runtime dependencies.
 
 ```sh
-python -m rivet build examples/native.rvt
-python -m rivet emit-c examples/native.rvt
-python -m rivet native-check examples/systems/record.rvt
-python -m rivet build examples/systems/record.rvt
-python -m rivet build examples/systems/borrows.rvt
-python -m rivet build examples/systems/heap.rvt
-python -m rivet build examples/systems/moves.rvt
-python -m rivet build examples/systems/project/main.rvt
-python -m rivet build examples/systems/file_copy.rvt
-python -m rivet build examples/systems/copy_cli.rvt
-python -m rivet build examples/systems/generics.rvt
-python -m rivet build examples/systems/strings.rvt
-python -m rivet build examples/systems/parallel.rvt
-python -m rivet build examples/systems/dynamic_text.rvt
-python -m rivet build examples/systems/payloads.rvt
-python -m rivet build examples/systems/recoverable_file.rvt
-python -m rivet build examples/systems/tcp_client.rvt
+git clone https://github.com/Vidzzzzz17/rivet.git
+cd rivet
+python -m rivet --version
+python -m rivet run examples/hello.rvt
 ```
 
-Run `examples/native.native` on Linux or macOS, or `examples/native.exe` on
-Windows. Specify a new output path with `-o`. See [the native compiler guide](docs/native.md)
-[native enum and Windows CLI guide](docs/native-enums.md),
-[native generics](docs/native-generics.md),
-[generic records and enums](docs/native-data-generics.md),
-[native strings and slices](docs/native-strings.md),
-[native systems runtime](docs/native-runtime.md),
-[recoverable native I/O and TCP](docs/native-io.md),
-and [systems-language roadmap](docs/roadmap.md). Native compilation is an
-experimental systems-language subset, not Rust or Rattle parity. Static proof reports are
-advisory and do not replace runtime checks. Run only trusted source and bytecode;
-the VM's standard library can access the filesystem and network.
+Optional local editable installation:
 
-## Simple expression functions
-
-```rivet
-fn square(x) = x*x
-say square(12)
+```sh
+python -m pip install -e .
+rivet --help
 ```
 
-No explicit return or end is needed for named single-expression functions. Both the interpreter/VM and native compiler understand this syntax; the native compiler still checks types. Use normal block functions for contracts and multiple statements.
+### Build a native executable
 
-## Native growable vectors
-
-```rivet
-let scores:Vec[i64]=vec()
-push(&mut scores,42)
-say scores[0]
-```
-
-Owned, typed collections with checked indexing, amortized growth and explicit moves. [Native vectors](docs/native-vectors.md) explains the limits and contracts.
-
-## Fast checked bulk operations
+Save this as `hello.rvt`:
 
 ```rivet
-let samples:Vec[u32]=vec()
-push(&mut samples,u32(42))
-say sum_range(&samples,0,len(samples))
-```
-
-One range check, zero copying, checked numeric semantics. [Bulk native operations](docs/native-bulk.md) explains the proof and benchmarks.
-
-## Native floating-point numerics
-
-```rivet
-let distance: f64 = 12.5
-let seconds = 2.0
-say distance / seconds
-say f64_hypot(3.0, 4.0)
-```
-
-Finite binary64 arithmetic, explicit conversion, scientific literals and typed containers. 22 checked native mathematical operations cover geometry, rounding, powers, logarithms and explicit fused multiply-add. Invalid domains, overflow and division by zero trap; normal rounding is permitted. [Native numerics](docs/native-numerics.md) explains semantics and benchmark.
-
-## Return borrowed views
-
-```rivet
-fn tail[T](items: &Slice[T], start: i64): &Slice[T]
-    return view(&items, start, len(items))
+fn square[T](x: T): T
+    return x * x
 end
-let data = [10,20,30]
-let part = tail[i64](view(&data,0,3),1)
-say part[0]
+
+let number: i64 = 12
+say square[i64](number)
 ```
 
-Input-derived slices preserve the caller’s lexical loan and require no element copy. Local-storage escapes, root mutation while borrowed, and unsupported reference returns are rejected. See [borrowed views](docs/native-views.md#alpha-26-return-borrowed-subranges).
+Then compile and run it:
 
-## Systems tooling
+```sh
+python -m rivet native-check hello.rvt
+python -m rivet build hello.rvt -o hello
+./hello
+```
 
-- [Locked local projects](docs/native-projects.md): `init/check/status/lock/verify/build` with starter templates, exact source hashes and a locked snapshot.
-- [Checked native C ABI libraries and optimization modes](docs/native-abi.md): build a scalar DLL/shared library and generate the matching C header, contain checked contract failures, benchmark explicit optimizer modes.
-- [Completion plan](docs/completion-plan.md): the single-project milestones and production-release gates.
-- [Language server](docs/language-server.md): `python -m rivet.lsp` for stdio LSP diagnostics and declaration symbols.
-- [Independent affine proof certificates](docs/proof-certificates.md): `python -m rivet.proof_certificate prove/check` over explicit bounded IR, not the compiled machine code.
-- [Unsigned preview packages](docs/native-runtime.md#preview-distribution): compiler wheel, native demo executables and SHA-256 manifests.
-- [Native benchmark](docs/native-runtime.md#benchmark): `python -m benchmarks.compare` compares a single checksum workload against C and Rust if installed; no broad performance claim.
+Windows PowerShell: use `-o hello.exe`, then `.\hello.exe`. Expected output is `144`. Choose a new output path; the native compiler rejects output overwrites. See [native compiler documentation](docs/native.md) and [examples](examples/systems/).
 
-## Native project quickstart
+### Start a local project
 
 ```sh
 python -m rivet.project --root myapp init --template module
@@ -133,82 +73,149 @@ python -m rivet.project --root myapp build
 ./myapp/build/myapp
 ```
 
-The two-file starter prints `42`. On Windows, run
-`.\myapp\build\myapp.exe`. Create a new directory; existing projects are
-never overwritten by `init`. A lock made by a previous compiler version
-needs explicit review and `lock --update` before building with Alpha 17.
+The two-file template prints `42`. Windows: `.\myapp\build\myapp.exe`. Existing directories are not overwritten. Locked projects are built from exact source snapshots; review and explicitly refresh a stale lock before compiling. [Project workflow guide](docs/native-projects.md).
 
-## Correct cleanup on control-flow exits
+## Language at a glance
 
-The VM now executes nested `finally` blocks when breaking, continuing, returning or throwing. Ordinary loops retain direct jump instructions. [Control-flow semantics](docs/vm-unwinding.md) explains the repair and bytecode format change. Recompile older `.rvtc` files from source.
+### Managed language: interpreter and bytecode VM
 
-## Quick Start
-
-```bash
-# Optional: install the `rivet` command globally
-pip install -e .
-
-# Run scripts on the bytecode VM (default), with timing, or compile to .rvtc
-python -m rivet run --time examples/structs.rvt
-python -m rivet compile examples/structs.rvt
-python -m rivet examples/structs.rvtc
-python -m rivet run --engine interp examples/stdlib_and_errors.rvt
-
-# Static & branch-sensitive contract proofs
-python -m rivet check --proofs examples/contracts.rvt
-
-# Disassemble compiled bytecode
-python -m rivet dis examples/structs.rvt
-
-# Format a file
-python -m rivet fmt --write examples/hello.rvt
-
-# Run Rivet test files (test_*.rvt)
-python -m rivet test examples
-
-# Interactive REPL (:help, :vars, :dis, :check, :engine, :clear, :exit)
-python -m rivet
-```
-
-## Example: Structs + Invariants + Contracts
+- Expression functions, closures, default and variadic parameters, method chaining, arrays, maps and string interpolation.
+- Structs, invariants, `requires` and `ensures` contracts, exception handling and nested `finally` unwinding.
+- Modules and standard library facilities: math, file I/O, JSON, time, random, system APIs, regex and HTTP.
+- Bytecode compiler, optimizer, disassembler, formatter, REPL, test runner and advisory static checker.
 
 ```rivet
-struct BankAccount
-    invariant self.balance >= 0 "balance cannot be negative"
+fn square(x) = x*x
+say square(12)
+```
 
-    fn init(owner, balance = 0)
-        requires balance >= 0 "initial balance must be non-negative"
-        self.owner = owner
-        self.balance = balance
-    end
+### Native systems subset
 
-    fn deposit(amount)
-        requires amount > 0 "deposit must be positive"
-        ensures self.balance == old(self.balance) + amount
-        self.balance += amount
-    end
+| Area | Working capabilities |
+| --- | --- |
+| Types and computation | Checked integer widths, finite binary64 arithmetic, 22 checked math operations, fixed arrays, structs, enums with payloads and explicit generic specialization. |
+| Ownership and memory | Owned heap buffers and vectors, nested owned records and variants, explicit moves, lexical borrows, projected field/index loans, zero-copy slice views and explicit `from input` relationships for multi-input borrowed slice returns. |
+| Systems runtime | Scoped native thread pairs, recoverable file I/O, binary streams, UTF-8 validation, bounded IPv4 TCP client and scoped sequential server. |
+| Interoperability | Checked scalar C ABI exports and generated C headers; general FFI imports are still open. |
+| Toolchain | Native compiler, offline project locks, basic stdio language server, editor grammar, portable C11 emission and explicit optimization levels. |
+
+```rivet
+let scores: Vec[i64] = vec()
+push(&mut scores, 42)
+say scores[0]
+```
+
+```rivet
+fn tail[T](items: &Slice[T], start: i64): &Slice[T]
+    return view(&items, start, len(items))
 end
 
-let acc = BankAccount("Ada", 100)
-acc.deposit(50)
-say "{acc.owner}: ${acc.balance}"
+let data = [10, 20, 30]
+let part = tail[i64](view(&data, 0, 3), 1)
+say part[0]
 ```
 
-## Standard Library Modules
+```rivet
+let distance: f64 = f64_hypot(3.0, 4.0)
+say distance
+```
 
-| Module | Highlights |
+These examples use the native compiler. See [types](docs/native-types.md), [memory and borrowing](docs/native-borrows.md), [views](docs/native-views.md), [numerics](docs/native-numerics.md), [TCP and I/O](docs/native-io.md) and [native ABI](docs/native-abi.md).
+
+### Contracts and proof limitations
+
+Rivet's contracts check program conditions at runtime. The managed static checker reports advisory proof classifications; the independent affine integer certificate checker verifies a narrow explicit-IR model. Neither constitutes whole-compiler or binary verification. Native code is emitted through a trusted C toolchain. Do not run untrusted Rivet source, bytecode or native executables as a sandbox.
+
+## Commands
+
+| Command | Purpose |
 | --- | --- |
-| `math` | `pi`, `e`, `tau`, `sin`, `cos`, `tan`, `sqrt`, `log`, `pow`, `clamp`, `gcd`, `lcm`, `degrees`, `radians` |
-| `fs` | `read`, `write`, `append`, `exists`, `is_file`, `is_dir`, `list_dir`, `mkdir`, `remove`, `join`, `dirname`, `basename`, `ext` |
-| `json` | `parse`, `stringify` |
-| `time` | `now`, `sleep`, `format`, `year`, `month`, `day` |
-| `random` | `int`, `float`, `choice`, `shuffle`, `seed` |
-| `sys` | `args`, `platform`, `version`, `env`, `exit`, `cwd` |
-| `re` | `match`, `search`, `find_all`, `replace`, `split` |
-| `http` | `get`, `post` (via Python `urllib.request`) |
+| `python -m rivet run <file.rvt>` | Run with the managed VM; select the interpreter with `--engine interp`. |
+| `python -m rivet compile <file.rvt>` | Compile managed bytecode. |
+| `python -m rivet dis <file.rvt>` | Disassemble bytecode. |
+| `python -m rivet check --proofs <file.rvt>` | Advisory static checks and proof reports. |
+| `python -m rivet native-check <file.rvt>` | Check the typed native subset. |
+| `python -m rivet emit-c <file.rvt>` | Emit checked C11 source. |
+| `python -m rivet build <file.rvt>` | Build a native executable. |
+| `python -m rivet fmt <file.rvt>` | Format source; `--write` applies changes. |
+| `python -m rivet test examples` | Run Rivet-language tests. |
+| `python -m rivet.project --help` | Local project commands and exact source locks. |
+| `python -m rivet.lsp` | Start basic LSP server over stdio. |
+| `python -m rivet.proof_certificate --help` | Inspect proof-certificate commands. |
+| `python -m rivet` | Interactive REPL. |
 
-## Running the Test Suite
+## Documentation
 
-```bash
+The [documentation index](docs/README.md) links the language, memory, tooling, proof, reliability and release guides. The [website source](website/README.md) includes the full static site and rebuild instructions.
+
+## Repository layout
+
+```text
+rivet/       Language implementation, native compiler and tools
+tests/       Managed/native correctness, regression and sanitizer tests
+examples/    Runnable .rvt programs and multi-file projects
+benchmarks/  Reproducible, checked comparison workloads
+docs/        Language, runtime, architecture and release guidance
+editors/     Editor syntax grammar
+scripts/     Preview packaging tools
+website/     Static project website and pinned reference snapshots
+.github/     CI, security analysis, templates and dependency updates
+```
+
+See [repository guide](docs/repository.md) for entry points and which changes belong where.
+
+### Explicit borrowed return sources (Alpha 29)
+
+```rivet
+fn first(items:&mut Vec[i64], count:i64):&mut Slice[i64] from items
+    return view(&mut items,0,count)
+end
+let items:Vec[i64]=vec()
+push(&mut items,21)
+if true
+    let part=first(&mut items,1)
+    part[0]=42
+end
+say items[0]
+```
+
+A returned slice borrows its named input, not local storage. Additional
+borrowed arguments remain loaned throughout the call but are released on
+return unless they are its declared source. The example prints 42 without
+copying elements. See [explicit lifetime rules](docs/native-views.md#alpha-29-explicit-returned-slice-origin).
+
+## Performance and verification
+
+Benchmarks validate matching outputs and report workload-specific time instead of asserting language-wide superiority. Run a small, comparable workload with the same installed C and Rust toolchains and machine:
+
+```sh
+python -m benchmarks.compare --size 1048576 --runs 3
+python -m benchmarks.math_recurrence --iterations 1000000 --runs 3 --require-rust
+```
+
+[Native benchmark methodology](docs/native-runtime.md#benchmark) · [CI workflow](.github/workflows/ci.yml)
+
+Run the full compiler test suite from the repository root:
+
+```sh
 python -m unittest discover -s tests -v
 ```
+
+Linux native sanitizer checks (GCC/Clang with sanitizer support):
+
+```sh
+PYTHONPATH=. python tests/native_sanitizers.py
+```
+
+CI tests Windows, Linux and macOS; it produces unsigned, checksummed previews. These are **not stable installers**. Signed releases, clean-machine installation and broader native/verification gates remain open. Review [release-readiness](docs/release-readiness.md) before distributing.
+
+## Project and community
+
+- [Contributing](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Security policy](SECURITY.md)
+- [Governance](GOVERNANCE.md)
+- [Support](SUPPORT.md)
+- [Changelog](CHANGELOG.md)
+
+Rivet's original software and documentation are licensed under [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution and branding scope. The license does not imply endorsement or trademark rights.

@@ -1,0 +1,23 @@
+name: Feature proposal
+description: Propose language, compiler, runtime, ecosystem or tooling improvements.
+title: "[Feature]: "
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Problem and concrete use case
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Include example syntax if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Compatibility, safety, performance and alternatives
+    validations:
+      required: false

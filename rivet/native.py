@@ -1099,7 +1099,7 @@ class _Emitter:
         self.scopes = [{}]
         self.functions = {}
         self.function_nodes = {}
-        self.slice_return_params = {}  # function name -> unique input slice index
+        self.slice_return_params = {}  # function name -> designated borrowed input index
         self.view_origins = {}  # C binding -> original caller-owned slice parameter
         self.return_origin = None
         self.prototypes = []
@@ -1426,7 +1426,10 @@ class _Emitter:
         args = []
         loans = []
         try:
-            for arg, typ in zip(e.args, param_types):
+            source_index = self.slice_return_params.get(name)
+            retained = (0, 0)
+            for index, (arg, typ) in enumerate(zip(e.args, param_types)):
+                first_loan = len(loans)
                 if isinstance(typ, _SliceType):
                     args.append(self.borrow_view_arg(arg, typ, loans))
                 elif isinstance(typ, _RefType):
@@ -1438,14 +1441,19 @@ class _Emitter:
                     args.append(self.transfer(typ, value, arg.span.line))
                 else:
                     args.append(self.need(arg, self.expr(arg), typ))
+                if index == source_index:
+                    retained = (first_loan, len(loans))
             invocation = f"{c}({', '.join(args)})"
             if slice_result:
-                # Transfer exactly the input loan(s) to the caller's lexical
-                # scope or enclosing call. The call cannot shorten their life.
+                # All arguments remain borrowed during the call. Only the
+                # declared source's loan survives. Same-root overlapping loans
+                # can only be shared, so removing their stack entries by count
+                # is equivalent to removing their individual shared identities.
                 c_result = self.fresh()
                 self.emit(f"{self.ctype(result_type)} {c_result} = {invocation};")
-                slice_loans.extend(loans)
-                loans.clear()
+                first, last = retained
+                slice_loans.extend(loans[first:last])
+                del loans[first:last]
                 return result_type, c_result
             if want_owner:
                 c_result = self.fresh()
@@ -1680,7 +1688,7 @@ class _Emitter:
             self.err(expr, "Borrowed slice origin chain exceeds 64 calls")
         if isinstance(expr, (a.BorrowExpr, a.IdentExpr)):
             typ, binding = self.lookup(expr, expr.name, borrowing=True)
-            return self.view_origins.get(binding) if isinstance(typ, _SliceType) else None
+            return self.view_origins.get(binding)
         if self.is_slice_call(expr):
             index = 0 if expr.callee.name == "view" else self.slice_return_params[expr.callee.name]
             if index < len(expr.args):
@@ -2491,10 +2499,10 @@ class _Emitter:
             if not self.in_function or s.value is None:
                 self.err(s, "Native return requires a value in a function")
             if isinstance(self.return_type, _SliceType):
-                # A returned descriptor may designate only the backing
-                # storage of the signature's sole borrowed slice parameter.
+                # Every return path must designate the backing storage of
+                # the signature's explicitly selected borrowed parameter.
                 if self.slice_origin(s.value) != self.return_origin:
-                    self.err(s, "Returned slice must derive from the function's unique input slice")
+                    self.err(s, "Returned slice must derive from the function's designated borrowed input")
                 typ, value = self.slice_expression(s.value, self.loan_scopes[-1], allow_named=True)
                 self.emit(f"rv_result = {self.need(s, (typ, value), self.return_type)};")
             elif _owned(self.return_type):
@@ -2594,13 +2602,32 @@ class _Emitter:
             if not isinstance(result, _SliceType):
                 self.err(s, "Only input-derived borrowed Slice[T] returns are supported")
             sources = [i for i,t in enumerate(types) if isinstance(t, _SliceType)]
-            if len(sources) != 1 or any(isinstance(t, _RefType) for t in types):
-                self.err(s, "Borrowed slice return requires exactly one input slice and no other borrowed parameters")
-            source = types[sources[0]]
-            if source.element != result.element or (result.mutable and not source.mutable):
-                self.err(s, "Returned slice must preserve element type and cannot increase mutability")
-            self.slice_return_params[s.name] = sources[0]
+            if s.return_from is None:
+                if len(sources) != 1 or any(isinstance(t, _RefType) for t in types):
+                    self.err(s, "Ambiguous borrowed slice return requires explicit 'from input'")
+                source_index = sources[0]
+            else:
+                source_index = next((i for i,p in enumerate(s.params) if p.name == s.return_from), -1)
+                if source_index < 0:
+                    self.err(s, "Borrowed slice return 'from' must name an input parameter")
+            source = types[source_index]
+            if isinstance(source, _SliceType):
+                if source.element != result.element:
+                    self.err(s, "Returned slice must preserve element type")
+            elif isinstance(source, _RefType):
+                # A borrowed container or record can provide a subrange;
+                # the return expression checks the concrete element type.
+                target = source.target
+                if target != "buffer" and not isinstance(target, (tuple, _VectorType, _RecordType)):
+                    self.err(s, "Returned slice source must borrow a slice, container or record")
+            else:
+                self.err(s, "Returned slice source must be a borrowed input")
+            if result.mutable and not source.mutable:
+                self.err(s, "Returned slice cannot increase mutability")
+            self.slice_return_params[s.name] = source_index
         else:
+            if s.return_from is not None:
+                self.err(s, "Only borrowed Slice[T] returns may specify 'from input'")
             result = self.annotation(s, s.return_type) if s.return_type else "int"
         c = self.fresh()
         self.functions[s.name] = (c, types, result)
@@ -2626,7 +2653,11 @@ class _Emitter:
             params.append(self.ctype(typ) + " " + c_param)
             if isinstance(typ, _RefType):
                 self.ref_params[p.name] = typ.mutable
-                self.scopes[0][p.name] = (typ.target, f"(*{c_param})")
+                binding = f"(*{c_param})"
+                self.scopes[0][p.name] = (typ.target, binding)
+                if self.slice_return_params.get(s.name) == len(params) - 1:
+                    self.view_origins[binding] = c_param
+                    self.return_origin = c_param
             elif isinstance(typ, _SliceType):
                 self.ref_params[p.name] = typ.mutable
                 self.view_origins[c_param] = c_param

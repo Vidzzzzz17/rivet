@@ -144,9 +144,10 @@ block or the enclosing call rather than ended at the inner function return.
 The entire root stays borrowed, including projected containers; an
 exclusive input remains exclusive even if the result is shared. Parent
 views retain their original loans and cannot be moved or reassigned.
-There is no general reference return for arbitrary `&T`, multiple
-input lifetime relationships, disjoint mutable loan splitting, persistent
-stored aliases, lifetime annotations or lifetime inference.
+Alpha 26 required a unique input slice for elision. Alpha 29 adds an explicit
+single-source relationship for multi-input functions below. General arbitrary
+`&T` returns, disjoint mutable loan splitting, persistent stored aliases and
+lifetime inference remain unsupported.
 
 ```rivet
 fn prefix(items: &mut Slice[i64], count: i64): &mut Slice[i64]
@@ -172,3 +173,73 @@ Compare returned slices, direct lexical views and owned byte copies with
 `python -m benchmarks.slice_returns --passes 5000 --runs 5`. All variants,
 including installed C/Rust, must produce the same checksum; actual
 performance depends on compiler and workload, even without a copy.
+
+## Alpha 29: explicit returned slice origin
+
+When a function has several borrowed inputs (or returns a slice directly from
+a borrowed container), make the backing storage explicit with `from input`
+after the return type.
+
+```rivet
+fn tail[T](items:&Slice[T], scratch:&mut bytes, start:i64):&Slice[T] from items
+    resize(&mut scratch,1)
+    return view(&items,start,len(items))
+end
+let values=[10,20,30]
+let scratch=buffer(0)
+let part=tail[i64](view(&values,0,3),&mut scratch,1)
+resize(&mut scratch,4)
+say part[0]
+```
+
+Output: 20. The read-only result borrows `values`; the unrelated exclusive
+loan of `scratch` ends after the call, so resize is permitted while the
+result is live. Every argument remains borrowed throughout the invocation
+and later argument evaluation, preserving the existing conflict checks.
+Same-root shared loans are counted; any overlapping exclusive loan is still
+rejected, even if its argument is not the return source.
+
+The named source must be a borrowed slice, fixed array, owned buffer/vector
+or record parameter. A borrowed record can provide a slice of a projected
+container; the caller's entire root remains loaned. The concrete element type
+and mutability are checked on every return. Elision retains the old rule:
+exactly one input slice and no other borrowed input. Explicit syntax supports
+additional borrowed inputs of otherwise valid types. It does not permit
+returning from multiple alternative origins, local/owned by-value inputs,
+escaping an arbitrary `&T`, or increasing mutability.
+
+```rivet
+fn head(items:&mut Vec[i64], count:i64):&mut Slice[i64] from items
+    return view(&mut items,0,count)
+end
+let values:Vec[i64]=vec()
+push(&mut values,21)
+if true
+    let first=head(&mut values,1)
+    first[0]=42
+end
+push(&mut values,8)
+say values[0]
+```
+
+Output: 42. The result points into the caller's actual vector. It is a C
+data/length descriptor returned by value; the elements are not copied.
+Every return path, including nested calls and local reborrows, is checked
+against the designated input. A mutable source used for a shared result
+still conservatively retains the exclusive caller loan. Returning a borrowed
+slice from a local owner is rejected even through a nested helper. Returned
+slices still cannot be stored in records or vectors, reassigned, implicitly
+copied or exported through the scalar C ABI.
+
+Native generic specialization, module-linked functions and expression-bodied
+functions preserve `from input`. The parser accepts this native-only syntax,
+not a managed interpreter/VM feature. Compute mutable view bounds before
+taking the exclusive borrow (e.g. `let n=len(items)`, then
+`view(&mut items,0,n)`); accessing the exclusive root inside later bound
+expressions remains rejected.
+
+Run `rivet build examples/systems/explicit_lifetimes.rvt -o lifetimes`.
+The sliding-window benchmark now also evaluates the explicit borrowed
+container + secondary reference path; all variants must match the checksum.
+No general lifetime inference, partial moves, disjoint splitting or
+whole-compiler proof is implied.

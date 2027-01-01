@@ -4,11 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rivet-lang"
-version = "1.2.0a28"
-description = "Rivet (.rvt) — Easier than Python, fastened by proof. Zero-dependency programming language with built-in contracts, structs, modules, and a bytecode VM."
+version = "1.2.0a29"
+description = "Rivet (.rvt): experimental contract-oriented systems language with a checked native compiler and bytecode VM."
+authors = [{name = "Vidit Sharma"}]
+license = {file = "LICENSE"}
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/Vidzzzzz17/rivet"
+Documentation = "https://github.com/Vidzzzzz17/rivet/tree/main/docs"
+Issues = "https://github.com/Vidzzzzz17/rivet/issues"
 
 [project.scripts]
 rivet = "rivet.cli:main"

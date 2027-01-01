@@ -23,6 +23,9 @@ def run(passes=2000, runs=5, require_rust=False):
     common="""fn window(data:&Slice[u8], start:i64, stop:i64):&Slice[u8]
     return view(&data,start,stop)
 end
+fn window_from(data:&bytes, start:&i64, stop:i64):&Slice[u8] from data
+    return view(&data,start,stop)
+end
 fn checksum(data:&Slice[u8]):i64
     let total=0
     for j in 0..len(data)
@@ -39,6 +42,7 @@ let total=0
     loop=f"for i in 0..{passes}\nlet start=(i*7)%15873\nlet stop=start+512\n"
     sources={
         "rivet_return":emit_c(common+loop+"let part=window(view(&data,0,16384),start,stop)\ntotal+=checksum(&part)\nend\nsay total\n"),
+        "rivet_explicit":emit_c(common+loop+"let part=window_from(&data,&start,stop)\nstart=0\ntotal+=checksum(&part)\nend\nsay total\n"),
         "rivet_direct":emit_c(common+loop+"let part=view(&data,start,stop)\ntotal+=checksum(&part)\nend\nsay total\n"),
         "rivet_copy":emit_c(common+loop+"let owned=slice_bytes(&data,start,stop)\ntotal+=checksum(view(&owned,0,512))\nend\nsay total\n"),
         "c":f"""#include <stdint.h>
@@ -104,7 +108,7 @@ int main(void){{
                 "compiler":subprocess.check_output([cc,"--version"],text=True).splitlines()[0],
                 "rust_compiler":subprocess.check_output([rust,"--version"],text=True).strip() if rust else None,
                 "median_process_seconds":medians,
-                "note":"One checked sliding-window checksum. Returned and direct views allocate no per-window copy; owned copies do. Includes startup and buffer construction, not a general language ranking."}
+                "note":"One checked sliding-window checksum. Explicit return-source and direct/returned views allocate no per-window copy; owned copies do. Includes startup and buffer construction, not a general language ranking."}
 
 
 def main():

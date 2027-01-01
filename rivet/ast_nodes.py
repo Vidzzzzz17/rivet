@@ -250,6 +250,7 @@ class FnStmt(Stmt):
     span: SourceSpan
     return_type: Optional[str] = None
     type_params: List[str] = field(default_factory=list)
+    return_from: Optional[str] = None  # explicit native borrowed-result origin
 
 
 @dataclass
