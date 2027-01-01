@@ -4306,6 +4306,28 @@ def _optimization_flags(opt_level, intrinsic_checks):
     return ["-O" + str(opt_level), "-ffp-contract=off"] + (["-DRIVET_INTRINSIC_CHECKS"] if intrinsic_checks else [])
 
 
+def _reproducible_link_flags(cc):
+    """Request deterministic PE linking for explicit reproducible builds.
+
+    Windows clang may target MSVC or GNU/MinGW; passing the wrong linker's
+    flags silently risks nonreproducible binaries. Only probe for builds
+    that specify SOURCE_DATE_EPOCH, leaving ordinary compilation unchanged.
+    """
+    if os.name != "nt" or "SOURCE_DATE_EPOCH" not in os.environ:
+        return []
+    try:
+        result = subprocess.run([cc, "-dumpmachine"], capture_output=True, text=True,
+                                timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise NativeError(f"Cannot determine Windows linker target for reproducible build: {exc}") from exc
+    target = result.stdout.strip().lower()
+    if "windows-msvc" in target:
+        return ["-Xlinker", "/Brepro", "-Xlinker", "/INCREMENTAL:NO"]
+    if "mingw" in target or "windows-gnu" in target:
+        return ["-Wl,--no-insert-timestamp"]
+    raise NativeError(f"Unsupported Windows linker target for reproducible build: {target[:120]}")
+
+
 def build_native(source: str, output: Path, *, filename: str = "<native>",
                  compiler: str = None, module_root: Path = None, opt_level="2", intrinsic_checks=False,
                  link_c=(), compile_cwd: Path = None) -> Path:
@@ -4356,7 +4378,7 @@ def build_native(source: str, output: Path, *, filename: str = "<native>",
             thread_flags = ["-pthread"] if os.name != "nt" and c_source.startswith("#define RIVET_THREADS 1") else []
             net_flags = ["-lws2_32"] if os.name == "nt" and "#define RIVET_NET 1\n" in c_source else []
             math_flags = ["-lm"] if os.name != "nt" and ("#define RIVET_MATH 1\n" in c_source or linked_paths) else []
-            result = subprocess.run([cc, "-std=c11", *flags, *thread_flags, str(c_path), *linked_paths, "-o", str(binary), *net_flags, *math_flags],
+            result = subprocess.run([cc, "-std=c11", *flags, *thread_flags, str(c_path), *linked_paths, "-o", str(binary), *net_flags, *math_flags, *_reproducible_link_flags(cc)],
                                     capture_output=True, text=True, timeout=120, check=False,
                                     cwd=compile_cwd)
             if result.returncode != 0:
@@ -4392,7 +4414,7 @@ def build_library(source: str, output: Path, exports, *, filename: str = "<nativ
             binary = Path(temp) / ("library" + library_suffix())
             c_path.write_text(c_source, encoding="utf-8")
             math_flags = ["-lm"] if os.name != "nt" and "#define RIVET_MATH 1\n" in c_source else []
-            result = subprocess.run([cc, "-std=c11", *optimization, *flags, str(c_path), "-o", str(binary), *math_flags],
+            result = subprocess.run([cc, "-std=c11", *optimization, *flags, str(c_path), "-o", str(binary), *math_flags, *_reproducible_link_flags(cc)],
                                     capture_output=True, text=True, timeout=120, check=False)
             if result.returncode != 0:
                 raise NativeError("C library compiler failed:\n" + result.stderr[:4000])

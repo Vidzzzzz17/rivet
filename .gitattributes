@@ -1,2 +1,6 @@
 # Rivet source is UTF-8 text; keep its repository representation consistent.
 *.rvt text eol=lf
+
+# Preserve exact editor source bytes for the checksummed VSIX on every OS.
+editors/** text=auto eol=lf
+*.vsix -text

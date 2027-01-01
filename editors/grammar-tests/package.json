@@ -1,0 +1,12 @@
+{
+  "name": "rivet-grammar-tests",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test grammar.test.cjs"
+  },
+  "devDependencies": {
+    "vscode-textmate": "9.4.1",
+    "vscode-oniguruma": "2.0.1"
+  }
+}

@@ -1,0 +1,177 @@
+"""Exercise real native preview assets and the installed compiler's C ABI.
+
+Only temporary files, an ephemeral loopback listener and a local C compiler
+are used. No external network service, source-tree imports or global changes.
+"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import socket
+import sys
+
+from .accept_preview import require
+
+LIBRARY_SOURCE = """fn square(x:i64):i64
+    requires x>=0
+    return x*x
+end
+fn divide(a:i64,b:i64):i64
+    requires b!=0
+    return idiv(a,b)
+end
+fn in_range(x:i64,low:i64,high:i64):bool
+    requires low<=high
+    return low<=x and x<=high
+end
+fn narrow(x:i64):u8
+    return u8(x)
+end
+"""
+
+# Independent native host: compile against the shipping header, then load
+# the shipping binary and a new one built with the fresh wheel installation.
+HOST = r'''#include "rivet-checked.h"
+#include <stdio.h>
+#ifdef _WIN32
+#include <windows.h>
+#define LIB HMODULE
+#define OPEN(p) LoadLibraryA(p)
+#define SYM(l,n) GetProcAddress(l,n)
+#define CLOSE(l) FreeLibrary(l)
+#else
+#include <dlfcn.h>
+#define LIB void *
+#define OPEN(p) dlopen(p,RTLD_NOW|RTLD_LOCAL)
+#define SYM(l,n) dlsym(l,n)
+#define CLOSE(l) dlclose(l)
+#endif
+typedef int32_t (*square_type)(int64_t,int64_t*);
+typedef int32_t (*divide_type)(int64_t,int64_t,int64_t*);
+typedef int32_t (*range_type)(int64_t,int64_t,int64_t,uint8_t*);
+typedef int32_t (*narrow_type)(int64_t,uint8_t*);
+int main(int argc,char **argv) {
+    if(argc!=2)return 10;
+    LIB lib=OPEN(argv[1]); if(!lib)return 11;
+    square_type square=(square_type)SYM(lib,"rivet_square");
+    divide_type divide=(divide_type)SYM(lib,"rivet_divide");
+    range_type range=(range_type)SYM(lib,"rivet_in_range");
+    narrow_type narrow=(narrow_type)SYM(lib,"rivet_narrow");
+    if(!square||!divide||!range||!narrow)return 12;
+    int64_t out=17;
+    /* Windows RPC headers define small as a macro. */
+    uint8_t rv_result_byte=99;
+    if(square(12,&out)!=RIVET_ABI_OK||out!=144)return 13;
+    if(square(-1,&out)!=RIVET_ABI_TRAP||out!=144)return 14;
+    if(square(INT64_MAX,&out)!=RIVET_ABI_TRAP||out!=144)return 15;
+    if(divide(84,0,&out)!=RIVET_ABI_TRAP||out!=144)return 16;
+    if(divide(84,2,&out)!=RIVET_ABI_OK||out!=42)return 17;
+    if(square(1,NULL)!=RIVET_ABI_INVALID)return 18;
+    if(range(5,0,10,&rv_result_byte)!=RIVET_ABI_OK||rv_result_byte!=1)return 19;
+    if(range(5,10,0,&rv_result_byte)!=RIVET_ABI_TRAP||rv_result_byte!=1)return 20;
+    if(narrow(256,&rv_result_byte)!=RIVET_ABI_TRAP||rv_result_byte!=1)return 21;
+    if(narrow(255,&rv_result_byte)!=RIVET_ABI_OK||rv_result_byte!=255)return 22;
+    if(square(8,&out)!=RIVET_ABI_OK||out!=64)return 23;
+    CLOSE(lib); puts("native C host passed"); return 0;
+}
+'''
+
+
+def accept_files(root, asset, run):
+    data=bytes(range(256)) * 8193  # multiple 64 KiB chunks, embedded NUL/high bytes
+    source=root/"source.bin"
+    source.write_bytes(data)
+    for name, expected, rejected, missing in (
+        ("copy-cli", ["0"], 8, 5),
+        ("recoverable-file", [str(len(data))], 4, 3),
+        ("stream-copy", [str(len(data))], 1, 1),
+    ):
+        target=root/(name+".bin")
+        run(asset(name),source,target,expected=expected)
+        require(target.read_bytes()==data,f"{name} did not copy byte-for-byte")
+        # Creation is exclusive. Even after a rejected call the old file
+        # must still contain every byte and the missing destination not exist.
+        run(asset(name),source,target,code=rejected)
+        require(target.read_bytes()==data,f"{name} damaged existing output")
+        absent=root/(name+"-absent.bin")
+        run(asset(name),root/"missing.bin",absent,code=missing)
+        require(not absent.exists(),f"{name} created output for missing input")
+    require(source.read_bytes()==data,"Input was modified")
+    return len(data)
+
+
+def accept_abi(root, package, suffix, run, rivet, cc):
+    library_suffix=".dll" if os.name=="nt" else ".dylib" if sys.platform=="darwin" else ".so"
+    shipped=package/("rivet-checked"+library_suffix)
+    library=root/("shipped"+library_suffix)
+    shutil.copyfile(shipped,library)
+    header=package/"rivet-checked.h"
+    shutil.copyfile(header, root/"rivet-checked.h")
+    source=root/"checked.rvt"
+    source.write_text(LIBRARY_SOURCE,encoding="utf-8")
+    exports=[item for name in ("square","divide","in_range","narrow") for item in ("--export",name)]
+    # Read header text using universal line endings, as subprocess does.
+    require(run(rivet,"abi-header",source,*exports)==header.read_text(encoding="utf-8"),
+            "Installed compiler ABI header differs from packaged header")
+    new_library=root/("installed"+library_suffix)
+    compiler=shutil.which(cc) if cc else next((path for name in ("clang","gcc","cc") if (path:=shutil.which(name))),None)
+    require(compiler, "C compiler required for native release acceptance")
+    cmd=[rivet,"build-lib",source,*exports,"-o",new_library,"--cc",compiler]
+    run(*cmd)
+    original=hashlib.sha256(new_library.read_bytes()).digest()
+    run(*cmd,code=1,contains="Output already exists")
+    require(hashlib.sha256(new_library.read_bytes()).digest()==original,"Rejected library build changed binary")
+    host=root/"host.c"
+    host.write_text(HOST,encoding="utf-8")
+    executable=root/("abi-host"+suffix)
+    flags=["-ldl"] if sys.platform.startswith("linux") else []
+    run(compiler,"-std=c11","-O2",host,"-o",executable,*flags)
+    for item in (library,new_library):
+        # Relative ASCII path from the isolated working directory; do not
+        # search the global library path or original checkout.
+        local=(".\\" if os.name=="nt" else "./")+item.name
+        run(executable,local,expected=["native C host passed"])
+
+
+def accept_loopback(asset,run):
+    request=b"Rivet native loopback"
+    response=b"Rivet loopback verified"
+    def serve(listener):
+        with listener.accept()[0] as peer:
+            peer.settimeout(10)
+            received=bytearray()
+            while True:
+                data=peer.recv(1024)
+                if not data:
+                    break
+                received.extend(data)
+                require(len(received)<=len(request),"Unexpected TCP request size")
+            require(received==request,"Native client request differs")
+            # Split response to check that clients handle multiple reads.
+            peer.sendall(response[:7])
+            peer.sendall(response[7:])
+    for name in ("tcp-client","tcp-stream"):
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1",0))
+            listener.listen(1)
+            listener.settimeout(10)
+            port=listener.getsockname()[1]
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                server=pool.submit(serve,listener)
+                run(asset(name),"127.0.0.1",port,request.decode("ascii"),expected=[response.decode("ascii")])
+                server.result(timeout=12)
+
+
+def accept_systems(root, package, suffix, run, rivet, cc):
+    def asset(name):
+        return package/("rivet-"+name+suffix)
+    copied=accept_files(root,asset,run)
+    accept_abi(root,package,suffix,run,rivet,cc)
+    accept_loopback(asset,run)
+    run(asset("foreign-scalar"),expected=["42","5","true","7"])
+    run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
+    print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
+          "shipping and freshly installed compiler C ABI, both loopback clients, two foreign adapters.")
