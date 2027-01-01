@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a52 (development preview)
+## 1.2.0a53 (development preview)
+
+- Checked indexed removal from native vectors: `remove_at(&mut vector, index)` preserves order by relocating the suffix; `swap_remove(&mut vector, index)` relocates the last element in constant time. Both return the selected unique owner or copyable value, bounds-check before extraction, retain capacity and leave a fully initialized contiguous vector. Nested owners, owned enums, scalar/generic/projected vectors, borrow/contract/effect guards, heap/UBSan and a 240-operation independent list oracle.
+
+## 1.2.0a52
 
 - Scoped temporary partial ownership across native for/while loops: outer-record member extraction is allowed when every backedge, break, continue and while-condition exit preserves the conservative entry state. Nested loops, branch restoration, existing missing paths and recursive destruction tested; whole outer-owner moves and loop-carried ownership state changes remain rejected.
 

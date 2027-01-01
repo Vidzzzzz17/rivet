@@ -45,7 +45,7 @@ For prebuilt packages, follow the [release guide](docs/RELEASE-ALPHA30.md) and v
 | Design | Explore |
 | :--- | :--- |
 | **Types** — checked numerics, records, enums, generics and module-linked static traits | [Types](docs/native-types.md) · [Traits](docs/native-traits.md) |
-| **Ownership** — moves, zero-copy slices, checked nested partial record moves, balanced loop extraction and explicit borrowed return origins | [Borrows](docs/native-borrows.md) · [Views](docs/native-views.md) · [Range borrows](docs/native-range-borrows.md) · [Partial members](docs/native-partial-members.md) · [Nested paths](docs/native-nested-partial.md) |
+| **Ownership** — moves, zero-copy slices, checked nested partial record moves, balanced loop extraction, indexed vector removal and explicit borrowed return origins | [Borrows](docs/native-borrows.md) · [Views](docs/native-views.md) · [Range borrows](docs/native-range-borrows.md) · [Partial members](docs/native-partial-members.md) · [Nested paths](docs/native-nested-partial.md) |
 | **Contracts** — runtime pre/postconditions and scoped proof checking | [Proof certificates](docs/proof-certificates.md) |
 | **Systems** — native files, scoped TCP, UDP datagrams, checked math, bounded parallel mapping, explicit host resolution and trusted C adapters | [I/O](docs/native-io.md) · [C ABI](docs/native-abi.md) · [Slice exports](docs/native-abi-spans.md) · [C imports](docs/native-foreign.md) · [Numeric spans](docs/native-foreign-spans.md) · [Parallel map](docs/native-parallel-map.md) · [DNS](docs/native-resolver.md) · [UDP](docs/native-udp.md) |
 | **Toolchain** — interpreter, VM, native compiler, formatter and locked projects | [Native compiler](docs/native.md) · [Projects](docs/native-projects.md) |
