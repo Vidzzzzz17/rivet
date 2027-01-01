@@ -179,8 +179,6 @@ class _Specializer:
                 self.fail(node,"Native generic enums require 1..64 distinct variants")
             for payload in node.payload_annotations:
                 if payload is not None:
-                    if payload=="bytes" or payload.startswith("Vec["):
-                        self.fail(node,"Owned heap buffers cannot be generic enum payloads")
                     self.validate_type(node,payload,params)
 
     def instance(self, node, name, args, visible_templates):

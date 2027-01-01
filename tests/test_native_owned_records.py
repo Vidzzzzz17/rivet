@@ -32,8 +32,6 @@ class OwnedRecordChecks(unittest.TestCase):
             RECORD+INIT+'let other=take_field(packet,"body")\n',
             RECORD+INIT+'let other=take_field(move(packet),"body")\nsay packet.id\n',
             RECORD+INIT+'take_field(move(packet),"body")\n',
-            RECORD+INIT+'let v:Vec[Packet]=vec()\n',
-            RECORD+'enum Bad\nSome(Packet)\nend\n',
             RECORD+'fn f(p:&Packet):i64\np.id=1\nreturn 0\nend\n',
             RECORD+'fn f(p:&Packet):i64\np.body[0]=u8(1)\nreturn 0\nend\n',
             RECORD+'fn f(p:&mut Packet):bytes=take_field(move(p),"body")\n',

@@ -25,7 +25,7 @@ compiler. Rivet never downloads or silently installs one.
 - Explicit native generic functions (1–4 named type parameters), specialized ahead of time and rechecked with concrete types. No runtime dispatch. See [native generics](native-generics.md).
 
 - [Move-only records with owned fields](native-owned-records.md), explicit transfers and recursive cleanup.
-- Named enums with optional single copyable payload and lexical pattern binding and exhaustive `match` with same-type equality, lexical branch ownership and imported enums. Recoverable `copy_file_new` returns a typed `FileStatus`, and `exit_status` returns a checked native exit code. See [native enums and Windows CLI](native-enums.md).
+- Named enums with optional single copyable or owned payload and lexical pattern binding and exhaustive `match` with same-type equality, lexical branch ownership and imported enums. Recoverable `copy_file_new` returns a typed `FileStatus`, and `exit_status` returns a checked native exit code. See [native enums and Windows CLI](native-enums.md).
 
 - Scalars: `i64`, `i16`, `i32`, `u8`, `u16`, `u32`, `bool`. Explicit parameter, return and local type
   annotations plus inferred locals. Unannotated functions retain i64 parameters
@@ -111,7 +111,7 @@ binary-safe piping or redirection supported by your shell. Typed syntax and
 record fields are native-only; the VM rejects those annotations rather than
 silently ignoring them. See [native type semantics](native-types.md).
 
-Strings, floats, `/` (the VM returns a float), arbitrary heap allocation, persistent references,
+Native floating-point values, `/` (the VM returns a float), arbitrary heap allocation beyond supported owned types, persistent references,
 general lifetime inference and persistent/conditional relocation, arbitrary pointers, record methods/invariants, arrays of records,
 dynamic imports, exceptions, closures, recursive generic specialization, default/rest parameters and the
 dynamic standard library are not available natively. The normal VM and

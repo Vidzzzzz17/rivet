@@ -1,4 +1,4 @@
-# Native owned vectors (alpha 21)
+# Native owned vectors (alpha 23)
 
 Rivet now supports growable, homogeneous `Vec[T]` values in native programs.
 They compile into actual heap allocations with contiguous storage; there is no
@@ -71,7 +71,7 @@ drop the entire tree. Copyable vectors keep their original fast paths.
 Indexed reads/writes, slices and bulk copies/fills of owned elements
 are intentionally rejected until projection-aware borrowing is implemented.
 To edit a child, pop it, mutate it locally, then move it back.
-Alpha 22 permits [owned record fields](native-owned-records.md), including vectors as fields. Vectors of owned records, owned enum payloads, escaping borrows, raw pointers, shared ownership, or recursive nominal layouts are not supported yet. The runtime enforces a 16 MiB allocation limit per vector; logical
+Alpha 22 permits [owned record fields](native-owned-records.md), including vectors as fields. Alpha 23 supports vectors of owned records and owned enums, including nested vectors, with concrete typed destruction. Escaping borrows, raw pointers, shared ownership and recursive nominal layouts are not supported yet. The runtime enforces a 16 MiB allocation limit per vector; logical
 length and capacity count elements, not bytes. Growth doubles capacity up to
 the limit, avoiding a reallocation on every append. `clear` retains the
 allocation. Allocation failure and out-of-bounds accesses trap.

@@ -13,7 +13,7 @@ the original dynamic language. Native type annotations are accepted by
 | `u8` | unsigned 8-bit integer | C uint8_t |
 | `i16`, `i32`, `u16`, `u32` | checked fixed-width integers | corresponding stdint C types |
 | `str` | immutable static UTF-8 string | private static descriptor |
-| Enum name | named tag, optional copyable payload | C enum or tagged union |
+| Enum name | named tag, optional copyable or owned payload | C enum or tagged union |
 | `bool` | true or false | C bool |
 | `[T; N]` | fixed length value array, scalar T, 1 <= N <= 1024 | C struct containing an array |
 | Record name | named fields with prior-defined value types | C struct |
@@ -76,5 +76,5 @@ Runtime checks are never erased on the strength of advisory VM proof reports.
 There is not yet a proof-certificate checker or formal semantics verified
 against machine instructions.
 
-Binary stream intrinsics operate on stdin/stdout; native OS intrinsics read command arguments and bounded binary files or exclusively create a new file. No network, process, raw pointer or FFI API is available in the native subset yet. See [native OS capabilities](native-os.md). Errors abort. The compiler emits
+Binary stream intrinsics operate on stdin/stdout; native OS intrinsics read command arguments and bounded binary files or exclusively create a new file. Bounded IPv4 client exchange exists; general network sockets, process APIs, raw pointers and arbitrary FFI imports do not. See [native OS capabilities](native-os.md). Errors abort. The compiler emits
 C11 and relies on GCC/Clang and the platform runtime.

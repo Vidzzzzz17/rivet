@@ -1,8 +1,7 @@
 # Native enums and recoverable errors (alpha 10)
 
-Native enums are named, copyable types with 1–64 distinct variants. Variants may be payload-free or carry one explicitly typed copyable value.
-They can be stored in record fields, passed to and returned from functions,
-borrowed, assigned and compared for equality with the same enum type. Payload-free enum equality is supported; payload-bearing enums use pattern matching, not structural equality. They
+Native enums are named types with 1–64 distinct variants. Variants may be payload-free or carry one explicitly typed value. Enums with only copyable payloads have copyable value semantics; Alpha 23 adds move-only enums with owned payloads.
+Both can be stored in record fields, passed to and returned from functions, and borrowed. Copyable enums may be assigned; owned enums require explicit transfer. Payload-free enum equality is supported; payload-bearing enums use pattern matching, not structural equality. They
 cannot be cast to integers or constructed from arbitrary numbers.
 
 ```rivet
@@ -32,8 +31,7 @@ enclosing loop. Enums and records must precede functions and executable
 statements. Enums can be imported through existing native module syntax.
 
 This is a native-only feature: the legacy VM and interpreter do not implement
-enums or match. Generic sum data type declarations, recursive layouts, owned
-heap payloads, persistent references and nested destructuring remain future work. Exhaustiveness is a static compiler check, not
+enums or match. Recursive layouts, persistent references and nested pattern destructuring remain future work. Generic enum declarations and owned payloads are now supported. Exhaustiveness is a static compiler check, not
 a formal proof of the generated C or machine code.
 
 ## Value-carrying variants
@@ -62,13 +60,42 @@ A payload constructor requires exactly the declared type. A payload arm
 binds its copyable value to a fresh lexical name, or uses `_` to discard it.
 The emitter checks the tag before accessing the active union member.
 Previously declared value records, enums, scalar arrays and static strings
-can be payloads. Heap buffers and references cannot be payloads yet; recursive
-layouts are forbidden and values are bounded conservatively to 16 KiB.
+can be payloads. References cannot be payloads; recursive layouts are forbidden and values are bounded conservatively to 16 KiB.
 A matching arm is required for every variant, regardless of whether its
 payload is used. Payload values can be returned, copied in records,
 imported and passed to generic functions. Multiple or nested patterns,
-arbitrary guards, generic data type declarations and structural comparison
+arbitrary guards and structural comparison
 are not implemented.
+
+## Move-only enum payloads (Alpha 23)
+
+An enum is move-only if any variant owns bytes, vectors, or another
+owned nominal value. This applies even when its active variant has no payload.
+Construct owned variants with an explicit move, then use a consuming match:
+
+```rivet
+enum Outcome[T]
+    Ok(T)
+    Empty
+end
+let text=bytes_from("hello")
+let item=Outcome[bytes].Ok(move(text))
+match move(item)
+    case Outcome[bytes].Ok(body)
+        say_utf8(&body)
+    case Outcome[bytes].Empty
+        say 0
+end
+```
+
+The original enum becomes moved. An owned pattern binding takes the active
+payload into its own lexical scope; a wildcard drops the undisclosed payload.
+The match owns its temporary through every arm, including early return,
+break and continue. Variant-aware destruction only touches the active union
+member. Owned enums can be stored in owned records and native vectors.
+Copyable enums retain their old value-matching semantics. References to owned
+payloads, partial moves, recursive layouts and unchecked pattern matching are
+not supported. See [owned_enums.rvt](../examples/systems/owned_enums.rvt).
 
 ## Recoverable file copy
 
