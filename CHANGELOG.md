@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a53 (development preview)
+## 1.2.0a54 (development preview)
+
+- Checked indexed insertion with `insert_at(&mut vector, index, item)`: supports empty, front, middle and end positions; evaluates arguments once under an exclusive loan, checks bounds before evaluating the item, reserves storage before shifting initialized values, then updates length after installing the item. Preserves order with copyable and uniquely owned elements, including nested owners and projected generic vectors. Mixed 300-operation list oracle, heap/UBSan and effect guards.
+
+## 1.2.0a53
 
 - Checked indexed removal from native vectors: `remove_at(&mut vector, index)` preserves order by relocating the suffix; `swap_remove(&mut vector, index)` relocates the last element in constant time. Both return the selected unique owner or copyable value, bounds-check before extraction, retain capacity and leave a fully initialized contiguous vector. Nested owners, owned enums, scalar/generic/projected vectors, borrow/contract/effect guards, heap/UBSan and a 240-operation independent list oracle.
 

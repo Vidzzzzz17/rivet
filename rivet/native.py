@@ -329,6 +329,19 @@ static size_t rv_vector_push_slot(rv_buffer *v, size_t width, int l) {
     rv_vector_reserve(v, v->len + 1, width, l);
     return (size_t)v->len++;
 }
+/* Validate before evaluating the inserted value.  Open a slot only after
+   all arguments have been evaluated; reserve may relocate the allocation. */
+static size_t rv_vector_insert_index(int64_t index, int64_t length, int l) {
+    if (index < 0 || index > length) rv_fail("vector insertion index out of bounds", l);
+    return (size_t)index;
+}
+static void rv_vector_open_gap(rv_buffer *v, size_t index, size_t width, int l) {
+    rv_vector_reserve(v, v->len + 1, width, l);
+    size_t tail = (size_t)v->len - index;
+    if (tail)
+        memmove(v->data + (index + 1) * width, v->data + index * width,
+                tail * width);
+}
 static size_t rv_vector_pop_slot(rv_buffer *v, int l) {
     if (v->len == 0) rv_fail("pop from empty vector", l);
     return (size_t)--v->len;
@@ -1882,7 +1895,7 @@ _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_
 _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
                       "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "Vec", "Slice"}
 
 
@@ -3120,7 +3133,7 @@ class _Emitter:
             return self.socket_handle_operation(e,name)
         if name in _HANDLE_INTRINSICS:
             return self.file_handle_operation(e,name)
-        if name in ("push", "pop", "remove_at", "swap_remove", "reserve", "capacity", "clear"):
+        if name in ("push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
 
@@ -3283,7 +3296,7 @@ class _Emitter:
         writes = name != "capacity"
         if self.contract and writes:
             self.err(e, "Vector mutation is not allowed in native contracts")
-        arity = 2 if name in ("push", "reserve", "remove_at", "swap_remove") else 1
+        arity = 3 if name == "insert_at" else 2 if name in ("push", "reserve", "remove_at", "swap_remove") else 1
         if len(e.args) != arity or not isinstance(e.args[0], a.BorrowExpr):
             self.err(e, f"{name} expects an explicit vector borrow and {arity-1} additional arguments")
         target = e.args[0]
@@ -3306,6 +3319,19 @@ class _Emitter:
                     return self.temp("int", f"{self.vector_helper(typ)}_clear({ptr})")
                 depth = _owner_depth(typ)
                 return self.temp("int", f"rv_clear_nested({ptr}, {depth})" if depth else f"rv_vector_clear({ptr})")
+            if name == "insert_at":
+                index = self.need(e.args[1], self.expr(e.args[1]), "int")
+                checked = self.fresh()
+                self.emit(f"size_t {checked} = rv_vector_insert_index({index}, ({ptr})->len, {line});")
+                # Evaluate the item exactly once, keeping the target loan
+                # alive; no descriptor pointer survives the reserve.
+                arg = e.args[2]
+                value = self.need(arg, self.take(arg) if _owned(elem) else self.expr(arg), elem)
+                self.emit(f"rv_vector_open_gap({ptr}, {checked}, sizeof({ctype}), {line});")
+                transferred = self.transfer(elem, value, line) if _owned(elem) else value
+                self.emit(f"(({ctype} *)({ptr})->data)[{checked}] = {transferred};")
+                self.emit(f"++(({ptr})->len);")
+                return self.temp("int", f"({ptr})->len")
             if name in ("remove_at", "swap_remove"):
                 if _owned(elem) != want_owner:
                     self.err(e, "Owned vector removal requires a let binding or owned return")

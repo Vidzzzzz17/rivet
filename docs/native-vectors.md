@@ -129,3 +129,25 @@ These are native operations, not managed list aliases. Mutation is forbidden
 in contracts, pure workers and restricted library exports. Outstanding
 conflicting borrows are rejected. Arbitrary indexed ownership holes or
 escaping references remain outside this feature.
+
+## Alpha 54: checked indexed insertion
+
+Use `insert_at(&mut items, index, item)` to insert before an existing position,
+or at length to append. Returns the new length. The index must be an i64 in
+the inclusive range 0..length; it is checked before evaluating the item.
+The exclusive loan remains active across both arguments. For owned elements,
+pass `move(local_owner)`; no implicit copies are made.
+
+The runtime reserves capacity before relocating the initialized suffix
+with overlap-safe movement. It installs the item before incrementing length.
+Front and middle insertion move the trailing elements (O(n)); end insertion
+is amortized O(1) with geometric reserve. No arbitrary holes or escaped
+references are exposed. Bounds and allocation failures trap, as for push.
+
+```rivet
+let items:Vec[i64]=vec()
+insert_at(&mut items,0,10)
+insert_at(&mut items,1,30)
+insert_at(&mut items,1,20)
+say items[1]  # 20
+```
