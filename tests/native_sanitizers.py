@@ -22,6 +22,7 @@ def main():
             return subprocess.run([str(executable), *args], input=data, cwd=cwd, capture_output=True, timeout=10)
 
         cases = [
+            ("generic_bounds", b"", b"42\n5\ntrue\n7\n9\n"),
             ("explicit_lifetimes", b"", b"20\n42\n42\n2\n"),
             ("borrowed_returns", b"", b"3\n20\n42\n42\n30\n"),
             ("math", b"", b"5\n9\n-3\n-3\n10\n-8\n10\n0\ntrue\n"),
@@ -176,7 +177,7 @@ say_utf8(&response)
             with subprocess.Popen([str(executable)], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
                 try:
                     try:
-                        reply = exchange(port, proc, payload)
+                        reply = exchange(port, proc, payload, oversized=status=="TooLarge")
                     except (ConnectionResetError, BrokenPipeError):
                         if status == "Ok": raise
                         reply = b""
