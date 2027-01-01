@@ -1,0 +1,6 @@
+import "api.rvt" as api
+import "data.rvt" as data
+
+impl api.Measure for data.Meter
+    measure = data.read
+end

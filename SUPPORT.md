@@ -1,9 +1,11 @@
 # Support
 
-- First check [the documentation index](docs/README.md), [public issues](https://github.com/Vidzzzzz17/rivet/issues), and [known limitations](docs/release-readiness.md).
-- Bugs: submit a minimal reproducible program, exact compiler version and platform, invocation, expected and actual output.
-- Feature requests: describe the concrete use case and compatibility/performance trade-offs.
-- Security: use the private route in [SECURITY.md](SECURITY.md), never public exploit details.
-- Do not upload private source, credentials, or sensitive logs; use a reduced synthetic reproduction.
+Start with the [documentation](docs/README.md) and [known limitations](docs/release-readiness.md).
 
-Rivet is maintained on a best-effort basis while in alpha. It has no guaranteed support response time or production warranty.
+- **Bug:** give the exact version, platform, command, expected result and smallest program that reproduces it.
+- **Feature:** describe the use case and relevant trade-offs.
+- **Security:** follow the [private reporting policy](SECURITY.md), not a public issue.
+
+[Browse or open an issue →](https://github.com/Vidzzzzz17/rivet/issues)
+
+Don't include sensitive source, credentials or private logs. Alpha support is best effort.

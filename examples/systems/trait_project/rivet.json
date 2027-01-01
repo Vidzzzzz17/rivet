@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "name": "trait-project",
+  "version": "0.1.0",
+  "entry": "main.rvt",
+  "sources": ["main.rvt", "api.rvt", "data.rvt", "implementation.rvt"],
+  "output": "build/trait-project"
+}

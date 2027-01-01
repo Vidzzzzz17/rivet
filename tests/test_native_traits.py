@@ -109,12 +109,11 @@ class TraitChecks(unittest.TestCase):
         with self.assertRaises(RivetError):
             emit_c(src)
 
-    def test_traits_single_translation_unit_diagnostic(self):
+    def test_imported_trait_declaration_is_linked(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             (root/"trait.rvt").write_text(TRAIT,encoding="utf-8")
-            with self.assertRaisesRegex(RivetError,"single source file"):
-                emit_c('import "trait.rvt" as t\n',filename=str(root/"main.rvt"),module_root=root)
+            emit_c('import "trait.rvt" as t\n',filename=str(root/"main.rvt"),module_root=root)
 
     def test_trait_symbol_and_formatting(self):
         source=TRAIT+RECORD+FUNC+IMPL

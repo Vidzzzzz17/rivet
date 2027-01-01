@@ -1,31 +1,29 @@
-# Rivet documentation
+# Rivet reference
 
-This is the canonical codebase's reference index. Rivet is an experimental compiler; the managed interpreter/VM and native systems subset differ.
+The native compiler and managed runtime support distinct language subsets. Begin with the guide for the toolchain you intend to use.
 
-## Get started and language
-- [Native compiler and verification](native.md)
-- [Native static types](native-types.md)
-- [Generic functions](native-generics.md) and [generic data types](native-data-generics.md)
-- [Enums and exhaustive matching](native-enums.md)
-- [Native numerics](native-numerics.md)
-- [Runnable examples](../examples/)
+## Start here
 
-## Memory and I/O
-- [Borrow rules](native-borrows.md), [heap buffers](native-heap.md), [slices and returned views](native-views.md)
-- [UTF-8 strings](native-strings.md), [vectors](native-vectors.md), [bulk vector operations](native-bulk.md)
-- [Owned records](native-owned-records.md)
-- [Runtime and packaging](native-runtime.md), [OS operations](native-os.md), [TCP and file I/O](native-io.md)
+[Installation and toolchain](toolchain.md) · [Native compiler](native.md) · [Examples](../examples/) · [Repository architecture](repository.md)
 
-## Compiler, project and editor tooling
-- [Native ABI and optimizer levels](native-abi.md), [trusted C imports](native-foreign.md)
-- [Modules](native-modules.md), [locked projects](native-projects.md)
-- [Basic language server](language-server.md)
-- [Proof certificates and scope](proof-certificates.md)
+## Language
 
-## Reliability and release
-- [Managed reliability](managed-reliability.md), [VM unwinding](vm-unwinding.md)
-- [Roadmap](roadmap.md), [completion plan](completion-plan.md), [release readiness](release-readiness.md)
-- [Repository guide](repository.md), [security policy](../SECURITY.md)
-- [Website source and rebuild](../website/README.md)
+| Topic | Reference |
+| :--- | :--- |
+| Types and data | [Static types](native-types.md) · [Enums](native-enums.md) · [Owned records](native-owned-records.md) |
+| Abstraction | [Generic functions](native-generics.md) · [Generic data](native-data-generics.md) · [Traits](native-traits.md) |
+| Arithmetic | [Native numerics](native-numerics.md) |
+| Memory | [Borrowing](native-borrows.md) · [Heap buffers](native-heap.md) · [Slice views](native-views.md) |
+| Collections | [UTF-8](native-strings.md) · [Vectors](native-vectors.md) · [Bulk operations](native-bulk.md) |
+| Runtime | [OS](native-os.md) · [I/O and TCP](native-io.md) · [Packaging and benchmarks](native-runtime.md) |
+| Interop | [ABI and optimization](native-abi.md) · [C imports](native-foreign.md) |
 
-- [Static native traits and implementations](native-traits.md)
+## Tools and reliability
+
+- [Modules](native-modules.md) · [Locked projects](native-projects.md) · [Language server](language-server.md)
+- [Managed reliability](managed-reliability.md) · [VM unwinding](vm-unwinding.md) · [Proof certificates](proof-certificates.md)
+- [Security model](security-model.md) · [Security reporting](../SECURITY.md)
+
+## Project status
+
+[Roadmap](roadmap.md) · [Completion plan](completion-plan.md) · [Release readiness](release-readiness.md) · [Alpha 30 packages](RELEASE-ALPHA30.md) · [Change log](../CHANGELOG.md) · [Website](../website/README.md)
