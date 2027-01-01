@@ -256,6 +256,29 @@ class FnStmt(Stmt):
 
 
 @dataclass
+class TraitMethod(Node):
+    name: str
+    params: List[Param]
+    return_type: str
+    span: SourceSpan
+
+
+@dataclass
+class TraitStmt(Stmt):
+    name: str
+    methods: List[TraitMethod]
+    span: SourceSpan
+
+
+@dataclass
+class ImplStmt(Stmt):
+    trait: str
+    target: str
+    bindings: List[Tuple[str, str]]
+    span: SourceSpan
+
+
+@dataclass
 class EnumStmt(Stmt):
     name: str
     variants: List[str]

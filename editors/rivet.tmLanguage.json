@@ -47,7 +47,7 @@
       "patterns": [
         {
           "name": "keyword.control.rivet",
-          "match": "\\b(let|say|extern|fn|struct|field|mut|return|end|if|elif|else|while|for|in|break|continue|try|catch|finally|throw|import|from|as|and|or|not)\\b"
+          "match": "\\b(let|say|extern|fn|trait|impl|struct|field|mut|return|end|if|elif|else|while|for|in|break|continue|try|catch|finally|throw|import|from|as|and|or|not)\\b"
         }
       ]
     },
@@ -57,7 +57,7 @@
       ]
     },
     "native-types": {
-      "patterns": [{ "name": "storage.type.rivet", "match": "\\b(i64|i16|i32|u8|u16|u32|f64|bool|bytes|Signed|Unsigned|Integer|Number|Scalar)\\b" }]
+      "patterns": [{ "name": "storage.type.rivet", "match": "\\b(i64|i16|i32|u8|u16|u32|f64|bool|bytes|Signed|Unsigned|Integer|Number|Scalar|Self)\\b" }]
     },
     "numbers": {
       "patterns": [

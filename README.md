@@ -184,6 +184,13 @@ borrowed arguments remain loaned throughout the call but are released on
 return unless they are its declared source. The example prints 42 without
 copying elements. See [explicit lifetime rules](docs/native-views.md#alpha-29-explicit-returned-slice-origin).
 
+### User-defined static traits (Alpha 32)
+
+Declare typed interfaces, bind concrete implementations and constrain generic
+parameters with a trait. Static dispatch is lowered to an ordinary checked
+native function call, without virtual tables or runtime dispatch. See
+[native traits](docs/native-traits.md) for real examples and current limits.
+
 ### Native generic type families (Alpha 31)
 
 ```rivet

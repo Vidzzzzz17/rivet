@@ -45,6 +45,8 @@ class _Specializer:
         self.data_instances = {}
         self.data_instantiating = set()
         self.nodes = 0
+        self.traits = {}
+        self.impls = {}
         self.generic_names = {
             s.name for s in program.statements if isinstance(s, a.FnStmt) and s.type_params
         }
@@ -53,22 +55,99 @@ class _Specializer:
         self.user_names = {
             s.name for s in program.statements if isinstance(s, (a.FnStmt, a.EnumStmt, a.StructStmt))
         }
+        self.collect_traits()
 
     def fail(self, node, message):
         raise NativeGenericError(message, span=node.span,
                                  source=self.sources.get(node.span.filename),
                                  hint="See docs/native-generics.md.")
 
+    def collect_traits(self):
+        """Register signatures and exact ordinary-function implementations.
+
+        This is compile-time metadata only; ordinary native checking is still
+        applied to every implementation body and every resolved call.
+        """
+        concrete = self.types | {s.name for s in self.program.statements
+            if isinstance(s, (a.StructStmt, a.EnumStmt)) and not s.type_params}
+        functions = {s.name:s for s in self.program.statements if isinstance(s,a.FnStmt)}
+        scalars = TYPE_BOUNDS["Scalar"]
+        for stmt in self.program.statements:
+            if not isinstance(stmt, a.TraitStmt):
+                continue
+            if (stmt.name in self.traits or stmt.name in self.reserved or stmt.name in
+                    self.user_names or stmt.name in TYPE_BOUNDS or stmt.name == "Self"):
+                self.fail(stmt, f"Duplicate or reserved trait name {stmt.name!r}")
+            if len(self.traits)>=32 or not 1<=len(stmt.methods)<=8:
+                self.fail(stmt,"Native traits require 1..8 methods and at most 32 traits")
+            methods = {}
+            for method in stmt.methods:
+                if method.name in methods:
+                    self.fail(method, f"Duplicate trait method {method.name!r}")
+                names = [p.name for p in method.params]
+                types = [p.type_annotation for p in method.params]
+                if len(set(names)) != len(names):
+                    self.fail(method,"Duplicate trait parameter")
+                receivers = {"Self", "&Self", "&mut Self"}
+                if (not 1<=len(types)<=16 or not any(t in receivers for t in types)
+                        or any(t not in scalars | receivers for t in types)
+                        or method.return_type not in scalars | {"Self"}):
+                    self.fail(method, "Trait signatures require a Self parameter, scalar/Self types and a value return")
+                methods[method.name] = method
+            self.traits[stmt.name] = methods
+        for stmt in self.program.statements:
+            if not isinstance(stmt, a.ImplStmt):
+                continue
+            key=(stmt.trait,stmt.target)
+            if stmt.trait not in self.traits:
+                self.fail(stmt,f"Unknown native trait {stmt.trait!r}")
+            if stmt.target not in concrete or stmt.target == "Self":
+                self.fail(stmt,"Trait implementations require a concrete named native type")
+            if key in self.impls or len(self.impls)>=128:
+                self.fail(stmt,"Duplicate trait implementation or 128-implementation limit")
+            methods=self.traits[stmt.trait]
+            bindings=dict(stmt.bindings)
+            if len(bindings)!=len(stmt.bindings) or set(bindings)!=set(methods):
+                self.fail(stmt,"Trait implementation must bind every method exactly once")
+            for name, function in bindings.items():
+                method = methods[name]
+                fn = functions.get(function)
+                def concrete_type(value):
+                    return {"Self":stmt.target,"&Self":"&"+stmt.target,
+                            "&mut Self":"&mut "+stmt.target}.get(value,value)
+                if (fn is None or fn.type_params or fn.foreign_symbol or fn.return_from
+                        or any(p.default is not None or p.is_rest for p in fn.params)
+                        or [p.type_annotation for p in fn.params] !=
+                           [concrete_type(p.type_annotation) for p in method.params]
+                        or fn.return_type != concrete_type(method.return_type)):
+                    self.fail(stmt, f"Trait method {name!r} implementation {function!r} has an incompatible signature")
+            self.impls[key] = bindings
+
+    def satisfies_bound(self, bound, actual):
+        return (actual in TYPE_BOUNDS[bound] if bound in TYPE_BOUNDS
+                else (bound, actual) in self.impls)
+
+    def dispatch_trait(self, node, trait, method, args, substitutions, rewrite):
+        if method not in self.traits[trait]:
+            self.fail(node, f"Unknown trait method {trait}.{method}")
+        if len(args)!=1:
+            self.fail(node,"Static trait dispatch requires exactly one concrete type argument")
+        actual=self.type_argument(args[0], substitutions)
+        bindings=self.impls.get((trait,actual))
+        if bindings is None:
+            self.fail(node, f"Type {actual!r} does not satisfy trait {trait}")
+        return replace(node,callee=a.IdentExpr(bindings[method],node.callee.span),args=rewrite(node.args))
+
     def validate_bounds(self, template):
         for param, bound in template.type_bounds:
-            if param not in template.type_params or bound not in TYPE_BOUNDS:
-                self.fail(template, f"Unknown native generic bound {bound!r}; expected Signed, Unsigned, Integer, Number or Scalar")
+            if param not in template.type_params or bound not in TYPE_BOUNDS and bound not in self.traits:
+                self.fail(template, f"Unknown native generic bound {bound!r}; expected a declared trait or Signed, Unsigned, Integer, Number, Scalar")
 
     def check_bounds(self, node, template, args):
         substitutions = dict(zip(template.type_params, args))
         for param, bound in template.type_bounds:
             actual = substitutions[param]
-            if actual not in TYPE_BOUNDS[bound]:
+            if not self.satisfies_bound(bound,actual):
                 self.fail(node, f"Type {actual!r} does not satisfy bound {param}: {bound} in {template.name}")
 
     def validate_type(self, node, typ, params, *, allow_ref=False):
@@ -103,7 +182,7 @@ class _Specializer:
                 self.fail(node,f"{name} expects {len(template.type_params)} type arguments")
             for param, bound in template.type_bounds:
                 actual = args[template.type_params.index(param)]
-                if actual not in params and actual not in TYPE_BOUNDS[bound]:
+                if actual not in params and not self.satisfies_bound(bound,actual):
                     self.fail(node, f"Type {actual!r} does not satisfy bound {param}: {bound} in {template.name}")
             for arg in args:
                 self.validate_type(node,arg,params)
@@ -195,7 +274,7 @@ class _Specializer:
         self.validate_bounds(node)
         if not 1<=len(params)<=4 or len(set(params))!=len(params):
             self.fail(node,"Native generic data types require 1..4 distinct type parameters")
-        if any(p in self.reserved or p in self.user_names for p in params):
+        if any(p in self.reserved or p in self.user_names or p in self.traits for p in params):
             self.fail(node,"Generic type parameters cannot shadow existing types or symbols")
         if isinstance(node,a.StructStmt):
             if node.methods or node.invariants or not 1<=len(node.native_fields)<=64:
@@ -256,16 +335,19 @@ class _Specializer:
             for pattern, _ in node.arms:
                 if isinstance(pattern, a.CallExpr):
                     for arg in pattern.args:
-                        if isinstance(arg, a.IdentExpr) and (arg.name in self.generic_names or arg.name in self.data_names or arg.name in substitutions):
+                        if isinstance(arg, a.IdentExpr) and (arg.name in self.generic_names or arg.name in self.data_names or arg.name in self.traits or arg.name in substitutions):
                             self.fail(arg, f"Native pattern binding cannot shadow generic symbol {arg.name!r}")
         if isinstance(node, (a.Param, a.LetStmt, a.ForStmt)):
             name = node.var_name if isinstance(node, a.ForStmt) else node.name
-            if name in self.generic_names or name in self.data_names or name in substitutions:
+            if name in self.generic_names or name in self.data_names or name in self.traits or name in substitutions:
                 self.fail(node, f"Native local cannot shadow generic symbol {name!r}")
         if isinstance(node, a.CallExpr):
             callee = node.callee
             if isinstance(callee, (a.IndexExpr, a.TypeApplyExpr)):
                 target = callee.target
+                if isinstance(target,a.GetAttrExpr) and isinstance(target.target,a.IdentExpr) and target.target.name in self.traits:
+                    args=[callee.index] if isinstance(callee,a.IndexExpr) else callee.arguments
+                    return self.dispatch_trait(node,target.target.name,target.name,args,substitutions,rw)
                 if not isinstance(target, a.IdentExpr) or target.name not in self.generic_names|self.data_names:
                     self.fail(callee, "Native type application requires a declared generic function or data type")
                 type_nodes = [callee.index] if isinstance(callee, a.IndexExpr) else callee.arguments
@@ -274,7 +356,7 @@ class _Specializer:
                           else self.instance(callee, target.name, args, visible_templates))
                 return replace(node, callee=a.IdentExpr(symbol, target.span), args=rw(node.args))
             if isinstance(callee, a.IdentExpr):
-                if callee.name in self.generic_names or callee.name in self.data_names:
+                if callee.name in self.generic_names or callee.name in self.data_names or callee.name in self.traits:
                     self.fail(callee, "Generic calls require explicit type arguments")
                 if callee.name in self.function_names and callee.name not in visible_functions:
                     self.fail(callee, f"Unknown or forward native function {callee.name!r}")
@@ -289,6 +371,8 @@ class _Specializer:
         if isinstance(node,a.IndexExpr) and isinstance(node.target,a.IdentExpr) and node.target.name in self.generic_names|self.data_names:
             self.fail(node,"Native type application must be immediately called or select a variant")
         if isinstance(node, a.GetAttrExpr) and isinstance(node.target, a.IdentExpr):
+            if node.target.name in self.traits:
+                self.fail(node,"Static trait methods require an explicit type argument and immediate call")
             if node.target.name in substitutions:
                 return replace(node, target=replace(node.target, name=substitutions[node.target.name]))
         changes = {}
@@ -305,7 +389,7 @@ class _Specializer:
         self.validate_bounds(node)
         if not 1 <= len(params) <= 4 or len(set(params)) != len(params):
             self.fail(node, "Native generic functions require 1..4 distinct type parameters")
-        if any(p in self.reserved or p in self.user_names for p in params):
+        if any(p in self.reserved or p in self.user_names or p in self.traits for p in params):
             self.fail(node, "Generic type parameters cannot shadow existing types or symbols")
         if node.return_type is None or any(p.type_annotation is None for p in node.params):
             self.fail(node, "Generic functions require explicit parameter and return types")
@@ -336,7 +420,7 @@ class _Specializer:
     def contains_nested_template(self, node):
         if isinstance(node, list) or isinstance(node, tuple):
             return any(self.contains_nested_template(x) for x in node)
-        if isinstance(node, a.FnStmt):
+        if isinstance(node, (a.FnStmt,a.TraitStmt,a.ImplStmt)):
             return True
         if not isinstance(node, (a.Node, a.Param, a.ContractClause, a.NativeField)):
             return False
@@ -347,6 +431,10 @@ class _Specializer:
         main = []
         # Definitions and instantiation order preserve the original no-forward-call rule.
         for stmt in self.program.statements:
+            if isinstance(stmt,(a.TraitStmt,a.ImplStmt)):
+                if phase==2:
+                    self.fail(stmt,"Traits and implementations must precede executable statements")
+                continue
             if isinstance(stmt, (a.StructStmt, a.EnumStmt, a.FnStmt)):
                 if stmt.name in self.declared or stmt.name in self.reserved:
                     self.fail(stmt, "Duplicate or reserved native declaration")
@@ -384,6 +472,7 @@ class _Specializer:
 
 def specialize_program(program, sources, reserved):
     # Unchanged path for ordinary native programs.
-    if not any(isinstance(s,(a.FnStmt,a.StructStmt,a.EnumStmt)) and s.type_params for s in program.statements):
+    if not any(isinstance(s,(a.TraitStmt,a.ImplStmt)) or
+               (isinstance(s,(a.FnStmt,a.StructStmt,a.EnumStmt)) and s.type_params) for s in program.statements):
         return program
     return _Specializer(program, sources, reserved).run()

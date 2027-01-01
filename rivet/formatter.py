@@ -64,6 +64,8 @@ def _expression_function(code: str) -> bool:
 
 def _net_block_delta(line: str) -> int:
     code = _strip_comments_and_strings(line)
+    if re.match(r"^(?:trait|impl)\s+[^\W\d]\w*\b",code):
+        return 1
     if re.match(r"^extern\s+fn\b", code):
         return 0
     tokens = re.findall(r"\b(?:fn|if|while|for|struct|try|end)\b", code)
@@ -83,6 +85,7 @@ def format_source(source: str, *, indent_size: int = 4) -> str:
     result: List[str] = []
     blank_run = 0
     match_depths: List[int] = []
+    trait_depth = None
 
     for raw_line in source.splitlines():
         stripped = raw_line.strip()
@@ -96,6 +99,10 @@ def format_source(source: str, *, indent_size: int = 4) -> str:
         code = _strip_comments_and_strings(stripped)
         is_close = bool(_CLOSE_RE.match(code))
         is_mid = bool(_DEDENT_THEN_INDENT_RE.match(code))
+        if re.match(r"^trait\s+[^\W\d]\w*\b",code):
+            trait_depth=depth
+        elif trait_depth is not None and is_close and depth == trait_depth+1:
+            trait_depth=None
 
         if _NATIVE_CASE_RE.match(code) and match_depths:
             depth=match_depths[-1]+1
@@ -113,7 +120,8 @@ def format_source(source: str, *, indent_size: int = 4) -> str:
 
         result.append(f"{unit * depth}{stripped}")
 
-        delta = _net_block_delta(stripped)
+        delta = (0 if trait_depth is not None and re.match(r"^fn\s",code)
+                 else _net_block_delta(stripped))
         if is_close:
             # First `end` was already subtracted above; apply remaining net change.
             depth = max(0, depth + delta + 1)
