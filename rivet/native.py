@@ -1870,7 +1870,7 @@ _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_
 _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
                       "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "Vec", "Slice"}
 
 
@@ -2195,7 +2195,7 @@ class _Emitter:
         self.emit(f"{self.ctype(typ)} {name} = {expression};")
         return typ, name
 
-    def lookup(self, node, name, *, borrowing=False):
+    def lookup(self, node, name, *, borrowing=False, projection=None, allow_missing=False):
         if not borrowing and any(loan.mutable for loan in self.active_loans.get(name, ())):
             self.err(node, f"Cannot access {name!r} while exclusively borrowed")
         for scope in reversed(self.scopes):
@@ -2203,6 +2203,14 @@ class _Emitter:
                 typ, cname = scope[name]
                 if cname in self.moved:
                     self.err(node, f"Use of moved or possibly moved buffer {name!r}")
+                # Partial entries name a direct field of an owned local record.
+                # A whole-record use includes every field; a projected use
+                # includes just its first field and that complete subtree.
+                if projection is None:
+                    if any(isinstance(item, tuple) and item[0] == cname for item in self.moved):
+                        self.err(node, f"Use of partially moved record {name!r}; restore missing members first")
+                elif not allow_missing and (cname, projection) in self.moved:
+                    self.err(node, f"Use of moved or possibly moved member {name}.{projection}")
                 return typ, cname
         self.err(node, f"Unknown native variable {name!r}")
 
@@ -2528,7 +2536,7 @@ class _Emitter:
             if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
                 typ = self.borrow_target_type(e.args[0])
                 return isinstance(typ, _VectorType) and _owned(typ.element)
-            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "file_handle", "socket_handle", "listener_handle", "atomic_i64", "parallel_map") or (
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "take_member", "file_handle", "socket_handle", "listener_handle", "atomic_i64", "parallel_map") or (
                 name in self.functions and _owned(self.functions[name][2])) or (
                 name in self.records and self.records[name][0].owned)
         return False
@@ -2597,6 +2605,8 @@ class _Emitter:
             return self.vector_operation(e, name, want_owner=True)
         if name == "replace_owned":
             return self.replace_owned(e)
+        if name == "take_member":
+            return self.take_member(e)
         if name == "take_field":
             if self.contract or len(e.args) != 2 or not isinstance(e.args[1], a.LiteralExpr) or not isinstance(e.args[1].value, str):
                 self.err(e, "take_field requires move(record) and a literal field name")
@@ -2703,6 +2713,62 @@ class _Emitter:
             for loan in reversed(loans):
                 self.release_loan(loan)
 
+    def partial_member(self, arg, *, restore=False):
+        """Resolve a direct owned local record field, never an aliased place."""
+        if (self.contract or not isinstance(arg, a.BorrowExpr) or not arg.mutable
+                or len(arg.projections) != 1 or not isinstance(arg.projections[0], str)):
+            self.err(arg, "Partial ownership requires &mut local_record.owned_field")
+        name, field = arg.name, arg.projections[0]
+        typ, cname = self.lookup(arg, name, borrowing=True, projection=field, allow_missing=restore)
+        if not isinstance(typ, _RecordType) or not typ.owned or name in self.ref_params:
+            self.err(arg, "Partial ownership requires a uniquely owned local record")
+        field_type, member = self.field(arg, typ, field)
+        if not _owned(field_type):
+            self.err(arg, "Partial ownership requires an owned record member")
+        if self.active_loans.get(name):
+            self.err(arg, "Cannot change partial ownership during an active loan")
+        owner_scope = next((i for i, owners in enumerate(self.owner_scopes) if cname in owners), -1)
+        if owner_scope < 0:
+            self.err(arg, "Partial ownership requires a live local owner")
+        if self.loop_scopes and owner_scope < self.loop_scopes[-1]:
+            self.err(arg, "Cannot change partial ownership of an outer record in a repeating loop")
+        return field_type, f"{cname}.{member}", (cname, field)
+
+    def take_member(self, e):
+        if len(e.args) != 1:
+            self.err(e, "take_member requires one exclusive direct owned field")
+        typ, place, key = self.partial_member(e.args[0])
+        # Existing transfer helpers clear the child's runtime live marker.
+        # Parent cleanup can then drop every slot safely, even on branches
+        # with different initialized fields.
+        value = self.fresh()
+        self.emit(f"{self.ctype(typ)} {value} = {self.transfer(typ, place, e.span.line)};")
+        self.moved.add(key)
+        return typ, value
+
+    def restore_member(self, e):
+        if len(e.args) != 2:
+            self.err(e, "restore_member requires one exclusive direct field and owned replacement")
+        target, replacement = e.args
+        typ, place, key = self.partial_member(target, restore=True)
+        if key not in self.moved:
+            self.err(e, "restore_member requires a moved or possibly moved member")
+        # Hold a whole-root loan while evaluating replacement, preventing
+        # transfer, reentry or access to the field's backing storage.
+        loan = _Loan(target.name, (), True)
+        self.active_loans.setdefault(target.name, []).append(loan)
+        try:
+            value = self.need(replacement, self.owned_expr(replacement, typ), typ)
+            incoming = self.fresh()
+            self.emit(f"{self.ctype(typ)} {incoming} = {self.transfer(typ, value, replacement.span.line)};")
+            # A conservative branch join may mean the field is still live
+            # on one path. Drop is idempotent for a moved descriptor.
+            self.emit(self.drop(typ, place))
+            self.emit(f"{place} = {self.transfer(typ, incoming, e.span.line)};")
+            self.moved.remove(key)
+        finally:
+            self.release_loan(loan)
+
     def projection_element(self, arg, typ):
         if typ == "buffer":
             return "byte"
@@ -2714,7 +2780,8 @@ class _Emitter:
 
     def borrow_target_type(self, arg):
         # Resolve the static type without evaluating dynamic indices.
-        typ, _ = self.lookup(arg, arg.name, borrowing=True)
+        projection = arg.projections[0] if arg.projections and isinstance(arg.projections[0], str) else None
+        typ, _ = self.lookup(arg, arg.name, borrowing=True, projection=projection)
         for part in arg.projections:
             typ = self.field(arg, typ, part)[0] if isinstance(part, str) else self.projection_element(arg, typ)
         return typ
@@ -2746,7 +2813,8 @@ class _Emitter:
             return pointer
         if not isinstance(arg, a.BorrowExpr) or arg.mutable != expected.mutable:
             self.err(arg, f"Expected explicit {_type_label(expected)} borrow")
-        root_type, c = self.lookup(arg, arg.name, borrowing=True)
+        projection = arg.projections[0] if arg.projections and isinstance(arg.projections[0], str) else None
+        root_type, c = self.lookup(arg, arg.name, borrowing=True, projection=projection)
         typ = self.borrow_target_type(arg)
         if typ != expected.target:
             self.err(arg, f"Borrow type mismatch: expected {_type_label(expected.target)}, got {_type_label(typ)}")
@@ -2811,7 +2879,9 @@ class _Emitter:
         if depth >= 64:
             self.err(expr, "Borrowed origin chain exceeds 64 calls")
         if isinstance(expr, (a.BorrowExpr, a.IdentExpr)):
-            typ, binding = self.lookup(expr, expr.name, borrowing=True)
+            projection = (expr.projections[0] if isinstance(expr, a.BorrowExpr) and expr.projections
+                          and isinstance(expr.projections[0], str) else None)
+            typ, binding = self.lookup(expr, expr.name, borrowing=True, projection=projection)
             return self.view_origins.get(binding)
         if self.is_slice_call(expr) or self.is_reference_call(expr):
             index = 0 if expr.callee.name == "view" else self.borrowed_source_index(expr.callee.name)
@@ -2947,8 +3017,10 @@ class _Emitter:
             self.err(e, "view() must be bound to a lexical let or passed to a Slice parameter; views cannot escape")
         if name in ("split_at","borrow_ranges"):
             self.err(e, f"{name}() requires a two-name lexical let binding")
-        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","replace_owned","file_handle","socket_handle","listener_handle","parallel_map"):
+        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","replace_owned","take_member","file_handle","socket_handle","listener_handle","parallel_map"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
+        if name == "restore_member":
+            self.err(e, "restore_member is a standalone statement, not a value expression")
         if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
             writes = name != "sum_range"
             if self.contract and writes:
@@ -3495,7 +3567,7 @@ class _Emitter:
             self.release_loan(root)
         self.cleanup(len(self.owner_scopes) - 1)
         for owner in self.owner_scopes[-1]:
-            self.moved.discard(owner)
+            self.moved = {item for item in self.moved if item != owner and not (isinstance(item, tuple) and item[0] == owner)}
             del self.owner_types[owner]
         self.owner_scopes.pop()
         # Lexically bound returned references use the same access rules as
@@ -3593,7 +3665,7 @@ class _Emitter:
         if missing:
             self.err(s, "Non-exhaustive native match; missing " + ", ".join(missing))
         initial = set(self.moved)
-        merged = set(initial)
+        merged = set()
         # An if-chain preserves break/continue semantics of enclosing loops.
         # Each arm has its own lexical cleanup and conservative ownership state.
         for i, (member, body, binding, payload) in enumerate(arms):
@@ -3772,13 +3844,13 @@ class _Emitter:
                 typ = declared
             self.define(s, s.name, typ, value)
         elif isinstance(s, a.SetAttrStmt):
-            owner_type, owner = self.place(s.target)
-            typ, member = self.field(s, owner_type, s.name)
+            target = a.GetAttrExpr(target=s.target, name=s.name, span=s.span)
+            typ, place = self.place(target)
             if _owned(typ):
                 self.err(s, "Owned record fields cannot be replaced")
             val = self.need(s, self.expr(s.value), typ)
-            self.place(s.target)  # RHS must not consume the enclosing owner
-            self.emit(f"{owner}.{member} = {val};")
+            self.place(target)  # RHS must not consume the enclosing owner
+            self.emit(f"{place} = {val};")
         elif isinstance(s, a.IndexAssignStmt):
             typ, place, recheck = self.array_lvalue(s, s.target, s.index)
             value = self.need(s, self.expr(s.value), typ)
@@ -3827,7 +3899,9 @@ class _Emitter:
                 self.err(s, "Native say requires a scalar or string")
         elif isinstance(s, a.ExprStmt):
             e = s.expr
-            if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr) and e.callee.name == "exit_status":
+            if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr) and e.callee.name == "restore_member":
+                self.restore_member(e)
+            elif isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr) and e.callee.name == "exit_status":
                 if self.in_function or len(e.args) != 1:
                     self.err(s, "exit_status requires one i64 argument in the native entry program")
                 value = self.need(e, self.expr(e.args[0]), "int")
@@ -3908,14 +3982,22 @@ class _Emitter:
             target = target.target
         return isinstance(target, a.IdentExpr) and any(target.name in scope for scope in self.scopes)
 
+    def field_path(self, target):
+        parts = []
+        while isinstance(target, a.GetAttrExpr):
+            parts.append(target)
+            target = target.target
+        if not isinstance(target, a.IdentExpr):
+            self.err(target, "Field access requires a local record")
+        return target, list(reversed(parts))
+
     def read_place(self, target):
-        if isinstance(target, a.IdentExpr):
-            return self.lookup(target, target.name)
-        if isinstance(target, a.GetAttrExpr):
-            owner_type, owner = self.read_place(target.target)
-            typ, member = self.field(target, owner_type, target.name)
-            return typ, f"{owner}.{member}"
-        self.err(target, "Field access requires a local record")
+        root, parts = self.field_path(target)
+        typ, value = self.lookup(root, root.name, projection=parts[0].name if parts else None)
+        for part in parts:
+            typ, member = self.field(part, typ, part.name)
+            value = f"{value}.{member}"
+        return typ, value
 
     def field(self, node, typ, name):
         if not isinstance(typ, _RecordType) or name not in self.records[typ.name][1]:
@@ -3923,20 +4005,18 @@ class _Emitter:
         return self.records[typ.name][1][name]
 
     def place(self, target):
-        if isinstance(target, a.IdentExpr):
-            if self.ref_params.get(target.name) is False:
-                self.err(target, f"Cannot write through shared reference {target.name!r}")
-            if self.active_loans.get(target.name):
-                self.err(target, f"Cannot write {target.name!r} during an active loan")
-            typ, c = self.lookup(target, target.name)
-            if isinstance(typ, _SliceType) and not typ.mutable:
-                self.err(target, f"Cannot write through shared view {target.name!r}")
-            return typ, c
-        if isinstance(target, a.GetAttrExpr):
-            owner_type, owner = self.place(target.target)
-            field_type, member = self.field(target, owner_type, target.name)
-            return field_type, f"{owner}.{member}"
-        self.err(target, "Native writes require a local variable or record field")
+        root, parts = self.field_path(target)
+        if self.ref_params.get(root.name) is False:
+            self.err(root, f"Cannot write through shared reference {root.name!r}")
+        if self.active_loans.get(root.name):
+            self.err(root, f"Cannot write {root.name!r} during an active loan")
+        typ, value = self.lookup(root, root.name, projection=parts[0].name if parts else None)
+        if isinstance(typ, _SliceType) and not typ.mutable:
+            self.err(root, f"Cannot write through shared view {root.name!r}")
+        for part in parts:
+            typ, member = self.field(part, typ, part.name)
+            value = f"{value}.{member}"
+        return typ, value
 
     def array_lvalue(self, node, target, index):
         typ, c = self.place(target)

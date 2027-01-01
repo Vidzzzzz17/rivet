@@ -1,0 +1,17 @@
+# Move one owned record member without consuming its siblings.
+struct Packet
+    field header:bytes
+    field payload:bytes
+    field id:i64
+end
+let h=bytes_from("header")
+let p=bytes_from("payload")
+let packet=Packet(move(h),move(p),7)
+let detached=take_member(&mut packet.payload)
+say_utf8(&detached)
+say_utf8(&packet.header)
+packet.id+=1
+say packet.id
+restore_member(&mut packet.payload,bytes_from("restored"))
+let whole=move(packet)
+say_utf8(&whole.payload)

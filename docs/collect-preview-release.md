@@ -28,6 +28,6 @@ The output contains four platform ZIPs, the canonical compiler wheel,
 RELEASE-MANIFEST.json and SHA256SUMS. The manifest binds the source and
 both workflow IDs to the assets. Compare the checksums and inspect the
 manifest before any separate release publication. The current matrix
-expects Alpha 49's 37 payloads; future preview asset list changes must
+expects Alpha 50's 38 payloads; future preview asset list changes must
 be reviewed alongside the collector. Integrity is not publisher signing,
 and this is not a production-release or general Rust-performance claim.
