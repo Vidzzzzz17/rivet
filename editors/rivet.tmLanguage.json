@@ -48,11 +48,15 @@
         {
           "name": "string.quoted.double.rivet",
           "begin": "\"",
-          "end": "\"",
+          "end": "\"|$",
           "patterns": [
             {
               "name": "constant.character.escape.rivet",
               "match": "\\\\[ntr\\\\\"0{}]"
+            },
+            {
+              "name": "invalid.illegal.escape.rivet",
+              "match": "\\\\(?:[^\\n]|$)"
             },
             {
               "name": "meta.embedded.expression.rivet",
@@ -69,6 +73,9 @@
                 }
               },
               "patterns": [
+                {
+                  "include": "#interpolation-braces"
+                },
                 {
                   "include": "$self"
                 }
@@ -106,7 +113,7 @@
       "patterns": [
         {
           "name": "storage.type.rivet",
-          "match": "\\b(i64|i16|i32|u8|u16|u32|f64|bool|bytes|str|Vec|Slice|Signed|Unsigned|Integer|Number|Scalar|Self)\\b"
+          "match": "\\b(i64|i16|i32|u8|u16|u32|f64|bool|bytes|str|Vec|Slice|Signed|Unsigned|Integer|Number|Scalar|Self|FileHandle|SocketHandle|ListenerHandle|AtomicI64|FileStatus|HandleStatus|SocketStatus|ListenerStatus|NetStatus|ResolveStatus|ServerStatus)\\b"
         }
       ]
     },
@@ -133,7 +140,7 @@
     "functions": {
       "patterns": [
         {
-          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(fn)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "keyword.control.rivet"
@@ -144,7 +151,7 @@
           }
         },
         {
-          "match": "\\b(struct|enum|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(struct|enum|trait)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "keyword.control.rivet"
@@ -153,6 +160,23 @@
               "name": "entity.name.type.rivet"
             }
           }
+        }
+      ]
+    },
+    "interpolation-braces": {
+      "patterns": [
+        {
+          "name": "meta.braces.rivet",
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#interpolation-braces"
+            },
+            {
+              "include": "$self"
+            }
+          ]
         }
       ]
     }

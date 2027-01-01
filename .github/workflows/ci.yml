@@ -32,13 +32,22 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Test editor extension and packaged checksum
         run: >-
-          python -c "import hashlib, os, pathlib, subprocess, sys;
-          p=pathlib.Path('editors/vscode/preview/rivet-language-0.1.0.vsix');
-          expected=(p.parent/'SHA256SUMS').read_text().split()[0];
+          python -c "import hashlib, os, pathlib, subprocess, sys, zipfile;
+          p=pathlib.Path('editors/vscode/preview/rivet-language-0.1.1.vsix');
+          expected=dict((name, digest) for digest,name in (line.split() for line in (p.parent/'SHA256SUMS').read_text().splitlines()))[p.name];
           assert hashlib.sha256(p.read_bytes()).hexdigest()==expected;
+          z=zipfile.ZipFile(p);
+          assert z.read('extension/syntaxes/rivet.tmLanguage.json')==pathlib.Path('editors/rivet.tmLanguage.json').read_bytes();
+          assert z.read('extension/package.json')==pathlib.Path('editors/vscode/package.json').read_bytes();
+          z.close();
           subprocess.run(['node','--test','editors/vscode/test/client.test.js',
           'editors/vscode/test/extension.test.js'],check=True,
           env=dict(os.environ,RIVET_TEST_PYTHON=sys.executable),timeout=120)"
+      - name: Verify actual TextMate grammar and example corpus
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          npm ci --prefix editors/grammar-tests --ignore-scripts --no-audit --no-fund
+          npm test --prefix editors/grammar-tests
       - name: Verify native memory and arithmetic with UBSan
         if: matrix.os == 'ubuntu-latest'
         run: PYTHONPATH=. python tests/native_sanitizers.py

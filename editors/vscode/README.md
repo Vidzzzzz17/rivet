@@ -1,4 +1,4 @@
-# Rivet Language for VS Code (0.1.0 preview)
+# Rivet Language for VS Code (0.1.1 preview)
 
 A local desktop VS Code extension for .rvt files. It contributes Rivet syntax
 highlighting, comments/brackets/indentation, real diagnostic markers and top-level
@@ -12,11 +12,11 @@ editor preview, not a debugger, completion engine or verified whole-project IDE.
    from the GitHub prerelease or an explicitly chosen source checkout. Using a
    virtual environment is recommended.
 2. In VS Code 1.85 or later, open **Extensions** > **…** >
-   **Install from VSIX...**, select the supplied rivet-language-0.1.0.vsix,
+   **Install from VSIX...**, select the supplied rivet-language-0.1.1.vsix,
    or run:
 
    ~~~sh
-   code --install-extension rivet-language-0.1.0.vsix
+   code --install-extension rivet-language-0.1.1.vsix
    ~~~
 
 3. Open a .rvt document in a workspace you trust. Native analysis starts by
@@ -70,6 +70,8 @@ does not run in restricted/untrusted workspaces.
 From the repository root:
 
 ~~~sh
+npm ci --prefix editors/grammar-tests --ignore-scripts --no-audit --no-fund
+npm test --prefix editors/grammar-tests
 node --test editors/vscode/test/*.test.js
 python editors/vscode/package.py
 ~~~
@@ -79,9 +81,11 @@ temporary staging directory; npm may download the packaging tool on the first
 run. It includes the original project LICENSE and NOTICE and a copy of the
 editor grammar, checking that the copy exactly matches the source grammar.
 No external runtime dependency is included. The output defaults to
-editors/vscode/dist/rivet-language-0.1.0.vsix; use --output for another
+editors/vscode/dist/rivet-language-0.1.1.vsix; use --output for another
 path. It refuses to overwrite an existing output.
 
 Tests exercise the actual Python stdio server (native and legacy diagnostics,
 document symbols, edits, bounds and shutdown) and a mock VS Code API adapter.
-These tests are not an actual desktop VS Code extension-host/UI run.
+The separate grammar tests exercise the real TextMate/Oniguruma tokenizer; its
+pinned MIT-licensed packages are test-only. These tests are not an actual
+desktop VS Code extension-host/UI run.

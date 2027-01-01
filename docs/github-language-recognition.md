@@ -28,5 +28,13 @@ actual use. Do not generate artificial repositories or label other languages
 as Rivet to inflate adoption. Acceptance and rollout to GitHub are decisions
 of the upstream project.
 
+The canonical grammar is checked against the packaged VS Code grammar using
+the real TextMate/Oniguruma tokenizer. Run
+`npm ci --prefix editors/grammar-tests --ignore-scripts --no-audit --no-fund`
+and `npm test --prefix editors/grammar-tests` to verify language registration,
+native types, interpolation, Unicode names, error recovery and the shipped
+example corpus. These checks improve syntax highlighting, not GitHub
+registration or language adoption.
+
 Until then, use the Rivet editor grammar. GitHub may display the source as
 plain text and will not show a genuine Rivet language statistic.
