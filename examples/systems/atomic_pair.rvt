@@ -1,0 +1,15 @@
+# Shared atomic state; both native workers complete before the owner is reused.
+fn count(cell:&AtomicI64,n:i64):i64
+    for i in 0..n
+        let previous=atomic_add(&cell,1)
+    end
+    return worker_lane()
+end
+
+let cell=atomic_i64(0)
+let lanes=atomic_pair(&cell,count,10000,count,10000)
+say lanes[0]
+say lanes[1]
+say atomic_read(&cell)
+say atomic_compare_exchange(&cell,20000,42)
+say atomic_read(&cell)

@@ -38,7 +38,7 @@ def main():
     if len(wheels)!=1:
         raise RuntimeError("Expected exactly one compiler wheel")
     extension=".exe" if os.name=="nt" else ""
-    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server","reference_returns","stream_copy","tcp_stream","tcp_listener","split_views","replace_owned"):
+    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server","reference_returns","stream_copy","tcp_stream","tcp_listener","split_views","replace_owned","atomic_pair"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
     adapter=root/"examples"/"systems"/"foreign_scalar.c"
@@ -72,6 +72,9 @@ def main():
     replace_demo=subprocess.run([str(output/("rivet-replace-owned"+extension))],capture_output=True,check=True,timeout=20)
     if replace_demo.stdout.splitlines()!=[b"before",b"after",b"42",b"before",b"replacement",b"1"]:
         raise RuntimeError("Packaged owned replacement demo output mismatch")
+    atomic_demo=subprocess.run([str(output/("rivet-atomic-pair"+extension))],capture_output=True,check=True,timeout=20)
+    if atomic_demo.stdout.splitlines()!=[b"1",b"0",b"20000",b"true",b"42"]:
+        raise RuntimeError("Packaged atomic pair demo output mismatch")
     trait_project=root/"examples"/"systems"/"trait_project"/"main.rvt"
     trait_demo=build_native(trait_project.read_text(encoding="utf-8"),
         output/("rivet-module-traits"+extension),filename=str(trait_project),module_root=trait_project.parent)
