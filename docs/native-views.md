@@ -333,3 +333,52 @@ but ordinary preconditions and checked execution still apply.
 See [the executable example](../examples/systems/reference_returns.rvt).
 This adds native input-derived shared and mutable reference results, not
 unrestricted lifetimes, lifetime inference or raw pointers.
+
+
+## Alpha 41: checked mutable split views
+
+A runtime-selected boundary can partition one mutable container or view into
+two nonoverlapping lexical slices without copying:
+
+```rivet
+let items = [0, 0, 0, 0]
+let midpoint = 2
+if true
+    let left, right = split_at(&mut items, midpoint)
+    left[0] = 12
+    right[0] = 30
+    say left[0] + right[0]
+end
+say items[2]
+```
+
+The two-name binding is native-only and specifically requires
+`split_at(&mut root, midpoint)`. It is not general tuple destructuring or
+a first-class pair value. The parent must be mutable fixed-array, byte,
+copyable-element Vec or mutable Slice storage, including an eligible
+checked field/index projection. The compiler borrows that place exclusively
+before evaluating the midpoint, computes the midpoint once, checks
+`0 <= midpoint <= len(root)`, and constructs two descriptors for
+`[0, midpoint)` and `[midpoint, length)`. Compute a midpoint depending
+on the parent's length before the split; reading the parent while it is
+exclusively borrowed is not allowed. Empty halves have null data and zero
+length; indexing an empty half traps. No allocation or copying happens in
+the split itself.
+
+Each sibling is a distinct local loan root, so both can be mutated, passed
+to two mutable slice parameters, or independently reborrowed. A sibling can
+be split again while the other is still available. Access, move, resize or
+overlapping reborrow of the original backing place remains prohibited until
+the entire containing lexical block ends. Existing conservative
+projected-place restrictions apply. Views cannot be assigned, copied,
+packed into owning data, or returned. In this milestone, even a half
+originating in a borrowed parameter or its subview cannot escape its
+defining function via returned-reference syntax; broader lifetime
+inference and arbitrary disjoint dynamic ranges remain unfinished.
+
+Native tests exercise boundary and empty cases, nested splits, exact
+one-time midpoint evaluation, both siblings used simultaneously,
+module-linked generic functions, projected bytes, branch/loop exit
+cleanup and compile-time rejection of conflicts and escapes. A deterministic
+independent oracle checks all 325 partitions for lengths 0 through 24 at O3
+and in the Linux UBSan/tracked heap configuration.

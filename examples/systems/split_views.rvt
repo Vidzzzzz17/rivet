@@ -1,0 +1,16 @@
+# Capture one runtime midpoint, create two disjoint writable slices.
+fn pair(left:&mut Slice[i64],right:&mut Slice[i64]):i64
+    left[0]=12
+    right[0]=30
+    return left[0]+right[0]
+end
+let items=[0,0,0,0]
+let midpoint=2
+if true
+    let left,right=split_at(&mut items,midpoint)
+    say pair(&mut left,&mut right)
+    say len(left)
+    say len(right)
+end
+say items[0]
+say items[2]

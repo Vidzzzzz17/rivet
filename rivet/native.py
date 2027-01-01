@@ -1460,7 +1460,7 @@ _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_
 _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
                       "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "take_field"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "take_field"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "NetStatus", "ServerStatus", "Vec", "Slice"}
 
 
@@ -2442,6 +2442,8 @@ class _Emitter:
     def intrinsic(self, e, name):
         if name == "view":
             self.err(e, "view() must be bound to a lexical let or passed to a Slice parameter; views cannot escape")
+        if name == "split_at":
+            self.err(e, "split_at() requires a two-name lexical let binding")
         if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","file_handle","socket_handle","listener_handle"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
         if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
@@ -3067,6 +3069,54 @@ class _Emitter:
         pointer = f"(({qualifier}{self.ctype(element)} *){root}.data + {start})"
         return typ, f"({self.ctype(typ)}){{{count} ? {pointer} : NULL, {count}}}"
 
+    def bind_split(self, statement):
+        """One checked split creates two sibling, nonoverlapping lexical views.
+
+        A single exclusive loan of the backing place is held for the entire
+        block. The two new descriptors are independent local loan roots,
+        never stored or returned. Nested splits borrow one sibling while the
+        other remains usable. The midpoint is evaluated and checked once.
+        """
+        call = statement.value
+        if (not isinstance(call, a.CallExpr) or not isinstance(call.callee, a.IdentExpr)
+                or call.callee.name != "split_at" or len(call.args) != 2
+                or not isinstance(call.args[0], a.BorrowExpr) or not call.args[0].mutable):
+            self.err(statement, "Two-name let requires split_at(&mut root, midpoint)")
+        if statement.left == statement.right:
+            self.err(statement, "Split bindings require distinct names")
+        arg, midpoint = call.args
+        root_type = self.borrow_target_type(arg)
+        if isinstance(root_type, (_VectorType, _SliceType)):
+            element = root_type.element
+        elif root_type == "buffer":
+            element = "byte"
+        elif isinstance(root_type, tuple):
+            element = root_type[0]
+        else:
+            self.err(statement, "split_at requires a mutable array, bytes, Vec[T] or slice")
+        if _owned(element):
+            self.err(statement, "Split views require copyable elements")
+        if isinstance(root_type, _SliceType) and not root_type.mutable:
+            self.err(statement, "Cannot split a shared view mutably")
+        ptr = self.borrow_arg(arg, _RefType(root_type, True), self.loan_scopes[-1])
+        root = f"(*({ptr}))"
+        length = self.fresh()
+        self.emit(f"int64_t {length} = " +
+                  (str(root_type[1]) if isinstance(root_type, tuple) else f"{root}.len") + ";")
+        mid = self.need(midpoint, self.expr(midpoint), "int")
+        checked = self.fresh()
+        self.emit(f"int64_t {checked} = rv_range(0, {mid}, {length}, {call.span.line});")
+        rest = self.fresh()
+        self.emit(f"int64_t {rest} = {length} - {checked};")
+        typ = _SliceType(element, True)
+        data = f"(({self.ctype(element)} *){root}.data)"
+        self.define(statement, statement.left, typ,
+                    f"(rv_mut_slice){{{checked} ? {data} : NULL, {checked}}}")
+        self.define(statement, statement.right, typ,
+                    f"(rv_mut_slice){{{rest} ? {data} + {checked} : NULL, {rest}}}")
+        # Deliberately no return-origin propagation: neither half nor its
+        # descendants may escape this lexical split, even for input storage.
+
     def bind_view(self, statement, call):
         if statement.type_annotation is not None:
             self.err(statement, "Lexical view types are inferred; views cannot be converted")
@@ -3089,6 +3139,9 @@ class _Emitter:
             self.view_origins[lvalue]=origin
 
     def stmt(self, s):
+        if isinstance(s, a.SplitLetStmt):
+            self.bind_split(s)
+            return
         if isinstance(s, a.LetStmt):
             if self.is_reference_call(s.value):
                 self.bind_reference(s,s.value)

@@ -28,6 +28,7 @@ from .ast_nodes import (
     TypeApplyExpr,
     InterpStringExpr,
     LetStmt,
+    SplitLetStmt,
     ListExpr,
     LiteralExpr,
     MapExpr,
@@ -413,13 +414,19 @@ class Parser:
             name += "[" + ",".join(args) + "]"
         return name
 
-    def _parse_let(self) -> LetStmt:
+    def _parse_let(self) -> Stmt:
         kw = self._advance()
         name_tok = self._expect(
             TokenType.IDENT,
             "Expected variable name after `let`",
             hint="Example: let count = 0",
         )
+        if self.native_types and self._match(TokenType.COMMA):
+            right = self._expect(TokenType.IDENT, "Expected second split binding name")
+            self._expect(TokenType.EQUAL, "Expected '=' after split binding names")
+            value = self._parse_expr()
+            self._consume_stmt_end()
+            return SplitLetStmt(left=name_tok.lexeme, right=right.lexeme, value=value, span=kw.span)
         annotation = self._parse_native_type() if self.native_types and self._match(TokenType.COLON) else None
         self._expect(
             TokenType.EQUAL,

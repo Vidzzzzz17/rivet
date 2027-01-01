@@ -131,6 +131,16 @@ def analyze(source: str, mode: str, uri: str) -> tuple[list, list]:
     kinds = ((a.FnStmt, 12), (a.StructStmt, 23), (a.EnumStmt, 10), (a.TraitStmt, 11), (a.LetStmt, 13))
     symbols = []
     for stmt in program.statements:
+        if isinstance(stmt, a.SplitLetStmt):
+            i = by_position.get((stmt.span.line, stmt.span.col), -1)
+            for offset, name in ((1, stmt.left), (3, stmt.right)):
+                if len(symbols) >= MAX_SYMBOLS:
+                    break
+                span = stmt.span
+                if i >= 0 and i + offset < len(tokens) and tokens[i + offset].lexeme == name:
+                    span = tokens[i + offset].span
+                symbols.append({"name": name[:256], "kind": 13,
+                                "location": {"uri": uri, "range": _range(source, span)}})
         for cls, kind in kinds:
             if isinstance(stmt, cls):
                 i = by_position.get((stmt.span.line, stmt.span.col), -1)

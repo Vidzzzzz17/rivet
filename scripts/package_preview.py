@@ -38,7 +38,7 @@ def main():
     if len(wheels)!=1:
         raise RuntimeError("Expected exactly one compiler wheel")
     extension=".exe" if os.name=="nt" else ""
-    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server","reference_returns","stream_copy","tcp_stream","tcp_listener"):
+    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server","reference_returns","stream_copy","tcp_stream","tcp_listener","split_views"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
     adapter=root/"examples"/"systems"/"foreign_scalar.c"
@@ -66,6 +66,9 @@ def main():
         project_result=subprocess.run([str(foreign_project)],capture_output=True,check=True,timeout=20)
         if project_result.stdout.splitlines()!=[b"2",b"42"]:
             raise RuntimeError("Packaged locked foreign project output mismatch")
+    split_demo=subprocess.run([str(output/("rivet-split-views"+extension))],capture_output=True,check=True,timeout=20)
+    if split_demo.stdout.splitlines()!=[b"42",b"2",b"2",b"12",b"30"]:
+        raise RuntimeError("Packaged split views demo output mismatch")
     trait_project=root/"examples"/"systems"/"trait_project"/"main.rvt"
     trait_demo=build_native(trait_project.read_text(encoding="utf-8"),
         output/("rivet-module-traits"+extension),filename=str(trait_project),module_root=trait_project.parent)
