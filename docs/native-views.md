@@ -243,3 +243,46 @@ The sliding-window benchmark now also evaluates the explicit borrowed
 container + secondary reference path; all variants must match the checksum.
 No general lifetime inference, partial moves, disjoint splitting or
 whole-compiler proof is implied.
+
+## Alpha 34: statically disjoint projected loans
+
+Native borrows may coexist when their paths are provably disjoint, including
+different record fields and distinct nonnegative literal indices of an array,
+buffer, vector or slice. Earlier shared or exclusive loans on the same root
+are checked against every new projected path.
+
+```rivet
+struct Pair
+    field left: [i64; 2]
+    field right: [i64; 2]
+end
+
+fn update(a: &mut i64, b: &mut i64): i64
+    a += 10
+    b += 20
+    return a + b
+end
+
+let pair = Pair([1, 2], [3, 4])
+say update(&mut pair.left[0], &mut pair.right[0]) # 34
+say update(&mut pair.left[0], &mut pair.left[1])  # 43
+```
+
+A same-place or ancestor/descendant loan conflicts when either loan is
+exclusive. Dynamic indices that cannot prove disjointness are rejected.
+Whole-root moves, resizing and direct writes remain conservatively blocked
+while any projection is borrowed. Direct whole-root reads remain blocked
+during an exclusive projected loan. Two ranges of the same underlying
+container are still conservatively treated as overlapping; this is not
+general runtime slice-range splitting.
+
+Borrowed-return calls preserve the precise identity of the designated
+source loan, not just a count of borrowed roots. Other disjoint paths become
+available after invocation, while the returned slice's origin remains
+protected until its lexical scope ends. Native array and vector bounds
+checks remain unchanged and projected addresses are evaluated exactly once.
+See [the executable example](../examples/systems/disjoint_borrows.rvt).
+
+This is path-based static disjointness, not a general lifetime calculus or
+permission to create arbitrary persistent references. Existing ownership,
+move and runtime safety checks still apply.

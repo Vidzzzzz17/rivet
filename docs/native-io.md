@@ -1,4 +1,4 @@
-# Recoverable native I/O and bounded TCP (Alpha 12–28)
+# Recoverable native I/O and bounded TCP
 
 Rivet's native compiler now provides recoverable file reads and writes, and an
 actual TCP byte-stream client and scoped listening server. Generated C uses the OS networking API; the
@@ -48,11 +48,11 @@ end
 This call requires a server that reads until EOF from the request side and
 then returns a response and closes its sending side. TCP streams have no
 message boundaries; this protocol is intentionally small and does not claim
-HTTP, TLS, DNS, IPv6, or general bidirectional socket support.
+HTTP, TLS, DNS, or general bidirectional socket support.
 
 | Parameter | Constraint |
 | --- | --- |
-| Host | numeric IPv4 dotted-decimal address (no DNS lookup) |
+| Host | bare numeric IPv4 or IPv6 literal (no DNS lookup; see below) |
 | Port | i64 1–65535 |
 | Request | shared borrow of owned bytes; arbitrary binary data |
 | Response | exclusive mutable borrow; previous contents preserved on any returned error |
@@ -86,9 +86,9 @@ Use a real listening server you own or are authorized to test. On Windows use
 (`-lws2_32`) when networking is used; when compiling emitted C manually,
 include that library on Windows. Unix uses POSIX sockets and no new library.
 No dependency is downloaded. This native subset still omits asynchronous
-I/O, TLS, IPv6/DNS, arbitrary FFI, general socket handles and general lifetimes.
+I/O, TLS, DNS, arbitrary FFI, general socket handles and general lifetimes.
 
-## Alpha 28: scoped TCP listeners
+## Scoped TCP listeners
 
 ```rivet
 fn echo(request:&bytes, reply:&mut bytes):bool
@@ -101,7 +101,7 @@ let status = tcp_serve(&address,12345,echo,1,65536,65536,5000)
 say status==ServerStatus.Ok
 ```
 
-This native-only intrinsic creates a real nonblocking IPv4 listening socket
+This native-only intrinsic creates a real nonblocking IPv4 or IPv6 listening socket
 and sequentially serves the specified number of clients. For each accepted
 connection it reads arbitrary binary request bytes until the peer half-closes
 its sending side, calls the declared handler with separate fresh buffers,
@@ -110,7 +110,7 @@ or reply is legal. This matches the earlier `tcp_exchange` protocol, not HTTP.
 
 | Parameter | Constraint |
 | --- | --- |
-| Address | Explicit numeric IPv4 bind address, normally 127.0.0.1 for local applications |
+| Address | Explicit numeric IPv4 or IPv6 bind address; normally 127.0.0.1 or ::1 for local applications |
 | Port | 1–65535; no automatic port allocation |
 | Handler | Static, concrete function `fn(&bytes, &mut bytes):bool`; true sends the reply, false rejects |
 | Count | 1–128 sequential clients, backlog 8 |
@@ -140,9 +140,11 @@ failure or a native trap terminates the standalone program. A failed request
 does not expose a partial request to the callback. Over-limit/rejected replies
 are not sent. The OS may reset rather than orderly close an errored connection.
 
-Bind only to an address you intend to expose. `127.0.0.1` is local-only;
-binding `0.0.0.0` exposes the listener on all IPv4 interfaces subject to OS
-permissions/firewall. There is no authentication, encryption, concurrency,
+Bind only to an address you intend to expose. `127.0.0.1` and `::1` are
+local-only. Binding `0.0.0.0` exposes all IPv4 interfaces; binding `::` exposes
+all IPv6 interfaces subject to OS permissions/firewall. IPv6 sockets explicitly
+enforce IPV6_V6ONLY (including wildcard listeners), independent of OS defaults.
+There is no implicit dual-stack listener; choose the intended address family. There is no authentication, encryption, concurrency,
 or application-protocol parsing. On Windows exclusive address use is enabled;
 on Unix SO_REUSEADDR permits normal restart after TIME_WAIT without enabling
 SO_REUSEPORT. No network side effects occur at compile time.
@@ -160,3 +162,39 @@ and the server reports that it served one request. The server test suite uses
 actual loopback connections, binary/empty/exact-limit requests, multiple
 sequential clients, native-to-native interoperation, bind collision,
 timeouts, rejection and size violations. External hosts are not contacted.
+
+## IPv6 numeric addresses
+
+Both existing TCP intrinsics accept bare IPv6 literals, including compressed
+(`::1`) and expanded (`0:0:0:0:0:0:0:1`) forms. They parse a bounded
+ASCII literal of at most 45 bytes with the platform's numeric-only
+address parser, without DNS or external resolution. The address family
+is chosen explicitly; IPv4 behavior and both status enums are unchanged.
+An invalid literal, hostname, URL or bracketed endpoint,
+interface-zone/scope ID such as `fe80::1%eth0`, embedded NUL, or IPv4-mapped
+IPv6 address such as `::ffff:127.0.0.1` is rejected with InvalidAddress.
+Port is always a separate argument; bare colon-separated hex groups are
+parsed as IPv6 address groups, not ports. Use a dotted IPv4 literal for IPv4
+peers. Link-local addresses requiring
+an interface scope are not supported. An unavailable IPv6 socket returns
+SocketError; normal connection, bind and I/O errors retain their statuses.
+The same one absolute monotonic I/O deadline, request/reply limits, cleanup
+and prior-response preservation apply across address families.
+
+For native IPv6 echo on a machine with IPv6 loopback enabled:
+
+```sh
+rivet build examples/systems/tcp_ipv6_server.rvt -o tcp6_server
+rivet build examples/systems/tcp_client.rvt -o tcp_client
+# In two terminals, using a free port:
+./tcp6_server 12345
+./tcp_client ::1 12345 hello
+```
+
+On Windows use .exe output names. The listener binds only `::1`, not every
+interface, and accepts one request before exiting. Automated tests cover
+native-to-native and Python-to-native loopback interoperability, mixed
+binary/empty buffers, exact and exceeded limits, malformed addresses,
+bind collisions, timeout/rebind and recoverable responses; Linux tests
+also run generated C with UBSan and tracked heap balance. IPv6-disabled
+test hosts explicitly skip loopback execution; a skip is not a pass.

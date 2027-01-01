@@ -30,6 +30,15 @@ jobs:
         run: python -c "import shutil; assert any(shutil.which(c) for c in ('clang','gcc','cc')), 'C compiler required'"
       - name: Test language and native executable
         run: python -m unittest discover -s tests -v
+      - name: Test editor extension and packaged checksum
+        run: >-
+          python -c "import hashlib, os, pathlib, subprocess, sys;
+          p=pathlib.Path('editors/vscode/preview/rivet-language-0.1.0.vsix');
+          expected=(p.parent/'SHA256SUMS').read_text().split()[0];
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==expected;
+          subprocess.run(['node','--test','editors/vscode/test/client.test.js',
+          'editors/vscode/test/extension.test.js'],check=True,
+          env=dict(os.environ,RIVET_TEST_PYTHON=sys.executable),timeout=120)"
       - name: Verify native memory and arithmetic with UBSan
         if: matrix.os == 'ubuntu-latest'
         run: PYTHONPATH=. python tests/native_sanitizers.py

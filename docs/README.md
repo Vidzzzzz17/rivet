@@ -20,7 +20,7 @@ The native compiler and managed runtime support distinct language subsets. Begin
 
 ## Tools and reliability
 
-- [Modules](native-modules.md) · [Locked projects](native-projects.md) · [Language server](language-server.md)
+- [Modules](native-modules.md) · [Locked projects](native-projects.md) · [Language server](language-server.md) · [VS Code extension](../editors/vscode/README.md) · [GitHub language recognition](github-language-recognition.md)
 - [Managed reliability](managed-reliability.md) · [VM unwinding](vm-unwinding.md) · [Proof certificates](proof-certificates.md)
 - [Security model](security-model.md) · [Security reporting](../SECURITY.md)
 

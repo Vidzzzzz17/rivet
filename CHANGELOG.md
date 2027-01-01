@@ -2,7 +2,13 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a33 (development preview)
+## 1.2.0a34 (development preview)
+
+- Installable local VS Code preview with syntax highlighting, real language-server diagnostics and document symbols; checked VSIX package and Node/Python integration tests.
+- Native TCP clients and listeners accept strict numeric IPv6 literals, with existing bounded transfer, timeout and recoverable status semantics. IPv6 listeners are explicitly v6-only; mapped IPv4, scope IDs, DNS and TLS are not included.
+- Native projected loans recognize statically disjoint fields and literal indices; returned slice calls retain the exact source loan and release unrelated paths. Conservative dynamic overlap, whole-root ownership and bounds checks retained.
+
+## 1.2.0a33
 
 - Native module-linked traits and implementations with qualified names, aliases, canonical identity and project-wide duplicate rejection. Native linked examples and locked project build validate static dispatch.
 

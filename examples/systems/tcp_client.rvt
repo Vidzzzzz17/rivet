@@ -1,5 +1,5 @@
 # Explicit TCP request/response exchange. Use a server you own or are authorized to test.
-# tcp_client 127.0.0.1 12345 "hello"
+# tcp_client 127.0.0.1 12345 "hello" (or ::1 for IPv6)
 fn decimal_port(text:&bytes):i64
     if len(text)==0 or len(text)>5
         return 0
@@ -15,7 +15,7 @@ fn decimal_port(text:&bytes):i64
     return port
 end
 if arg_count()!=3
-    say "Usage: tcp_client IPV4 PORT MESSAGE"
+    say "Usage: tcp_client IP_LITERAL PORT MESSAGE"
     exit_status(2)
 end
 let host=arg_bytes(0)
