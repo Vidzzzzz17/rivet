@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "foreign-project",
+  "version": "0.1.0",
+  "entry": "src/main.rvt",
+  "sources": ["src/main.rvt"],
+  "output": "build/foreign-project",
+  "foreign": {
+    "link": ["c/adapter.c"],
+    "headers": ["c/config.h"]
+  }
+}

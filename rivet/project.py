@@ -28,6 +28,10 @@ MAX_METADATA = 64 * 1024
 MAX_FILES = 64
 MAX_SOURCE = 1024 * 1024
 MAX_TOTAL = 8 * 1024 * 1024
+MAX_C_INPUTS = 16
+MAX_C_HEADERS = 16
+MAX_C_INPUT = 16 * 1024 * 1024
+MAX_C_TOTAL = 32 * 1024 * 1024
 _COMPONENT = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[A-Za-z0-9.-]+)?$")
@@ -128,8 +132,9 @@ def _root(path: Path) -> Path:
 def _manifest(root: Path):
     raw = _read(root, MANIFEST, MAX_METADATA)
     doc = _decode(raw)
-    if set(doc) != {"schema", "name", "version", "entry", "sources", "output"}:
-        raise ProjectError("Manifest requires exactly schema, name, version, entry, sources and output")
+    required = {"schema", "name", "version", "entry", "sources", "output"}
+    if set(doc) not in (required, required | {"foreign"}):
+        raise ProjectError("Manifest requires schema, name, version, entry, sources, output and optional foreign")
     if type(doc["schema"]) is not int or doc["schema"] != 1:
         raise ProjectError("Unsupported manifest schema")
     name, version = doc["name"], doc["version"]
@@ -144,32 +149,51 @@ def _manifest(root: Path):
     sources = [_path(item) for item in source_list]
     if any(not item.endswith(".rvt") for item in sources):
         raise ProjectError("Source files must have .rvt extension")
-    if len({item.lower() for item in sources}) != len(sources):
-        raise ProjectError("Duplicate or case-colliding source paths")
-    # Avoid directory case collisions on case-insensitive filesystems.
+    foreign = doc.get("foreign")
+    links, headers = [], []
+    if "foreign" in doc:
+        if not isinstance(foreign, dict) or set(foreign) != {"link", "headers"}:
+            raise ProjectError("Foreign manifest section requires exactly link and headers lists")
+        if not isinstance(foreign["link"], list) or not 1 <= len(foreign["link"]) <= MAX_C_INPUTS:
+            raise ProjectError("Foreign link requires 1..16 explicitly listed local inputs")
+        if not isinstance(foreign["headers"], list) or len(foreign["headers"]) > MAX_C_HEADERS:
+            raise ProjectError("Foreign headers requires 0..16 explicitly listed local headers")
+        links = [_path(item) for item in foreign["link"]]
+        headers = [_path(item) for item in foreign["headers"]]
+        if any(Path(item).suffix.lower() not in (".c", ".o", ".obj") for item in links):
+            raise ProjectError("Foreign link inputs must be .c, .o or .obj")
+        if any(Path(item).suffix.lower() != ".h" for item in headers):
+            raise ProjectError("Foreign headers must be .h files")
+    all_paths = sources + links + headers
+    if len({item.lower() for item in all_paths}) != len(all_paths):
+        raise ProjectError("Duplicate or case-colliding project input paths")
+    # Avoid file/directory and case collisions on case-insensitive filesystems.
     prefixes = {}
-    for item in sources:
+    file_paths = {item.lower() for item in all_paths}
+    for item in all_paths:
         parts = item.split("/")
         if parts[0].lower() == "build":
-            raise ProjectError("Sources may not be stored in the build directory")
+            raise ProjectError("Project inputs may not be stored in the build directory")
         for i in range(1, len(parts) + 1):
             prefix = "/".join(parts[:i])
             previous = prefixes.setdefault(prefix.lower(), prefix)
             if previous != prefix:
-                raise ProjectError("Case-colliding source directories")
+                raise ProjectError("Case-colliding project input directories")
+            if i < len(parts) and prefix.lower() in file_paths:
+                raise ProjectError("Project file and directory paths collide")
     if entry not in sources:
         raise ProjectError("Entry must be an explicitly listed source")
     output = _path(doc["output"])
     if len(output.split("/")) != 2 or not output.startswith("build/"):
         raise ProjectError("Output must be one file directly inside build/")
     # Avoid writing source files or metadata through an output alias.
-    if output.lower().endswith((".rvt", ".json", ".lock")):
+    if output.lower().endswith((".rvt", ".json", ".lock", ".c", ".h", ".o", ".obj")):
         raise ProjectError("Output may not use a source or metadata extension")
-    return raw, doc, sorted(sources)
+    return raw, doc, sorted(sources), links, sorted(headers)
 
 
 def _collect(root: Path):
-    raw, doc, names = _manifest(root)
+    raw, doc, names, links, headers = _manifest(root)
     files: Dict[str, bytes] = {}
     total = 0
     for name in names:
@@ -182,6 +206,15 @@ def _collect(root: Path):
         except UnicodeError as exc:
             raise ProjectError(f"Source is not valid UTF-8: {name!r}") from exc
         files[name] = data
+    c_total = 0
+    for name in links + headers:
+        data = _read(root, name, MAX_SOURCE if name in headers else MAX_C_INPUT)
+        if not data:
+            raise ProjectError(f"Foreign input is empty: {name!r}")
+        c_total += len(data)
+        if c_total > MAX_C_TOTAL:
+            raise ProjectError("Foreign inputs exceed 32 MiB")
+        files[name] = data
     lock = {
         "schema": 1,
         "rivet": __version__,
@@ -191,7 +224,14 @@ def _collect(root: Path):
             for name in names
         ],
     }
+    if links:
+        def records(paths):
+            return [{"path": name, "sha256": _sha(files[name]), "size": len(files[name])}
+                    for name in paths]
+        lock["foreign"] = {"link": records(links), "headers": records(headers)}
     encoded = (json.dumps(lock, sort_keys=True, indent=2, ensure_ascii=True) + "\n").encode("utf-8")
+    if len(encoded) > MAX_METADATA:
+        raise ProjectError("Project lock exceeds metadata size limit")
     return doc, files, encoded
 
 
@@ -204,6 +244,14 @@ def _snapshot(files: Dict[str, bytes]):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         yield root
+
+
+def _check_source(doc, files, snapshot):
+    code = emit_c(files[doc["entry"]].decode("utf-8"),
+                  filename=str(snapshot / doc["entry"]), module_root=snapshot)
+    needs_c = "#define RIVET_FOREIGN 1\n" in code
+    if needs_c != ("foreign" in doc):
+        raise ProjectError("Foreign declarations and manifest foreign.link must be specified together")
 
 
 def _check_lock(root: Path, expected: bytes) -> None:
@@ -252,8 +300,7 @@ def init_project(path: Path, name: str = None, template: str = "hello") -> Path:
     # Verify the in-memory starter before creating anything. This needs no
     # installed C toolchain and does not execute the generated application.
     with _snapshot(files) as snapshot:
-        emit_c(files[doc["entry"]].decode("utf-8"),
-               filename=str(snapshot / doc["entry"]), module_root=snapshot)
+        _check_source(doc, files, snapshot)
     root.mkdir(exist_ok=False)
     (root / "src").mkdir(exist_ok=False)
     for filename, content in files.items():
@@ -272,8 +319,7 @@ def check_project(path: Path) -> None:
     root = _root(path)
     doc, files, _ = _collect(root)
     with _snapshot(files) as snapshot:
-        emit_c(files[doc["entry"]].decode("utf-8"),
-               filename=str(snapshot / doc["entry"]), module_root=snapshot)
+        _check_source(doc, files, snapshot)
 
 
 def project_status(path: Path) -> dict:
@@ -291,7 +337,9 @@ def project_status(path: Path) -> dict:
     return {
         "name": doc["name"], "version": doc["version"],
         "compiler_version": __version__, "entry": doc["entry"],
-        "source_count": len(files), "lock": state,
+        "source_count": len(doc["sources"]), "lock": state,
+        **({"foreign_link_count": len(doc["foreign"]["link"]),
+            "foreign_header_count": len(doc["foreign"]["headers"])} if "foreign" in doc else {}),
         "output": output_name, "output_exists": output.exists(),
     }
 
@@ -301,8 +349,7 @@ def lock_project(path: Path, update: bool = False) -> Path:
     doc, files, encoded = _collect(root)
     # A lock must be usable: imports can only resolve to listed files.
     with _snapshot(files) as snapshot:
-        emit_c(files[doc["entry"]].decode("utf-8"),
-               filename=str(snapshot / doc["entry"]), module_root=snapshot)
+        _check_source(doc, files, snapshot)
     dest = _inside(root, LOCK)
     existing = dest.exists()
     if existing:
@@ -328,14 +375,16 @@ def verify_project(path: Path) -> None:
     doc, files, encoded = _collect(root)
     _check_lock(root, encoded)
     with _snapshot(files) as snapshot:
-        emit_c(files[doc["entry"]].decode("utf-8"),
-               filename=str(snapshot / doc["entry"]), module_root=snapshot)
+        _check_source(doc, files, snapshot)
 
 
-def build_project(path: Path, compiler: str = None, *, opt_level="2", intrinsic_checks=False) -> Path:
+def build_project(path: Path, compiler: str = None, *, opt_level="2", intrinsic_checks=False,
+                  allow_c=False) -> Path:
     root = _root(path)
     doc, files, encoded = _collect(root)
     _check_lock(root, encoded)
+    if "foreign" in doc and allow_c is not True:
+        raise ProjectError("Review trusted C inputs and pass --allow-c to build this project")
     output_name = doc["output"]
     if os.name == "nt" and not output_name.lower().endswith(".exe"):
         output_name += ".exe"
@@ -345,11 +394,15 @@ def build_project(path: Path, compiler: str = None, *, opt_level="2", intrinsic_
     # No files are read from project during compilation. A changed source
     # after the snapshot cannot change the executable selected by this lock.
     with _snapshot(files) as snapshot:
+        _check_source(doc, files, snapshot)
+        links = [snapshot / name for name in doc.get("foreign", {}).get("link", [])]
         output.parent.mkdir(exist_ok=True)
         output = _inside(root, output_name)
         return build_native(files[doc["entry"]].decode("utf-8"), output,
                             filename=str(snapshot / doc["entry"]),
-                            compiler=compiler, module_root=snapshot,opt_level=opt_level,intrinsic_checks=intrinsic_checks)
+                            compiler=compiler, module_root=snapshot, opt_level=opt_level,
+                            intrinsic_checks=intrinsic_checks, link_c=links,
+                            compile_cwd=snapshot if links else None)
 
 
 def main(argv: Sequence[str] = None) -> int:
@@ -369,6 +422,8 @@ def main(argv: Sequence[str] = None) -> int:
     build.add_argument("--cc", help="local GCC-compatible compiler (default: clang/gcc/cc)")
     build.add_argument("--opt-level", choices=("0","1","2","3","s"),default="2")
     build.add_argument("--intrinsic-checks",action="store_true")
+    build.add_argument("--allow-c",action="store_true",
+                       help="explicitly trust and link the local C files pinned by this project")
     args = parser.parse_args(argv)
     try:
         if args.command == "init":
@@ -384,6 +439,8 @@ def main(argv: Sequence[str] = None) -> int:
                 print(f"{info['name']} {info['version']} | Rivet {info['compiler_version']}")
                 print(f"Entry: {info['entry']} ({info['source_count']} sources)")
                 print(f"Lock: {info['lock']}")
+                if "foreign_link_count" in info:
+                    print(f"Trusted C: {info['foreign_link_count']} link inputs, {info['foreign_header_count']} headers")
                 present = "present (not verified)" if info["output_exists"] else "missing"
                 print(f"Output: {info['output']} ({present})")
         elif args.command == "lock":
@@ -392,7 +449,7 @@ def main(argv: Sequence[str] = None) -> int:
             verify_project(args.root)
             print("Project lock verified")
         else:
-            print(f"Built {build_project(args.root, args.cc,opt_level=args.opt_level,intrinsic_checks=args.intrinsic_checks)}")
+            print(f"Built {build_project(args.root, args.cc,opt_level=args.opt_level,intrinsic_checks=args.intrinsic_checks,allow_c=args.allow_c)}")
     except (RivetError, OSError, ValueError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

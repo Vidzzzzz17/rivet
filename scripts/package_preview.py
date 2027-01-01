@@ -7,10 +7,13 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+import tempfile
+import shutil
 import sys
 
 from rivet import __version__
 from rivet.native import build_native, build_library, emit_library, library_suffix
+from rivet.project import lock_project, verify_project, build_project
 
 def digest(path):
     with path.open("rb") as file:
@@ -52,6 +55,17 @@ def main():
     byte_demo=subprocess.run([str(byte_exe)],capture_output=True,check=True,timeout=20)
     if byte_demo.stdout.splitlines()!=[b"2",b"42",b"0",b"21",b"21",b"0"]:
         raise RuntimeError("Packaged foreign bytes demo output mismatch")
+    with tempfile.TemporaryDirectory(prefix="rivet-package-foreign-") as tmp:
+        project=Path(tmp)/"foreign"
+        shutil.copytree(root/"examples"/"systems"/"foreign_project",project,ignore=shutil.ignore_patterns("build","rivet.lock"))
+        lock_project(project)
+        verify_project(project)
+        project_exe=build_project(project,allow_c=True)
+        foreign_project=output/("rivet-foreign-project"+extension)
+        shutil.copy2(project_exe,foreign_project)
+        project_result=subprocess.run([str(foreign_project)],capture_output=True,check=True,timeout=20)
+        if project_result.stdout.splitlines()!=[b"2",b"42"]:
+            raise RuntimeError("Packaged locked foreign project output mismatch")
     trait_project=root/"examples"/"systems"/"trait_project"/"main.rvt"
     trait_demo=build_native(trait_project.read_text(encoding="utf-8"),
         output/("rivet-module-traits"+extension),filename=str(trait_project),module_root=trait_project.parent)

@@ -3714,7 +3714,7 @@ def _optimization_flags(opt_level, intrinsic_checks):
 
 def build_native(source: str, output: Path, *, filename: str = "<native>",
                  compiler: str = None, module_root: Path = None, opt_level="2", intrinsic_checks=False,
-                 link_c=()) -> Path:
+                 link_c=(), compile_cwd: Path = None) -> Path:
     """Build using installed GCC/Clang, with explicit trusted adapters only."""
     flags = _optimization_flags(opt_level, intrinsic_checks)
     c_source = emit_c(source, filename=filename, module_root=module_root)
@@ -3749,6 +3749,8 @@ def build_native(source: str, output: Path, *, filename: str = "<native>",
         (p for name in ("clang", "gcc", "cc") if (p := shutil.which(name))), None)
     if not cc:
         raise NativeError("No C compiler found. Install GCC or Clang, or use emit-c.")
+    if compile_cwd is not None:
+        cc = str(Path(cc).resolve(strict=True))
     output = Path(output).absolute()
     if output.exists() or output.is_symlink():
         raise NativeError(f"Output already exists: {output}. Choose a new path.")
@@ -3761,7 +3763,8 @@ def build_native(source: str, output: Path, *, filename: str = "<native>",
             net_flags = ["-lws2_32"] if os.name == "nt" and "#define RIVET_NET 1\n" in c_source else []
             math_flags = ["-lm"] if os.name != "nt" and ("#define RIVET_MATH 1\n" in c_source or linked_paths) else []
             result = subprocess.run([cc, "-std=c11", *flags, *thread_flags, str(c_path), *linked_paths, "-o", str(binary), *net_flags, *math_flags],
-                                    capture_output=True, text=True, timeout=120, check=False)
+                                    capture_output=True, text=True, timeout=120, check=False,
+                                    cwd=compile_cwd)
             if result.returncode != 0:
                 raise NativeError("C compiler failed:\n" + result.stderr[:4000])
             # Hard-link publication cannot replace an existing target, even in a race.
