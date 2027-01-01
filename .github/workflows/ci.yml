@@ -96,7 +96,7 @@ jobs:
       - name: Verify repeatable full preview build
         if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest'
         run: python -m scripts.check_reproducible_preview
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rivet-native-preview-${{ matrix.os }}-py${{ matrix.python }}
           path: dist/
