@@ -553,6 +553,14 @@ typedef enum {
     RV_NET_CONNECT, RV_NET_SEND, RV_NET_RECEIVE, RV_NET_TOO_LARGE,
     RV_NET_TIMEOUT
 } rv_net_status;
+/* Separate enum preserves exhaustive matches on the existing client status. */
+typedef enum {
+    RV_SERVER_OK, RV_SERVER_INVALID_ADDRESS, RV_SERVER_INVALID_PORT,
+    RV_SERVER_INVALID_LIMIT, RV_SERVER_INVALID_TIMEOUT, RV_SERVER_INVALID_COUNT,
+    RV_SERVER_SOCKET, RV_SERVER_BIND, RV_SERVER_LISTEN, RV_SERVER_ACCEPT,
+    RV_SERVER_RECEIVE, RV_SERVER_SEND, RV_SERVER_TOO_LARGE, RV_SERVER_REPLY_TOO_LARGE,
+    RV_SERVER_REJECTED, RV_SERVER_TIMEOUT
+} rv_server_status;
 #ifdef RIVET_NET
 #ifdef _WIN32
 typedef SOCKET rv_socket;
@@ -709,6 +717,134 @@ done:
 #endif
     return status;
 }
+/* A scoped listener, accepting a bounded number of sequential requests. The
+   native callback gets two disjoint, fresh lexical buffers, never a raw fd.
+   A single monotonic I/O deadline includes the entire listener invocation.
+   Callback code is trusted and not preempted; time is rechecked after return. */
+typedef bool (*rv_server_handler)(const rv_buffer *, rv_buffer *);
+static rv_server_status rv_tcp_serve(const rv_buffer *host, int64_t port,
+                                     rv_server_handler handler, int64_t clients,
+                                     int64_t request_limit, int64_t reply_limit,
+                                     int64_t timeout_ms, int line) {
+    if (host->len < 7 || host->len > 15) return RV_SERVER_INVALID_ADDRESS;
+    char ip[16];
+    for (int64_t i = 0; i < host->len; ++i) {
+        uint8_t ch = host->data[i];
+        if ((ch < '0' || ch > '9') && ch != '.') return RV_SERVER_INVALID_ADDRESS;
+        ip[i] = (char)ch;
+    }
+    ip[host->len] = '\0';
+    if (port < 1 || port > 65535) return RV_SERVER_INVALID_PORT;
+    if (clients < 1 || clients > 128) return RV_SERVER_INVALID_COUNT;
+    if (request_limit < 0 || request_limit > INT64_C(16777216)
+        || reply_limit < 0 || reply_limit > INT64_C(16777216)) return RV_SERVER_INVALID_LIMIT;
+    if (timeout_ms < 1 || timeout_ms > 10000) return RV_SERVER_INVALID_TIMEOUT;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return RV_SERVER_SOCKET;
+#elif !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return RV_SERVER_SOCKET;
+#endif
+    addr.sin_port = htons((uint16_t)port);
+    rv_socket listener = RV_BAD_SOCKET, peer = RV_BAD_SOCKET;
+    rv_buffer request = {NULL, 0, 0}, reply = {NULL, 0, 0};
+    rv_server_status status = RV_SERVER_SOCKET;
+#ifdef _WIN32
+    if (InetPtonA(AF_INET, ip, &addr.sin_addr) != 1) { status = RV_SERVER_INVALID_ADDRESS; goto done; }
+#else
+    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) { status = RV_SERVER_INVALID_ADDRESS; goto done; }
+#endif
+    int64_t now = rv_now_ms();
+    if (now < 0 || now > INT64_MAX - timeout_ms) goto done;
+    int64_t deadline = now + timeout_ms;
+    listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (listener == RV_BAD_SOCKET || !rv_nonblocking(listener)) goto done;
+    int yes = 1;
+#ifdef _WIN32
+    /* Do not let another listener steal a bound address on Windows. */
+    if (setsockopt(listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                   (const char *)&yes, sizeof(yes)) != 0) goto done;
+#else
+    /* Permit restart after TIME_WAIT, not simultaneous listeners. */
+    if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR,
+                   (const char *)&yes, sizeof(yes)) != 0) goto done;
+#endif
+    if (bind(listener, (const struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        status = RV_SERVER_BIND; goto done;
+    }
+    if (listen(listener, 8) != 0) { status = RV_SERVER_LISTEN; goto done; }
+    for (int64_t served = 0; served < clients; ++served) {
+        for (;;) {
+            int ready = rv_wait_socket(listener, false, deadline);
+            if (ready <= 0) { status = ready == 0 ? RV_SERVER_TIMEOUT : RV_SERVER_ACCEPT; goto done; }
+            peer = accept(listener, NULL, NULL);
+            if (peer == RV_BAD_SOCKET && rv_would_block()) continue;
+            if (peer == RV_BAD_SOCKET) { status = RV_SERVER_ACCEPT; goto done; }
+            break;
+        }
+        if (!rv_nonblocking(peer)) { status = RV_SERVER_SOCKET; goto done; }
+#ifdef SO_NOSIGPIPE
+        if (setsockopt(peer, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&yes, sizeof(yes)) != 0) {
+            status = RV_SERVER_SOCKET; goto done;
+        }
+#endif
+        request = rv_allocate(request_limit, line);
+        int64_t received = 0;
+        for (;;) {
+            int ready = rv_wait_socket(peer, false, deadline);
+            if (ready <= 0) { status = ready == 0 ? RV_SERVER_TIMEOUT : RV_SERVER_RECEIVE; goto done; }
+            char extra;
+            bool full = received == request_limit;
+            char *dest = full ? &extra : (char *)request.data + received;
+            int count = (int)recv(peer, dest, full ? 1 : (int)(request_limit - received), 0);
+            if (count < 0 && rv_would_block()) continue;
+            if (count < 0) { status = RV_SERVER_RECEIVE; goto done; }
+            if (count == 0) break;
+            if (full) { status = RV_SERVER_TOO_LARGE; goto done; }
+            received += count;
+        }
+        request.len = received;
+        reply = rv_allocate(0, line);
+        bool accepted = handler(&request, &reply);
+        now = rv_now_ms();
+        if (now < 0) { status = RV_SERVER_SOCKET; goto done; }
+        if (now >= deadline) { status = RV_SERVER_TIMEOUT; goto done; }
+        if (!accepted) { status = RV_SERVER_REJECTED; goto done; }
+        if (reply.len > reply_limit) { status = RV_SERVER_REPLY_TOO_LARGE; goto done; }
+        int64_t sent = 0;
+        while (sent < reply.len) {
+            int ready = rv_wait_socket(peer, true, deadline);
+            if (ready <= 0) { status = ready == 0 ? RV_SERVER_TIMEOUT : RV_SERVER_SEND; goto done; }
+#ifdef MSG_NOSIGNAL
+            int flags = MSG_NOSIGNAL;
+#else
+            int flags = 0;
+#endif
+            int count = (int)send(peer, (const char *)reply.data + sent, (int)(reply.len - sent), flags);
+            if (count < 0 && rv_would_block()) continue;
+            if (count <= 0) { status = RV_SERVER_SEND; goto done; }
+            sent += count;
+        }
+        if (shutdown(peer, RV_SHUT_WRITE) != 0) { status = RV_SERVER_SEND; goto done; }
+        RV_CLOSE_SOCKET(peer);
+        peer = RV_BAD_SOCKET;
+        rv_drop(&reply);
+        rv_drop(&request);
+    }
+    status = RV_SERVER_OK;
+done:
+    rv_drop(&reply);
+    rv_drop(&request);
+    if (peer != RV_BAD_SOCKET) RV_CLOSE_SOCKET(peer);
+    if (listener != RV_BAD_SOCKET) RV_CLOSE_SOCKET(listener);
+#ifdef _WIN32
+    WSACleanup();
+#endif
+    return status;
+}
 #endif
 static uint8_t rv_u8(int64_t value, int l) {
     if (value < 0 || value > UINT8_MAX) rv_fail("u8 overflow", l);
@@ -848,8 +984,8 @@ _FLOAT_MATH = {
     "f64_clamp": 3, "f64_fma": 3,
 }
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "take_field"} | set(_WIDTHS) | set(_FLOAT_MATH)
-_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus", "Vec", "Slice"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "take_field"} | set(_WIDTHS) | set(_FLOAT_MATH)
+_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus", "ServerStatus", "Vec", "Slice"}
 
 
 @dataclass(frozen=True)
@@ -925,6 +1061,16 @@ _NET_STATUS = _EnumType("NetStatus", "rv_net_status", (
     ("ReceiveError", "RV_NET_RECEIVE"), ("TooLarge", "RV_NET_TOO_LARGE"),
     ("Timeout", "RV_NET_TIMEOUT"),
 ))
+_SERVER_STATUS = _EnumType("ServerStatus", "rv_server_status", (
+    ("Ok", "RV_SERVER_OK"), ("InvalidAddress", "RV_SERVER_INVALID_ADDRESS"),
+    ("InvalidPort", "RV_SERVER_INVALID_PORT"), ("InvalidLimit", "RV_SERVER_INVALID_LIMIT"),
+    ("InvalidTimeout", "RV_SERVER_INVALID_TIMEOUT"), ("InvalidCount", "RV_SERVER_INVALID_COUNT"),
+    ("SocketError", "RV_SERVER_SOCKET"), ("BindError", "RV_SERVER_BIND"),
+    ("ListenError", "RV_SERVER_LISTEN"), ("AcceptError", "RV_SERVER_ACCEPT"),
+    ("ReceiveError", "RV_SERVER_RECEIVE"), ("SendError", "RV_SERVER_SEND"),
+    ("TooLarge", "RV_SERVER_TOO_LARGE"), ("ReplyTooLarge", "RV_SERVER_REPLY_TOO_LARGE"),
+    ("HandlerRejected", "RV_SERVER_REJECTED"), ("Timeout", "RV_SERVER_TIMEOUT"),
+))
 
 
 def _type_label(typ):
@@ -966,7 +1112,7 @@ class _Emitter:
         self.old = {}
         self.array_types = set()
         self.records = {}
-        self.enums = {'FileStatus': _FILE_STATUS, 'NetStatus': _NET_STATUS}
+        self.enums = {'FileStatus': _FILE_STATUS, 'NetStatus': _NET_STATUS, 'ServerStatus': _SERVER_STATUS}
         self.record_declarations = []
         self.typed_vector_helpers = {}
         self.return_type = None
@@ -1621,6 +1767,37 @@ class _Emitter:
         visit(self.function_nodes[name].body)
         visit(self.function_nodes[name].contracts)
 
+    def server_handler(self, node, name, seen):
+        if name in seen:
+            return
+        if len(seen) >= 256:
+            self.err(node, "TCP handler call graph exceeds 256 functions")
+        seen.add(name)
+        effects = {"tcp_serve", "tcp_exchange", "try_read_file", "try_write_file_new",
+                   "copy_file_new", "read_file", "write_file_new", "read_byte",
+                   "write_byte", "say_utf8", "parallel_pair", "exit_status"}
+        def visit(value):
+            if isinstance(value, (tuple, list)):
+                for item in value:
+                    visit(item)
+                return
+            if not isinstance(value, (a.Node, a.Param, a.ContractClause)):
+                return
+            if isinstance(value, a.SayStmt):
+                self.err(value, "TCP handler cannot perform console I/O")
+            if isinstance(value, a.CallExpr) and isinstance(value.callee, a.IdentExpr):
+                callee = value.callee.name
+                if callee in effects:
+                    self.err(value, f"TCP handler effect is not allowed: {callee}")
+                if callee in self.functions:
+                    self.server_handler(value, callee, seen)
+            for field in fields(value):
+                if field.name != "span":
+                    visit(getattr(value, field.name))
+        target = self.function_nodes[name]
+        visit(target.body)
+        visit(target.contracts)
+
     def intrinsic(self, e, name):
         if name == "view":
             self.err(e, "view() must be bound to a lexical let or passed to a Slice parameter; views cannot escape")
@@ -1807,6 +1984,30 @@ class _Emitter:
                         del self.active_loans[loan]
         if name == "exit_status":
             self.err(e, "exit_status is only a standalone statement in the native entry program")
+        if name == "tcp_serve":
+            if self.contract:
+                self.err(e, "OS effects are not allowed in native contracts")
+            if len(e.args) != 7:
+                self.err(e, "tcp_serve requires &host, port, handler, count, request limit, reply limit, timeout")
+            handler = e.args[2]
+            if not isinstance(handler, a.IdentExpr) or handler.name not in self.functions:
+                self.err(handler, "TCP handler must name a declared native function")
+            c, params, result = self.functions[handler.name]
+            if params != [_RefType("buffer", False), _RefType("buffer", True)] or result != "bool":
+                self.err(handler, "TCP handler signature must be fn(&bytes, &mut bytes):bool")
+            self.server_handler(handler, handler.name, set())
+            loans = []
+            try:
+                host = self.borrow_arg(e.args[0], _RefType("buffer", False), loans)
+                port = self.need(e.args[1], self.expr(e.args[1]), "int")
+                controls = [self.need(arg, self.expr(arg), "int") for arg in e.args[3:]]
+                self.uses_net = True
+                return self.temp(_SERVER_STATUS, f"rv_tcp_serve({host}, {port}, {c}, {', '.join(controls)}, {e.span.line})")
+            finally:
+                for loan in reversed(loans):
+                    self.active_loans[loan].pop()
+                    if not self.active_loans[loan]:
+                        del self.active_loans[loan]
         if name in ("try_read_file", "try_write_file_new", "tcp_exchange"):
             if self.contract:
                 self.err(e, "OS effects are not allowed in native contracts")

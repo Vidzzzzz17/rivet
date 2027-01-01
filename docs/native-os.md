@@ -38,4 +38,5 @@ directory traversal, arbitrary file handles, general networking, subprocesses,
 asynchronous I/O, foreign pointers or general OS system call access.
 
 Alpha 12 adds [recoverable file read/write and bounded IPv4 TCP exchange](native-io.md).
+Alpha 28 adds [scoped TCP listeners with native handlers](native-io.md#alpha-28-scoped-tcp-listeners).
 For recoverable copy errors and explicit process exit statuses, see [native enums](native-enums.md). The earlier trapping APIs above remain unchanged.

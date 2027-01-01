@@ -144,6 +144,37 @@ say_utf8(&response)
                 raise RuntimeError(f"native TCP sanitizer failure: {result.stderr!r}")
         print("recoverable file I/O and real loopback TCP: UBSan and heap balance passed")
 
+        # The generated listener is exercised through a real socket, including
+        # both a successful request and cleanup on an oversized request.
+        from test_native_tcp_server import HANDLER, HOST, free_port, exchange
+        for payload, limit, status, expected in (
+            (bytes(range(256))*64, 16384, "Ok", (bytes(range(256))*64)[::-1]),
+            (b"oversize", 3, "TooLarge", b""),
+            (b"", 0, "Ok", b""),
+        ):
+            port = free_port()
+            source = HANDLER+HOST+f"say tcp_serve(&host,{port},reverse_bytes,1,{limit},16384,5000)==ServerStatus.{status}\n"
+            c = root / "listener.c"
+            executable = root / "listener"
+            c.write_text(emit_c(source), encoding="utf-8")
+            subprocess.run(["cc", "-std=c11", "-O1", "-fsanitize=undefined,float-cast-overflow",
+                            "-ffp-contract=off", "-fno-sanitize-recover=all", "-DRIVET_TRACK_HEAP",
+                            str(c), "-o", str(executable)], check=True, timeout=120)
+            with subprocess.Popen([str(executable)], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                try:
+                    try:
+                        reply = exchange(port, proc, payload)
+                    except (ConnectionResetError, BrokenPipeError):
+                        if status == "Ok": raise
+                        reply = b""
+                    out, err = proc.communicate(timeout=10)
+                    if proc.returncode or out != b"true\n" or err or reply != expected:
+                        raise RuntimeError(f"native server sanitizer failure: {err!r}")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill();proc.communicate()
+        print("Native listening sockets: binary, empty and oversized requests passed UBSan and heap balance")
+
         failures = [
             ('let b=buffer(1)\nb[0]=u8(resize(&mut b,0))\n', b"index out of bounds"),
             ('fn f(n:i64):i64\nreturn f(n+1)\nend\nsay f(0)\n', b"call depth limit"),

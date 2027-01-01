@@ -1,0 +1,31 @@
+# A local, bounded echo server. Each request receives a fresh reply.
+fn echo(request:&bytes, reply:&mut bytes):bool
+    append_bytes(&mut reply,&request)
+    return true
+end
+fn decimal_port(text:&bytes):i64
+    if len(text)==0 or len(text)>5
+        return 0
+    end
+    let port=0
+    for i in 0..len(text)
+        let digit=i64(text[i])-48
+        if digit<0 or digit>9
+            return 0
+        end
+        port=port*10+digit
+    end
+    return port
+end
+if arg_count()!=1
+    say "Usage: tcp_server PORT"
+    exit_status(2)
+end
+let host=bytes_from("127.0.0.1")
+let port_text=arg_bytes(0)
+let status=tcp_serve(&host,decimal_port(&port_text),echo,1,1048576,1048576,10000)
+if status!=ServerStatus.Ok
+    say "TCP server did not complete."
+    exit_status(1)
+end
+say "Served one request."

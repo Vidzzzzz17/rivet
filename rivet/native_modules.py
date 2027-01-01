@@ -209,10 +209,10 @@ class _Linker:
                     callee = a.IdentExpr(qualified(callee, callee.target.name, callee.name), callee.span)
                 else:
                     callee = rewrite(callee)
-                if isinstance(callee, a.IdentExpr) and callee.name == "parallel_pair" and len(node.args) == 4:
+                if isinstance(callee, a.IdentExpr) and ((callee.name == "parallel_pair" and len(node.args) == 4) or (callee.name == "tcp_serve" and len(node.args) == 7)):
                     operands = []
                     for index, arg in enumerate(node.args):
-                        if index in (0, 2) and isinstance(arg, a.IdentExpr) and arg.name in symbols:
+                        if index in ((0, 2) if callee.name == "parallel_pair" else (2,)) and isinstance(arg, a.IdentExpr) and arg.name in symbols:
                             operands.append(replace(arg, name=symbols[arg.name]))
                         else:
                             operands.append(rewrite(arg))
