@@ -89,10 +89,11 @@ class MapExpr(Expr):
 
 @dataclass
 class BorrowExpr(Expr):
-    """Native-only call-scoped borrow of an entire local binding."""
+    """Native-only borrow rooted in a local binding, with optional projections."""
     name: str
     mutable: bool
     span: SourceSpan
+    projections: Tuple[str | Expr, ...] = ()
 
 
 @dataclass

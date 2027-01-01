@@ -1221,7 +1221,7 @@ class _Emitter:
         if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr):
             name = e.callee.name
             if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
-                typ, _ = self.lookup(e.args[0], e.args[0].name, borrowing=True)
+                typ = self.borrow_target_type(e.args[0])
                 return isinstance(typ, _VectorType) and _owned(typ.element)
             return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field") or (
                 name in self.functions and _owned(self.functions[name][2])) or (
@@ -1339,20 +1339,62 @@ class _Emitter:
                         del self.active_loans[loan]
         return self.call(e, name, want_owner=True)
 
+    def projection_element(self, arg, typ):
+        if typ == "buffer":
+            return "byte"
+        if isinstance(typ, (_VectorType, _SliceType)):
+            return typ.element
+        if isinstance(typ, tuple):
+            return typ[0]
+        self.err(arg, "Borrowed indexing requires an array, bytes, vector or slice")
+
+    def borrow_target_type(self, arg):
+        # Resolve the static type without evaluating dynamic indices.
+        typ, _ = self.lookup(arg, arg.name, borrowing=True)
+        for part in arg.projections:
+            typ = self.field(arg, typ, part)[0] if isinstance(part, str) else self.projection_element(arg, typ)
+        return typ
+
     def borrow_arg(self, arg, expected, loans):
         if not isinstance(arg, a.BorrowExpr) or arg.mutable != expected.mutable:
             self.err(arg, f"Expected explicit {_type_label(expected)} borrow")
-        typ, c = self.lookup(arg, arg.name, borrowing=True)
+        root_type, c = self.lookup(arg, arg.name, borrowing=True)
+        typ = self.borrow_target_type(arg)
         if typ != expected.target:
             self.err(arg, f"Borrow type mismatch: expected {_type_label(expected.target)}, got {_type_label(typ)}")
-        if arg.mutable and self.ref_params.get(arg.name) is False:
+        if arg.mutable and (self.ref_params.get(arg.name) is False or
+                            (isinstance(root_type, _SliceType) and not root_type.mutable)):
             self.err(arg, f"Cannot mutably borrow shared reference {arg.name!r}")
         existing = self.active_loans.get(arg.name, [])
         if existing and (arg.mutable or any(existing)):
             self.err(arg, f"Conflicting loans of {arg.name!r}: exclusive borrow requires unique access")
+        # Lock the entire root before evaluating indices. This prevents a
+        # later argument or index computation from moving/resizing the root.
         self.active_loans.setdefault(arg.name, []).append(arg.mutable)
         loans.append(arg.name)
-        return f"&({c})"
+        current = root_type
+        for part in arg.projections:
+            if isinstance(part, str):
+                current, member = self.field(arg, current, part)
+                c = f"({c}).{member}"
+            else:
+                element = self.projection_element(arg, current)
+                idx = self.need(part, self.expr(part), "int")
+                length = str(current[1]) if isinstance(current, tuple) else f"({c}).len"
+                checked = self.fresh()
+                self.emit(f"size_t {checked} = rv_index({idx}, {length}, {part.span.line});")
+                qualifier = "" if arg.mutable else "const "
+                data = (f"(({qualifier}{self.ctype(element)} *)({c}).data)"
+                        if isinstance(current, (_VectorType, _SliceType)) else f"({c}).data")
+                c = f"{data}[{checked}]"
+                current = element
+        if not arg.projections:
+            return f"&({c})"
+        # Materialize the checked projected address exactly once, before later
+        # arguments. C's unspecified argument evaluation order cannot move it.
+        pointer = self.fresh()
+        self.emit(f"{self.ctype(expected)} {pointer} = &({c});")
+        return pointer
 
     def borrow_view_arg(self, arg, expected, loans):
         # Direct view() expressions borrow their source only until this call
@@ -1365,6 +1407,8 @@ class _Emitter:
         else:
             if not isinstance(arg, a.BorrowExpr) or arg.mutable != expected.mutable:
                 self.err(arg, f"Expected explicit {_type_label(expected)} reborrow or view()")
+            if arg.projections:
+                self.err(arg, "Slice descriptor reborrow requires a named view")
             actual, c = self.lookup(arg, arg.name, borrowing=True)
             if not isinstance(actual, _SliceType) or actual.element != expected.element:
                 self.err(arg, f"Slice argument requires {_type_label(expected)}")
@@ -1435,7 +1479,7 @@ class _Emitter:
             if len(e.args) != arity or not isinstance(e.args[0], a.BorrowExpr):
                 self.err(e, f"{name} expects {arity} arguments including an explicit borrow")
             target = e.args[0]
-            typ, _ = self.lookup(target, target.name, borrowing=True)
+            typ = self.borrow_target_type(target)
             if not isinstance(typ, _VectorType) and not (name == "sum_range" and typ == "buffer"):
                 self.err(e, f"{name} requires Vec[T]" + (" or bytes" if name=="sum_range" else ""))
             elem = typ.element if isinstance(typ, _VectorType) else "byte"
@@ -1481,7 +1525,7 @@ class _Emitter:
         if len(e.args) != arity or not isinstance(e.args[0], a.BorrowExpr):
             self.err(e, f"{name} expects an explicit vector borrow and {arity-1} additional arguments")
         target = e.args[0]
-        typ, _ = self.lookup(target, target.name, borrowing=True)
+        typ = self.borrow_target_type(target)
         if not isinstance(typ, _VectorType):
             self.err(e, f"{name} requires Vec[T]")
         elem = typ.element
@@ -1895,7 +1939,7 @@ class _Emitter:
         if len(call.args) != 3 or not isinstance(call.args[0], a.BorrowExpr):
             self.err(call, "view() requires an explicit &root or &mut root, start, end")
         arg, start_expr, end_expr = call.args
-        root_type, root = self.lookup(arg, arg.name, borrowing=True)
+        root_type = self.borrow_target_type(arg)
         if isinstance(root_type, _VectorType):
             element = root_type.element
         elif root_type == "buffer":
@@ -1912,7 +1956,8 @@ class _Emitter:
             self.err(call, "Views require copyable elements; nested owners cannot be borrowed as slices")
         # Register the loan BEFORE evaluating bounds, exactly like a call.
         # A later bound expression cannot resize, mutate or move the root.
-        self.borrow_arg(arg, _RefType(root_type, arg.mutable), loans)
+        ptr = self.borrow_arg(arg, _RefType(root_type, arg.mutable), loans)
+        root = f"(*({ptr}))"
         start = self.need(start_expr, self.expr(start_expr), "int")
         end = self.need(end_expr, self.expr(end_expr), "int")
         length = str(root_type[1]) if isinstance(root_type, tuple) else f"{root}.len"
