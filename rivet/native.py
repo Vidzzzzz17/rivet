@@ -411,6 +411,73 @@ static int64_t rv_atomic_add(const rv_atomic_handle *h,int64_t delta,int line) {
 #endif
     }
 }
+typedef struct {
+    rv_worker fn;
+    const int64_t *input;
+    int64_t *output;
+    int64_t first, end, lane;
+} rv_map_task;
+static void rv_map_run(rv_map_task *task) {
+    int64_t prior_lane = rv_lane;
+    rv_lane = task->lane;
+    for (int64_t i = task->first; i < task->end; ++i)
+        task->output[i] = task->fn(task->input[i]);
+    rv_lane = prior_lane;
+}
+#ifdef _WIN32
+static unsigned __stdcall rv_map_start(void *arg) {
+    rv_map_run((rv_map_task *)arg);
+    return 0;
+}
+#else
+static void *rv_map_start(void *arg) {
+    rv_map_run((rv_map_task *)arg);
+    return NULL;
+}
+#endif
+/* Each chunk writes disjoint initialized i64 slots. Input remains loaned
+   until every native thread has joined. Allocation happens on the caller. */
+static rv_buffer rv_parallel_map(const int64_t *input, int64_t count,
+                                  rv_worker fn, int64_t lanes, int line) {
+    if (lanes < 1 || lanes > 8) rv_fail("parallel_map lanes must be 1..8", line);
+    rv_buffer output = rv_allocate(0, line);
+    rv_vector_reserve(&output, count, sizeof(int64_t), line);
+    if (!count) return output;
+    if (lanes > count) lanes = count;
+    rv_map_task tasks[8];
+#ifdef _WIN32
+    HANDLE threads[7];
+#else
+    pthread_t threads[7];
+#endif
+    int64_t base = count / lanes, remainder = count % lanes, first = 0;
+    for (int64_t i = 0; i < lanes; ++i) {
+        int64_t end = first + base + (i < remainder);
+        tasks[i] = (rv_map_task){fn,input,(int64_t *)output.data,first,end,i};
+        first = end;
+        if (!i) continue;
+#ifdef _WIN32
+        uintptr_t raw = _beginthreadex(NULL, 0, rv_map_start, &tasks[i], 0, NULL);
+        if (!raw) rv_fail("cannot start native map worker", line);
+        threads[i-1] = (HANDLE)raw;
+#else
+        if (pthread_create(&threads[i-1],NULL,rv_map_start,&tasks[i]) != 0)
+            rv_fail("cannot start native map worker", line);
+#endif
+    }
+    rv_map_run(&tasks[0]);
+    for (int64_t i = 1; i < lanes; ++i) {
+#ifdef _WIN32
+        DWORD joined = WaitForSingleObject(threads[i-1],INFINITE);
+        BOOL closed = CloseHandle(threads[i-1]);
+        if (joined != WAIT_OBJECT_0 || !closed) rv_fail("cannot join native map worker", line);
+#else
+        if (pthread_join(threads[i-1],NULL) != 0) rv_fail("cannot join native map worker", line);
+#endif
+    }
+    output.len = count;
+    return output;
+}
 typedef int64_t (*rv_atomic_worker)(const rv_atomic_handle *,int64_t);
 typedef struct { rv_atomic_worker fn; const rv_atomic_handle *cell; int64_t argument,result; } rv_atomic_task;
 #ifdef _WIN32
@@ -1588,7 +1655,7 @@ _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_
 _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
                       "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "take_field", "replace_owned"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "take_field", "replace_owned"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ServerStatus", "Vec", "Slice"}
 
 
@@ -2209,7 +2276,7 @@ class _Emitter:
             if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
                 typ = self.borrow_target_type(e.args[0])
                 return isinstance(typ, _VectorType) and _owned(typ.element)
-            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "file_handle", "socket_handle", "listener_handle", "atomic_i64") or (
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "file_handle", "socket_handle", "listener_handle", "atomic_i64", "parallel_map") or (
                 name in self.functions and _owned(self.functions[name][2])) or (
                 name in self.records and self.records[name][0].owned)
         return False
@@ -2244,6 +2311,8 @@ class _Emitter:
         name = e.callee.name
         if name == "move":
             return self.take(e)
+        if name == "parallel_map":
+            return self.parallel_map(e)
         if name == "atomic_i64":
             if self.contract or len(e.args)!=1:
                 self.err(e,"atomic_i64() requires one i64 argument outside contracts")
@@ -2594,7 +2663,7 @@ class _Emitter:
         seen.add(name)
         effects = {"tcp_serve", "tcp_exchange", "try_read_file", "try_write_file_new",
                    "copy_file_new", "read_file", "write_file_new", "read_byte",
-                   "write_byte", "say_utf8", "parallel_pair", "exit_status"} | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
+                   "write_byte", "say_utf8", "parallel_pair", "parallel_map", "exit_status"} | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
         def visit(value):
             if isinstance(value, (tuple, list)):
                 for item in value:
@@ -2622,7 +2691,7 @@ class _Emitter:
             self.err(e, "view() must be bound to a lexical let or passed to a Slice parameter; views cannot escape")
         if name == "split_at":
             self.err(e, "split_at() requires a two-name lexical let binding")
-        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","replace_owned","file_handle","socket_handle","listener_handle"):
+        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","replace_owned","file_handle","socket_handle","listener_handle","parallel_map"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
         if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
             writes = name != "sum_range"
@@ -2675,6 +2744,33 @@ class _Emitter:
         if name in ("push", "pop", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
+
+    def parallel_map(self, e):
+        if self.contract or len(e.args) != 3:
+            self.err(e, "parallel_map requires shared i64 vector/slice, worker, lanes outside contracts")
+        source, fn, lanes = e.args
+        if not isinstance(fn, a.IdentExpr) or fn.name not in self.functions:
+            self.err(fn, "Map worker must name a declared native function")
+        c, params, result = self.functions[fn.name]
+        if params != ["int"] or result != "int":
+            self.err(fn, "Map worker signature must be fn(i64):i64")
+        self.worker(fn, fn.name, set(), "Map worker", allow_lane=False)
+        loans = []
+        try:
+            if isinstance(source, a.BorrowExpr) and self.borrow_target_type(source) == _VectorType("int"):
+                ptr = self.borrow_arg(source, _RefType(_VectorType("int"), False), loans)
+                data, length = f"({ptr})->data", f"({ptr})->len"
+            else:
+                view = self.borrow_view_arg(source, _SliceType("int", False), loans)
+                data, length = f"{view}.data", f"{view}.len"
+            n = self.need(lanes, self.expr(lanes), "int")
+            self.uses_threads = True
+            out = self.fresh()
+            self.emit(f"rv_buffer {out}=rv_parallel_map((const int64_t *){data}, {length}, {c}, {n}, {e.span.line});")
+            return _VectorType("int"), out
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
 
     def atomic_operation(self,e,name):
         if self.contract:

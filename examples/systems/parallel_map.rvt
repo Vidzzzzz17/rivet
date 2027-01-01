@@ -1,0 +1,11 @@
+fn square(x:i64):i64=x*x
+let values:Vec[i64]=vec()
+for i in 0..12
+    let n=push(&mut values,i)
+end
+let output=parallel_map(&values,square,4)
+say len(output)
+say output[11]
+let selected=parallel_map(view(&values,2,5),square,8)
+say selected[0]
+say selected[2]

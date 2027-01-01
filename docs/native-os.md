@@ -44,3 +44,7 @@ For recoverable copy errors and explicit process exit statuses, see [native enum
 ## Shared atomic concurrency (Alpha 43)
 
 See [native atomic cells and scoped workers](native-atomics.md). Rivet can share an explicit atomic i64 cell with two joined native workers; general shared mutable data and detached threads remain unsupported.
+
+## Ordered parallel mapping (Alpha 44)
+
+See [native parallel map](native-parallel-map.md) for bounded pure-worker computation over shared i64 vectors and slices.

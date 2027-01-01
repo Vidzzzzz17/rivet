@@ -15,7 +15,7 @@ The native compiler and managed runtime support distinct language subsets. Begin
 | Arithmetic | [Native numerics](native-numerics.md) |
 | Memory | [Borrowing](native-borrows.md) · [Heap buffers](native-heap.md) · [Slice views](native-views.md) |
 | Collections | [UTF-8](native-strings.md) · [Vectors](native-vectors.md) · [Bulk operations](native-bulk.md) |
-| Runtime | [OS](native-os.md) · [Atomic concurrency](native-atomics.md) · [Persistent file handles](native-file-handles.md) · [Persistent TCP](native-socket-handles.md) · [TCP listeners](native-listener-handles.md) · [I/O and TCP](native-io.md) · [Packaging and benchmarks](native-runtime.md) |
+| Runtime | [OS](native-os.md) · [Atomic concurrency](native-atomics.md) · [Parallel map](native-parallel-map.md) · [Persistent file handles](native-file-handles.md) · [Persistent TCP](native-socket-handles.md) · [TCP listeners](native-listener-handles.md) · [I/O and TCP](native-io.md) · [Packaging and benchmarks](native-runtime.md) |
 | Interop | [ABI and optimization](native-abi.md) · [C imports](native-foreign.md) · [Byte-span imports](native-foreign-bytes.md) |
 
 ## Tools and reliability

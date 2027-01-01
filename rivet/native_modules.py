@@ -238,10 +238,13 @@ class _Linker:
                     callee = a.IdentExpr(qualified(callee, callee.target.name, callee.name), callee.span)
                 else:
                     callee = rewrite(callee)
-                if isinstance(callee, a.IdentExpr) and ((callee.name == "parallel_pair" and len(node.args) == 4) or (callee.name == "tcp_serve" and len(node.args) == 7)):
+                callback_positions = {"parallel_pair": (4, (0, 2)), "atomic_pair": (5, (1, 3)),
+                                      "parallel_map": (3, (1,)), "tcp_serve": (7, (2,))}
+                callback = callback_positions.get(callee.name) if isinstance(callee, a.IdentExpr) else None
+                if callback and len(node.args) == callback[0]:
                     operands = []
                     for index, arg in enumerate(node.args):
-                        if index in ((0, 2) if callee.name == "parallel_pair" else (2,)) and isinstance(arg, a.IdentExpr) and arg.name in symbols:
+                        if index in callback[1] and isinstance(arg, a.IdentExpr) and arg.name in symbols:
                             operands.append(replace(arg, name=symbols[arg.name]))
                         else:
                             operands.append(rewrite(arg))
