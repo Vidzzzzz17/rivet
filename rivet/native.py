@@ -2071,6 +2071,7 @@ class _Emitter:
         self.owner_scopes = [[]]
         self.owner_types = {}
         self.loop_scopes = []
+        self.loop_ownership = []  # (outer owners, conservative entry state)
         self.moved = set()
 
     def err(self, node, message):
@@ -2756,8 +2757,6 @@ class _Emitter:
         owner_scope = next((i for i, owners in enumerate(self.owner_scopes) if cname in owners), -1)
         if owner_scope < 0:
             self.err(arg, "Partial ownership requires a live local owner")
-        if self.loop_scopes and owner_scope < self.loop_scopes[-1]:
-            self.err(arg, "Cannot change partial ownership of an outer record in a repeating loop")
         return typ, place, (cname, path)
 
     def take_member(self, e):
@@ -3603,6 +3602,21 @@ class _Emitter:
             self.ref_params.pop(name,None)
         self.scopes.pop()
 
+    def enter_loop_ownership(self):
+        # Only owners that survive this iteration participate in its invariant.
+        # Loop-local owners are cleaned on every edge and may be consumed.
+        outer = {owner for scope in self.owner_scopes for owner in scope}
+        self.loop_ownership.append((outer, self.outer_move_state(outer)))
+
+    def outer_move_state(self, outer):
+        return {item for item in self.moved
+                if (item[0] if isinstance(item, tuple) else item) in outer}
+
+    def check_loop_ownership(self, node):
+        outer, entry = self.loop_ownership[-1]
+        if self.outer_move_state(outer) != entry:
+            self.err(node, "Partial ownership of outer records must match loop entry on every loop edge; restore moved members first")
+
     def block(self, body):
         self.enter_scope()
         self.depth += 1
@@ -3947,11 +3961,15 @@ class _Emitter:
             self.emit("while (true) {")
             self.depth += 1
             self.loop_scopes.append(len(self.scopes))
+            self.enter_loop_ownership()
             cond = self.need(s, self.expr(s.condition), "bool")
+            self.check_loop_ownership(s.condition)
             self.emit(f"if (!{cond}) break;")
             self.depth -= 1
             self.loop += 1
             self.block(s.body)
+            self.check_loop_ownership(s)
+            self.loop_ownership.pop()
             self.loop_scopes.pop()
             self.loop -= 1
             self.emit("}")
@@ -3964,6 +3982,7 @@ class _Emitter:
             self.emit(f"for (int64_t {iterator} = {start}; {iterator} < {stop}; ++{iterator}) {{")
             self.depth += 1
             self.loop_scopes.append(len(self.scopes))
+            self.enter_loop_ownership()
             self.enter_scope()
             self.define(s, s.var_name, "int", iterator)
             self.loop += 1
@@ -3971,12 +3990,15 @@ class _Emitter:
                 self.stmt(stmt)
             self.loop -= 1
             self.leave_scope()
+            self.check_loop_ownership(s)
+            self.loop_ownership.pop()
             self.loop_scopes.pop()
             self.depth -= 1
             self.emit("}")
         elif isinstance(s, (a.BreakStmt, a.ContinueStmt)):
             if not self.loop:
                 self.err(s, "Loop control outside loop")
+            self.check_loop_ownership(s)
             self.cleanup(self.loop_scopes[-1])
             self.emit("break;" if isinstance(s, a.BreakStmt) else "continue;")
         elif isinstance(s, a.ReturnStmt):
