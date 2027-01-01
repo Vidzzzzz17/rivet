@@ -1,0 +1,4 @@
+extern fn fill(data:&mut bytes, value:u8):i64 as rivet_ffi_project_fill
+let data=buffer(2)
+say fill(&mut data,u8(21))
+say i64(data[0])+i64(data[1])

@@ -92,7 +92,7 @@ to choose an installed compiler.
 
 ## Lock and build rules
 
-- The manifest requires exactly the six fields shown. Entry and all
+- The manifest requires the six fields shown and optionally a `foreign` section. Entry and all
   transitive local imports must be listed in sources.
 - Paths must be portable relative paths using forward slashes, without
   parent components, drive prefixes, links, reparse points, Windows device
@@ -106,9 +106,9 @@ to choose an installed compiler.
 - Lock creation checks that the listed sources can be linked and emitted
   as native C. Verify checks both the lock and native semantics; build
   compiles the exact locked snapshot using the normal native compiler.
-  Unlisted imports cannot be loaded from the original project: all compiler
-  input files are copied from the verified in-memory bytes into a private
-  temporary directory first.
+  Unlisted Rivet imports cannot be loaded from the original project: listed
+  inputs are copied from the verified in-memory bytes into a private
+  temporary directory first. For trusted C, see its separate boundary below.
 - The lock is deterministic across identical source bytes, not a signature
   or guarantee about the authorship of a file. A source edit, changed
   manifest bytes or Rivet version change requires a reviewed lock refresh:
@@ -127,3 +127,54 @@ the installed C toolchain, platform and settings may differ. It does not
 sandbox application execution or protect against a hostile process actively
 racing directory changes. Build trusted project source and use a trusted
 local compiler. No registry dependencies or network access are implemented.
+
+
+## Trusted C projects (Alpha 40)
+
+Add the optional `foreign` object to a manifest:
+
+```json
+"foreign": {
+  "link": ["c/adapter.c"],
+  "headers": ["c/config.h"]
+}
+```
+
+List 1–16 local `.c`, `.o` or `.obj` link inputs and 0–16 local `.h`
+headers. An explicit foreign declaration in Rivet source is required,
+and foreign declarations require the manifest section. Link order follows
+the manifest. Inputs are regular, nonempty local files with the same
+portable path and no-link requirements as Rivet source; they cannot be
+stored in build/. Link inputs are limited to 16 MiB each, headers to 1 MiB
+each, and their aggregate to 32 MiB. Headers and adapters share the path
+collision checks with Rivet inputs. The original pure-Rivet lock format is
+unchanged (compiler-version changes still require a reviewed refresh).
+The new lock includes exact byte sizes and SHA-256 digests of link files
+and headers in separate lists. A header or object edit invalidates it.
+
+```sh
+python -m rivet.project --root examples/systems/foreign_project lock
+python -m rivet.project --root examples/systems/foreign_project verify
+python -m rivet.project --root examples/systems/foreign_project build --allow-c
+./examples/systems/foreign_project/build/foreign-project
+```
+
+Expected output is 2 then 42. On Windows use the .exe extension. Each
+build requires the explicit `--allow-c` flag when the project contains
+foreign inputs, even when the lock is current. Python API callers must
+pass `allow_c=True`. Check, lock, status and verify do not invoke the C
+compiler or execute the adapter. They validate Rivet source and exact
+listed file bytes; a C compilation error remains a build-time error.
+Compilation uses a private snapshot as its working directory, preserving
+relative quoted includes among declared inputs. Stale locks and missing
+opt-in are rejected before an output directory is created.
+
+**Trust boundary:** this is not a hermetic C compiler or a sandbox. Review
+all C code/objects and all headers; C preprocessor absolute includes,
+system toolchain headers/libraries, environment-based search paths and
+other host inputs are not pinned by this lock. An arbitrary trusted C
+adapter can still access the host or violate Rivet's memory contract. In
+particular, a relative unlisted sibling header in the original project is
+not copied, but C may explicitly refer to other host paths. Do not build
+untrusted native projects. No network dependency resolution, arbitrary
+linker flags or bit-identical executable guarantees are supplied.

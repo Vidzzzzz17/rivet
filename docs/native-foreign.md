@@ -62,10 +62,10 @@ The checked repository example prints 42, 5, true and 7 on separate lines.
   rejected). The compiler receives canonical absolute argument paths.
   Missing symbols or C compiler errors fail the build and do not publish
   a partial executable; existing outputs remain untouched.
-- The offline manifest-based project build does not yet bind foreign files
-  into its lock; use the explicit standalone `rivet build ... --link-c`
-  path instead. No implicit library lookup/download, arbitrary linker
-  flags, headers inferred from source, dynamic loader or foreign callbacks.
+- Alpha 40 supports [locked project-local foreign inputs](native-projects.md#trusted-c-projects-alpha-40)
+  with explicit `--allow-c`. Standalone `rivet build ... --link-c` remains
+  available. No implicit library downloads, arbitrary linker flags,
+  dynamic loader or foreign callbacks.
 
 **Trust boundary.** A C ABI declaration is a user-provided contract about the
 actual C implementation. Rivet cannot verify that implementation's signature,

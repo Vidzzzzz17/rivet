@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a39 (development preview)
+## 1.2.0a40 (development preview)
+
+- Locked native projects can explicitly enumerate trusted local C adapter source/object files and headers. Exact SHA-256 pinning, private snapshots, checked portable paths, bounded metadata, explicit build-only --allow-c consent and no partial output. Real module-compatible C byte-adapter project and mutation/tampering regressions; original pure Rivet manifest/lock layout retained.
+
+## 1.2.0a39
 
 - Explicit trusted C imports accept shared/exclusive byte-buffer and u8-slice borrows. Each flattens to a bounded pointer plus exact initialized length, with empty spans represented as NULL and zero. Existing static loan/effect and return guards retained. Actual C source integration, module/generic/projected/named-view tests, sanitizer checks and a packaged example.
 
