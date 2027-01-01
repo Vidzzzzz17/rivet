@@ -29,7 +29,7 @@ let points:Vec[Point]=vec()
 let p=Point(7,9)
 push(&mut points,p)
 p.x=11
-push(&mut points,Point(8,10))
+insert_at(&mut points,1,Point(8,10))
 let relocated=swap_remove(&mut points,0)
 let remaining=remove_at(&mut points,0)
 let copied=Point(relocated.x,remaining.y)
