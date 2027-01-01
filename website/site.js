@@ -23,12 +23,12 @@ window.addEventListener("scroll",()=>{if(!scheduled){scheduled=true;requestAnima
 
 function highlight(target){
  const value=target.textContent;
- const re=/(#[^\n]*|"[^"\n]*"|\b(?:fn|return|end|let|say|mut|match|case|enum|struct|field|if|elif|else|for|in|while|requires|ensures|import|from|as|true|false)\b|\b(?:i64|i32|i16|u8|u16|u32|bool|str|bytes)\b|\b\d+\b)/g;
+ const re=/(#[^\n]*|"[^"\n]*"|\b(?:fn|return|end|let|say|mut|match|case|enum|struct|field|if|elif|else|for|in|while|requires|ensures|import|from|as|true|false)\b|\b(?:i64|i32|i16|u8|u16|u32|bool|str|bytes|f64|Vec)\b|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)/g;
  let pos=0;const frag=document.createDocumentFragment();
  for(const m of value.matchAll(re)){
   frag.append(document.createTextNode(value.slice(pos,m.index)));
   const span=document.createElement("span");span.textContent=m[0];
-  span.className=m[0].startsWith("#")?"tok-comment":m[0].startsWith('"')?"tok-string":/^\d/.test(m[0])?"tok-number":/^(i64|i32|i16|u8|u16|u32|bool|str|bytes)$/.test(m[0])?"tok-type":"tok-keyword";
+  span.className=m[0].startsWith("#")?"tok-comment":m[0].startsWith('"')?"tok-string":/^\d/.test(m[0])?"tok-number":/^(i64|i32|i16|u8|u16|u32|bool|str|bytes|f64|Vec)$/.test(m[0])?"tok-type":"tok-keyword";
   frag.append(span);pos=m.index+m[0].length;
  }
  frag.append(document.createTextNode(value.slice(pos)));target.replaceChildren(frag);
