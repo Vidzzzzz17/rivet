@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a43 (development preview)
+## 1.2.0a44 (development preview)
+
+- Bounded ordered native `parallel_map` over shared i64 vectors and slices, with 1–8 real joined OS worker lanes, independent output allocation, static transitive effect checking and input loans that survive argument evaluation. Randomized serial oracle, empty/small partitions, module callbacks, checked runtime failures, heap/UBSan and a native eight-thread barrier test.
+
+## 1.2.0a43
 
 - Native standalone AtomicI64 owner, sequentially consistent atomic read/exchange/compare-exchange and overflow-checked fetch-add. Scoped atomic_pair runs two native workers sharing only an explicitly borrowed atomic cell, with joined lifetime and checked static effects; real contention, 100 compare-exchange races, recursive helper/ownership and sanitizer tests. No arbitrary shared mutable references or detached threads.
 
