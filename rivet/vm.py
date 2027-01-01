@@ -7,7 +7,7 @@ import os
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from .builtins import create_builtins
-from .bytecode import CodeObject, CompiledContract, CompiledStructDef, OpCode
+from .bytecode import CodeObject, CompiledContract, CompiledStructDef, Instruction, OpCode
 from .compiler import Compiler
 from .errors import ContractError, RivetError, RivetRuntimeError, SourceSpan, UserThrownError
 from .lexer import Lexer
@@ -75,6 +75,22 @@ class _CallFrame:
     call_span: Optional[SourceSpan] = None
 
 
+class _TracingInstructions:
+    """Opt-in dispatch proxy; the normal interpreter still indexes its list."""
+
+    def __init__(self, instructions, frame, hook):
+        self._instructions = instructions
+        self._frame = frame
+        self._hook = hook
+
+    def __getitem__(self, index):
+        instruction = self._instructions[index]
+        # Observe before executing the opcode, outside Rivet's exception
+        # handler, so a debugger abort cannot be caught by user code.
+        self._hook(self._frame, instruction)
+        return instruction
+
+
 class VirtualMachine:
     """Execute compiled Rivet bytecode with closures, contracts, structs, and exceptions."""
 
@@ -83,8 +99,11 @@ class VirtualMachine:
         output: Optional[Callable[[str], None]] = None,
         module_cache: Optional[Dict[str, RivetModule]] = None,
         loading_modules: Optional[set] = None,
+        *,
+        trace_hook: Optional[Callable[[_CallFrame, Instruction], None]] = None,
     ) -> None:
         self._output = output or print
+        self._trace_hook = trace_hook
         self.globals = Environment()
         for name, builtin in create_builtins().items():
             self.globals.define(name, builtin)
@@ -159,6 +178,7 @@ class VirtualMachine:
                 output=self._output,
                 module_cache=self._module_cache,
                 loading_modules=self._loading_modules,
+                trace_hook=self._trace_hook,
             )
             builtin_names = set(sub_vm.globals.values.keys())
             sub_vm.execute_code(mod_code)
@@ -422,6 +442,8 @@ class VirtualMachine:
         ins_list = frame.code.instructions
         consts = frame.code.constants
         n = len(ins_list)
+        if self._trace_hook is not None:
+            ins_list = _TracingInstructions(ins_list, frame, self._trace_hook)
 
         while frame.ip < n:
             ins = ins_list[frame.ip]

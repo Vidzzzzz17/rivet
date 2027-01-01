@@ -286,3 +286,50 @@ See [the executable example](../examples/systems/disjoint_borrows.rvt).
 This is path-based static disjointness, not a general lifetime calculus or
 permission to create arbitrary persistent references. Existing ownership,
 move and runtime safety checks still apply.
+
+## Alpha 35: explicit input-derived reference returns
+
+A native function can return a shared or exclusive reference to a named
+borrowed input, or a checked projection of that input. Non-slice reference
+returns require an explicit `from input` relationship on the signature.
+
+```rivet
+struct Pair
+    field left: i64
+    field right: i64
+end
+
+fn left(p: &mut Pair): &mut i64 from p
+    return &mut p.left
+end
+
+let p = Pair(20, 9)
+if true
+    let alias = left(&mut p)
+    alias += 22
+    say alias # 42
+end
+say p.left # 42
+```
+
+The caller's inferred lexical binding denotes the referent. Reading a scalar
+alias copies its *value*, not the pointer. Assignment to a mutable alias updates
+the original; assignment through a shared alias is rejected. Reborrowing a
+reference binding or passing an explicit matching reference-returning call
+into a native function works. References may derive from borrowed scalar,
+record, array, vector, byte buffer or slice storage; normal projected index
+bounds and ownership checks still apply.
+
+Every return path must derive from the designated borrowed input. Returning
+a local value's address, an unrelated input's address or escalating shared
+borrowing to mutable is rejected, including through nested generic or
+module-linked calls. Only the exact loan for the designated input survives
+at the caller. Whole-root loans may conservatively protect more storage than
+the final projection. References cannot be stored in records, collections,
+first-class values or arbitrary persistent locations; bindings expire at
+their lexical scope. Reference-valued contract results remain unsupported,
+but ordinary preconditions and checked execution still apply.
+
+See [the executable example](../examples/systems/reference_returns.rvt).
+This adds native input-derived shared and mutable reference results, not
+unrestricted lifetimes, lifetime inference or raw pointers.

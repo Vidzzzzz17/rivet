@@ -35,7 +35,7 @@ def main():
     if len(wheels)!=1:
         raise RuntimeError("Expected exactly one compiler wheel")
     extension=".exe" if os.name=="nt" else ""
-    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server"):
+    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server","reference_returns"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
     adapter=root/"examples"/"systems"/"foreign_scalar.c"
@@ -51,6 +51,9 @@ def main():
     module_traits=subprocess.run([str(trait_demo)],capture_output=True,check=True,timeout=20)
     if module_traits.stdout.splitlines()!=[b"42",b"42",b"21"]:
         raise RuntimeError("Packaged linked trait fixture output mismatch")
+    references=subprocess.run([str(output/("rivet-reference-returns"+extension))],capture_output=True,check=True,timeout=20)
+    if references.stdout.splitlines()!=[b"42",b"42",b"9"]:
+        raise RuntimeError("Packaged native reference return fixture output mismatch")
     disjoint=subprocess.run([str(output/("rivet-disjoint-borrows"+extension))],capture_output=True,check=True,timeout=20)
     if disjoint.stdout.splitlines()!=[b"34",b"43",b"56",b"31",b"25"]:
         raise RuntimeError("Packaged disjoint borrow fixture output mismatch")

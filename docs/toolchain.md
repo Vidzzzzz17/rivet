@@ -221,3 +221,5 @@ CI tests Windows, Linux and macOS; it produces unsigned, checksummed previews. T
 
 
 For editor integration, install the [local Rivet VS Code extension](../editors/vscode/README.md). The packaged preview supplies syntax highlighting, native/legacy diagnostics and document symbols backed by the existing language server. It is not yet a full IDE or debugger.
+
+The [managed bytecode debugger](managed-debugger.md) supports terminal source breakpoints, instruction stepping and safe value inspection for managed source and RVTC bytecode. Native executable/debug-adapter support is not included yet.
