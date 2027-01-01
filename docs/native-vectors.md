@@ -1,4 +1,4 @@
-# Native owned vectors (alpha 15)
+# Native owned vectors (alpha 21)
 
 Rivet now supports growable, homogeneous `Vec[T]` values in native programs.
 They compile into actual heap allocations with contiguous storage; there is no
@@ -32,7 +32,7 @@ and explicit moves can infer the type.
 Vectors have one owner, automatic cleanup on normal lexical exit, return,
 break and continue, and conservative branch and loop move analysis. Shared
 borrows cannot mutate; exclusive borrows prevent conflicting access and moves.
-Element access copies the value, not a reference into storage. A later growth
+For copyable elements, element access copies the value, not a reference into storage. A later growth
 may reallocate storage, but no borrowed element pointer can escape. Checked
 indexed assignment revalidates after evaluating the RHS in case a call changed
 the vector's length. A checked trap terminates a standalone executable; it is
@@ -50,15 +50,35 @@ let items:Vec[i64]=vec()
 append[i64](&mut items,42)
 ```
 
-There are no nested owned vector elements, vectors in records/enums, escaping
-borrows, raw pointers, or shared ownership yet. Payloads must be copyable named
-types. The runtime enforces a 16 MiB allocation limit per vector; logical
+Alpha 21 permits nested uniquely owned values, including `Vec[bytes]`,
+`Vec[Vec[i64]]` and deeper nested vectors within the native type nesting
+limit. Use explicit ownership transfer:
+
+```rivet
+let messages:Vec[bytes]=vec()
+let text=bytes_from("hello")
+push(&mut messages,move(text))
+let recovered=pop(&mut messages)
+say_utf8(&recovered)
+```
+
+An owned element is never implicitly copied: `push` requires
+`move(local_owner)`, and `pop` requires an owned let binding or return.
+Moving a descriptor transfers its allocation without copying the payload;
+`pop` clears the vacated slot. `clear` recursively drops initialized
+children while retaining the outer capacity; lexical exits recursively
+drop the entire tree. Copyable vectors keep their original fast paths.
+Indexed reads/writes, slices and bulk copies/fills of owned elements
+are intentionally rejected until projection-aware borrowing is implemented.
+To edit a child, pop it, mutate it locally, then move it back.
+No owned record fields or enum payloads, escaping borrows, raw
+pointers, shared ownership, or recursive nominal layouts yet. The runtime enforces a 16 MiB allocation limit per vector; logical
 length and capacity count elements, not bytes. Growth doubles capacity up to
 the limit, avoiding a reallocation on every append. `clear` retains the
 allocation. Allocation failure and out-of-bounds accesses trap.
 
 Library exports and isolated worker functions continue to prohibit owned heap
-effects. This does not claim full Rust lifetimes, ownership of nested containers,
+effects. This does not claim full Rust lifetimes, arbitrary owned data types,
 or whole-compiler formal verification.
 
 ## Measure allocation and access

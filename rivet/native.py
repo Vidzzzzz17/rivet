@@ -183,6 +183,21 @@ static void rv_drop(rv_buffer *value) {
     value->len = 0;
     value->cap = 0;
 }
+/* Each initialized slot in a nested owner vector holds one unique descriptor.
+   Depth counts owning vector layers, not copyable leaf vectors or bytes. */
+static void rv_drop_nested(rv_buffer *v, unsigned depth);
+static int64_t rv_clear_nested(rv_buffer *v, unsigned depth) {
+    if (v->data != NULL && depth != 0) {
+        rv_buffer *items = (rv_buffer *)v->data;
+        while (v->len > 0) rv_drop_nested(&items[--v->len], depth - 1);
+    }
+    v->len = 0;
+    return 0;
+}
+static void rv_drop_nested(rv_buffer *v, unsigned depth) {
+    rv_clear_nested(v, depth);
+    rv_drop(v);
+}
 /* Vectors use this same uniquely owned descriptor, but len/cap count elements.
    The type checker prohibits mixing vector and byte-buffer operations. */
 static int64_t rv_vector_reserve(rv_buffer *v, int64_t request, size_t width, int l) {
@@ -758,6 +773,13 @@ def _owned(typ):
     return typ == "buffer" or isinstance(typ, _VectorType)
 
 
+def _owner_depth(typ):
+    """Number of recursive descriptor layers needing destruction."""
+    if isinstance(typ, _VectorType) and _owned(typ.element):
+        return 1 + _owner_depth(typ.element)
+    return 0
+
+
 @dataclass(frozen=True)
 class _RecordType:
     name: str
@@ -839,6 +861,7 @@ class _Emitter:
         self.active_loans = {}
         self.loan_scopes = [[]]
         self.owner_scopes = [[]]
+        self.owner_types = {}
         self.loop_scopes = []
         self.moved = set()
 
@@ -881,11 +904,11 @@ class _Emitter:
             self.err(node, "Slice[T] is permitted only as an explicit borrowed parameter")
         if applied and applied[0] == "Vec":
             args = applied[1]
-            if len(args) != 1 or args[0].startswith(("&", "[")) or args[0] == "bytes" or args[0].startswith("Vec["):
-                self.err(node, "Vec requires one copyable named element type")
+            if len(args) != 1 or args[0].startswith(("&", "[")):
+                self.err(node, "Vec requires one named or owned vector element type")
             elem = self.annotation(node, args[0])
-            if _owned(elem) or isinstance(elem, (tuple, _RefType)):
-                self.err(node, "Vec elements must be copyable named values")
+            if isinstance(elem, (tuple, _RefType, _SliceType)):
+                self.err(node, "Vec elements cannot be arrays or borrowed values")
             return _VectorType(elem)
         if annotation in self.enums:
             return self.enums[annotation]
@@ -999,6 +1022,8 @@ class _Emitter:
                     idx = self.need(e.index, self.expr(e.index), "int")
                     self.lookup(e.target, e.target.name)  # index evaluation may transfer an owner
                     elem = typ.element if isinstance(typ, _VectorType) else "byte"
+                    if _owned(elem):
+                        self.err(e, "Owned vector elements cannot be copied by indexing; use pop(&mut vector)")
                     data = f"((const {self.ctype(elem)} *){c}.data)" if isinstance(typ, _VectorType) else f"{c}.data"
                     return self.temp(elem, f"{data}[rv_index({idx}, {c}.len, {e.span.line})]")
             target = self.expr(e.target)
@@ -1135,6 +1160,9 @@ class _Emitter:
     def is_owned_expr(self, e):
         if isinstance(e, a.CallExpr) and isinstance(e.callee, a.IdentExpr):
             name = e.callee.name
+            if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
+                typ, _ = self.lookup(e.args[0], e.args[0].name, borrowing=True)
+                return isinstance(typ, _VectorType) and _owned(typ.element)
             return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec") or (
                 name in self.functions and _owned(self.functions[name][2]))
         return False
@@ -1145,6 +1173,8 @@ class _Emitter:
         name = e.callee.name
         if name == "move":
             return self.take(e)
+        if name == "pop":
+            return self.vector_operation(e, name, want_owner=True)
         if name == "vec":
             if not isinstance(expected, _VectorType) or e.args:
                 self.err(e, "vec() requires an explicit Vec[T] binding or return type and no arguments")
@@ -1294,6 +1324,8 @@ class _Emitter:
             if not isinstance(typ, _VectorType) and not (name == "sum_range" and typ == "buffer"):
                 self.err(e, f"{name} requires Vec[T]" + (" or bytes" if name=="sum_range" else ""))
             elem = typ.element if isinstance(typ, _VectorType) else "byte"
+            if _owned(elem):
+                self.err(e, "Bulk operations require copyable vector elements")
             line = e.span.line
             loans = []
             try:
@@ -1323,43 +1355,61 @@ class _Emitter:
                     if not self.active_loans[loan]:
                         del self.active_loans[loan]
         if name in ("push", "pop", "reserve", "capacity", "clear"):
-            writes = name != "capacity"
-            if self.contract and writes:
-                self.err(e, "Vector mutation is not allowed in native contracts")
-            arity = 2 if name in ("push", "reserve") else 1
-            if len(e.args) != arity or not isinstance(e.args[0], a.BorrowExpr):
-                self.err(e, f"{name} expects an explicit vector borrow and {arity-1} additional arguments")
-            target = e.args[0]
-            typ, _ = self.lookup(target, target.name, borrowing=True)
-            if not isinstance(typ, _VectorType):
-                self.err(e, f"{name} requires Vec[T]")
-            elem = typ.element
-            ctype = self.ctype(elem)
-            loans = []
-            try:
-                ptr = self.borrow_arg(target, _RefType(typ, writes), loans)
-                line = e.span.line
-                if name == "capacity":
-                    return self.temp("int", f"({ptr})->cap")
-                if name == "reserve":
-                    size = self.need(e.args[1], self.expr(e.args[1]), "int")
-                    return self.temp("int", f"rv_vector_reserve({ptr}, {size}, sizeof({ctype}), {line})")
-                if name == "clear":
-                    return self.temp("int", f"rv_vector_clear({ptr})")
-                if name == "pop":
-                    idx = self.fresh()
-                    self.emit(f"size_t {idx} = rv_vector_pop_slot({ptr}, {line});")
-                    return self.temp(elem, f"(({ctype} *)({ptr})->data)[{idx}]")
-                value = self.need(e.args[1], self.expr(e.args[1]), elem)
+            return self.vector_operation(e, name)
+        return self.other_intrinsic(e, name)
+
+    def vector_operation(self, e, name, *, want_owner=False):
+        writes = name != "capacity"
+        if self.contract and writes:
+            self.err(e, "Vector mutation is not allowed in native contracts")
+        arity = 2 if name in ("push", "reserve") else 1
+        if len(e.args) != arity or not isinstance(e.args[0], a.BorrowExpr):
+            self.err(e, f"{name} expects an explicit vector borrow and {arity-1} additional arguments")
+        target = e.args[0]
+        typ, _ = self.lookup(target, target.name, borrowing=True)
+        if not isinstance(typ, _VectorType):
+            self.err(e, f"{name} requires Vec[T]")
+        elem = typ.element
+        ctype = self.ctype(elem)
+        loans = []
+        try:
+            ptr = self.borrow_arg(target, _RefType(typ, writes), loans)
+            line = e.span.line
+            if name == "capacity":
+                return self.temp("int", f"({ptr})->cap")
+            if name == "reserve":
+                size = self.need(e.args[1], self.expr(e.args[1]), "int")
+                return self.temp("int", f"rv_vector_reserve({ptr}, {size}, sizeof({ctype}), {line})")
+            if name == "clear":
+                depth = _owner_depth(typ)
+                return self.temp("int", f"rv_clear_nested({ptr}, {depth})" if depth else f"rv_vector_clear({ptr})")
+            if name == "pop":
+                if _owned(elem) != want_owner:
+                    self.err(e, "Owned vector pop requires a let binding or owned return")
                 idx = self.fresh()
-                self.emit(f"size_t {idx} = rv_vector_push_slot({ptr}, sizeof({ctype}), {line});")
-                self.emit(f"(({ctype} *)({ptr})->data)[{idx}] = {value};")
-                return self.temp("int", f"({ptr})->len")
-            finally:
-                for loan in reversed(loans):
-                    self.active_loans[loan].pop()
-                    if not self.active_loans[loan]:
-                        del self.active_loans[loan]
+                self.emit(f"size_t {idx} = rv_vector_pop_slot({ptr}, {line});")
+                slot = f"(({ctype} *)({ptr})->data)[{idx}]"
+                if want_owner:
+                    result = self.fresh()
+                    self.emit(f"rv_buffer {result} = rv_take(&{slot}, {line});")
+                    return elem, result
+                return self.temp(elem, slot)
+            if _owned(elem):
+                value = self.need(e.args[1], self.take(e.args[1]), elem)
+            else:
+                value = self.need(e.args[1], self.expr(e.args[1]), elem)
+            idx = self.fresh()
+            self.emit(f"size_t {idx} = rv_vector_push_slot({ptr}, sizeof({ctype}), {line});")
+            transferred = f"rv_take(&{value}, {line})" if _owned(elem) else value
+            self.emit(f"(({ctype} *)({ptr})->data)[{idx}] = {transferred};")
+            return self.temp("int", f"({ptr})->len")
+        finally:
+            for loan in reversed(loans):
+                self.active_loans[loan].pop()
+                if not self.active_loans[loan]:
+                    del self.active_loans[loan]
+
+    def other_intrinsic(self, e, name):
         if name == "worker_lane":
             if e.args:
                 self.err(e, "worker_lane takes no arguments")
@@ -1589,7 +1639,8 @@ class _Emitter:
         # Reverse declaration order; called before every explicit scope exit.
         for scope in reversed(self.owner_scopes[first:]):
             for owner in reversed(scope):
-                self.emit(f"rv_drop(&{owner});")
+                depth = _owner_depth(self.owner_types[owner])
+                self.emit(f"rv_drop_nested(&{owner}, {depth});" if depth else f"rv_drop(&{owner});")
 
     def leave_scope(self):
         # A lexical view borrows for its entire block, even after last use.
@@ -1600,6 +1651,7 @@ class _Emitter:
         self.cleanup(len(self.owner_scopes) - 1)
         for owner in self.owner_scopes[-1]:
             self.moved.discard(owner)
+            del self.owner_types[owner]
         self.owner_scopes.pop()
         self.scopes.pop()
 
@@ -1717,6 +1769,8 @@ class _Emitter:
             element = root_type.element
         else:
             self.err(arg, "view() requires a local array, bytes, Vec[T] or slice")
+        if _owned(element):
+            self.err(call, "Views require copyable elements; nested owners cannot be borrowed as slices")
         # Register the loan BEFORE evaluating bounds, exactly like a call.
         # A later bound expression cannot resize, mutate or move the root.
         self.borrow_arg(arg, _RefType(root_type, arg.mutable), loans)
@@ -1751,6 +1805,7 @@ class _Emitter:
                     self.need(s, (typ, transferred), declared)
                 c = self.define(s, s.name, typ, f"rv_take(&{transferred}, {s.span.line})")
                 self.owner_scopes[-1].append(c)
+                self.owner_types[c] = typ
                 return
             typ, value = self.expr(s.value)
             if s.type_annotation is not None:
@@ -1906,6 +1961,8 @@ class _Emitter:
             elem, length = typ
         else:
             self.err(node, "Native indexed writes require a fixed array or owned buffer")
+        if _owned(elem):
+            self.err(node, "Owned vector elements cannot be overwritten or copied by indexing")
         idx = self.need(index, self.expr(index), "int")
         if isinstance(target, a.IdentExpr):
             self.lookup(target, target.name)
@@ -1952,6 +2009,7 @@ class _Emitter:
         c, param_types, result = self.functions[s.name]
         self.scopes = [{}]
         self.owner_scopes = [[]]
+        self.owner_types = {}
         self.loan_scopes = [[]]
         self.active_loans = {}
         self.in_function = True
@@ -1969,6 +2027,7 @@ class _Emitter:
                 self.ref_params[p.name] = typ.mutable
             elif _owned(typ):
                 self.owner_scopes[0].append(c_param)
+                self.owner_types[c_param] = typ
         self.emit(f"static {self.ctype(self.return_type)} {c}({', '.join(params) or 'void'}) {{")
         self.depth += 1
         self.emit(f"rv_enter({s.span.line});")
@@ -1998,6 +2057,7 @@ class _Emitter:
         self.in_function = False
         self.scopes = [{}]
         self.owner_scopes = [[]]
+        self.owner_types = {}
         self.loan_scopes = [[]]
         self.active_loans = {}
         self.old = {}

@@ -19,8 +19,6 @@ class VectorCheckTests(unittest.TestCase):
         invalid = [
             "let a=vec()\n",
             "let a:Vec[i64]=vec(1)\n",
-            "let a:Vec[bytes]=vec()\n",
-            "let a:Vec[Vec[i64]]=vec()\n",
             "let a:Vec[i64,bool]=vec()\n",
             "let a:Vec[Unknown]=vec()\n",
             V+"push(&mut values,true)\n",
