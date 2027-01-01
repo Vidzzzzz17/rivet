@@ -31,7 +31,7 @@ compiler. Rivet never downloads or silently installs one.
   annotations plus inferred locals. Unannotated functions retain i64 parameters
   and return values. No implicit numeric conversion; `u8(x)` checks 0..255 and
   `i64(x)` widens a byte.
-- [Checked finite binary64 numerics](native-numerics.md): explicit conversions, scientific literals, arithmetic, comparisons and checked scalar ABI exports.
+- [Checked finite binary64 numerics](native-numerics.md): explicit conversions, scientific literals, arithmetic, comparisons, 22 native math operations and checked scalar ABI exports.
 - Checked integer arithmetic (`+`, `-`, `*`, `%`), `idiv(x,y)` for
   signed integer division toward zero, comparisons, and short-circuit boolean
   operators. Byte operations `bit_and`, `bit_or`, `bit_xor`, `bit_not`,

@@ -109,6 +109,75 @@ static double rv_fdiv(double x, double y, int line) {
     if (y == 0.0) rv_fail("floating-point division by zero", line);
     return rv_finite(x / y, line);
 }
+#ifdef RIVET_MATH
+/* Typed native math intrinsics: finite inputs are enforced by the f64
+   value invariant. Reject invalid domains before calling the host libm.
+   All results, including overflow from otherwise valid inputs, are checked. */
+#define RV_MATH_UNARY(name, fun) \
+    static double rv_f64_##name(double x, int l) { return rv_finite(fun(x), l); }
+RV_MATH_UNARY(abs, fabs)
+RV_MATH_UNARY(floor, floor)
+RV_MATH_UNARY(ceil, ceil)
+RV_MATH_UNARY(trunc, trunc)
+RV_MATH_UNARY(round, round)
+RV_MATH_UNARY(sin, sin)
+RV_MATH_UNARY(cos, cos)
+RV_MATH_UNARY(tan, tan)
+RV_MATH_UNARY(atan, atan)
+RV_MATH_UNARY(exp, exp)
+#undef RV_MATH_UNARY
+static double rv_f64_sqrt(double x, int l) {
+    if (x < 0.0) rv_fail("f64_sqrt domain: negative input", l);
+    return rv_finite(sqrt(x), l);
+}
+static double rv_f64_log(double x, int l) {
+    if (x <= 0.0) rv_fail("f64_log domain: non-positive input", l);
+    return rv_finite(log(x), l);
+}
+static double rv_f64_log10(double x, int l) {
+    if (x <= 0.0) rv_fail("f64_log10 domain: non-positive input", l);
+    return rv_finite(log10(x), l);
+}
+static double rv_f64_asin(double x, int l) {
+    if (x < -1.0 || x > 1.0) rv_fail("f64_asin domain: outside [-1, 1]", l);
+    return rv_finite(asin(x), l);
+}
+static double rv_f64_acos(double x, int l) {
+    if (x < -1.0 || x > 1.0) rv_fail("f64_acos domain: outside [-1, 1]", l);
+    return rv_finite(acos(x), l);
+}
+static double rv_f64_pow(double x, double y, int l) {
+    if ((x == 0.0 && y < 0.0) || (x < 0.0 && trunc(y) != y))
+        rv_fail("f64_pow domain: invalid real power", l);
+    return rv_finite(pow(x, y), l);
+}
+static double rv_f64_hypot(double x, double y, int l) {
+    return rv_finite(hypot(x, y), l);
+}
+static double rv_f64_atan2(double y, double x, int l) {
+    return rv_finite(atan2(y, x), l);
+}
+/* Specify signed-zero behavior independently of libm's fmin/fmax. */
+static double rv_f64_min(double x, double y, int l) {
+    (void)l;
+    if (x == 0.0 && y == 0.0) return signbit(x) || signbit(y) ? -0.0 : 0.0;
+    return x < y ? x : y;
+}
+static double rv_f64_max(double x, double y, int l) {
+    (void)l;
+    if (x == 0.0 && y == 0.0) return signbit(x) && signbit(y) ? -0.0 : 0.0;
+    return x > y ? x : y;
+}
+static double rv_f64_clamp(double x, double lo, double hi, int l) {
+    if (lo > hi) rv_fail("f64_clamp domain: reversed bounds", l);
+    return x < lo ? lo : x > hi ? hi : x;
+}
+/* Explicit fused operation; ordinary multiplication plus addition is not
+   contracted. Only the final correctly rounded result is checked. */
+static double rv_f64_fma(double x, double y, double z, int l) {
+    return rv_finite(fma(x, y, z), l);
+}
+#endif
 static int64_t rv_float_to_i64(double value, int line) {
     /* INT64_MAX rounds to 2^63 as binary64. Use an exclusive upper
        bound, not a rounded comparison to INT64_MAX. */
@@ -771,8 +840,15 @@ _NUMBERS = {"int", "byte", *_WIDTHS}
 _SCALARS = _NUMBERS | {"bool", "f64"}
 _TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "string": "rv_str", "f64": "double", **_WIDTHS}
 _ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "str": "string", "f64": "f64", **{name: name for name in _WIDTHS}}
+_FLOAT_MATH = {
+    **{f"f64_{name}": 1 for name in ("sqrt", "abs", "floor", "ceil", "trunc", "round",
+                                     "sin", "cos", "tan", "asin", "acos", "atan",
+                                     "exp", "log", "log10")},
+    **{f"f64_{name}": 2 for name in ("pow", "hypot", "atan2", "min", "max")},
+    "f64_clamp": 3, "f64_fma": 3,
+}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "take_field"} | set(_WIDTHS)
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "take_field"} | set(_WIDTHS) | set(_FLOAT_MATH)
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus", "Vec", "Slice"}
 
 
@@ -883,6 +959,7 @@ class _Emitter:
         self.prototypes = []
         self.uses_threads = False
         self.uses_net = False
+        self.uses_math = False
         self.loop = 0
         self.in_function = False
         self.contract = None
@@ -1512,7 +1589,7 @@ class _Emitter:
         if any(isinstance(t, (_RefType, _SliceType)) or _owned(t) for t in params) or _owned(result) or isinstance(result, _SliceType):
             self.err(node, f"{purpose}s cannot use borrowed or owned heap parameters/results")
         pure = {"old", "len", "i64", "u8", "f64", "idiv", "bit_and", "bit_or", "bit_xor",
-                "bit_not", "shl", "shr", "str_slice", *_WIDTHS}
+                "bit_not", "shl", "shr", "str_slice", *_WIDTHS, *_FLOAT_MATH}
         if allow_lane:
             pure.add("worker_lane")
         def visit(value):
@@ -1649,6 +1726,13 @@ class _Emitter:
                     del self.active_loans[loan]
 
     def other_intrinsic(self, e, name):
+        if name in _FLOAT_MATH:
+            arity = _FLOAT_MATH[name]
+            if len(e.args) != arity:
+                self.err(e, f"{name} expects {arity} arguments")
+            values = [self.need(arg, self.expr(arg), "f64") for arg in e.args]
+            self.uses_math = True
+            return self.temp("f64", f"rv_{name}({', '.join(values)}, {e.span.line})")
         if name == "worker_lane":
             if e.args:
                 self.err(e, "worker_lane takes no arguments")
@@ -2568,7 +2652,7 @@ class _Emitter:
             f"typedef struct {{ {_TYPES[item]} data[{length}]; }} rv_array_{item}_{length};"
             for item, length in sorted(self.array_types)
         )
-        features = ("#define RIVET_THREADS 1\n" if self.uses_threads else "") + ("#define RIVET_NET 1\n" if self.uses_net else "") + ("#define RIVET_LIBRARY 1\n" if library_exports is not None else "")
+        features = ("#define RIVET_THREADS 1\n" if self.uses_threads else "") + ("#define RIVET_NET 1\n" if self.uses_net else "") + ("#define RIVET_LIBRARY 1\n" if library_exports is not None else "") + ("#define RIVET_MATH 1\n" if self.uses_math else "")
         return features + _PRELUDE + "\n" + arrays + "\n" + "\n".join(self.record_declarations) + "\n" + "\n".join(self.prototypes) + "\n" + "\n".join(self.lines) + "\n"
 
 
@@ -2623,7 +2707,8 @@ def build_native(source: str, output: Path, *, filename: str = "<native>",
             c_path.write_text(c_source, encoding="utf-8")
             thread_flags = ["-pthread"] if os.name != "nt" and c_source.startswith("#define RIVET_THREADS 1") else []
             net_flags = ["-lws2_32"] if os.name == "nt" and "#define RIVET_NET 1\n" in c_source else []
-            result = subprocess.run([cc, "-std=c11", *flags, *thread_flags, str(c_path), "-o", str(binary), *net_flags],
+            math_flags = ["-lm"] if os.name != "nt" and "#define RIVET_MATH 1\n" in c_source else []
+            result = subprocess.run([cc, "-std=c11", *flags, *thread_flags, str(c_path), "-o", str(binary), *net_flags, *math_flags],
                                     capture_output=True, text=True, timeout=120, check=False)
             if result.returncode != 0:
                 raise NativeError("C compiler failed:\n" + result.stderr[:4000])
@@ -2657,7 +2742,8 @@ def build_library(source: str, output: Path, exports, *, filename: str = "<nativ
             c_path = Path(temp) / "library.c"
             binary = Path(temp) / ("library" + library_suffix())
             c_path.write_text(c_source, encoding="utf-8")
-            result = subprocess.run([cc, "-std=c11", *optimization, *flags, str(c_path), "-o", str(binary)],
+            math_flags = ["-lm"] if os.name != "nt" and "#define RIVET_MATH 1\n" in c_source else []
+            result = subprocess.run([cc, "-std=c11", *optimization, *flags, str(c_path), "-o", str(binary), *math_flags],
                                     capture_output=True, text=True, timeout=120, check=False)
             if result.returncode != 0:
                 raise NativeError("C library compiler failed:\n" + result.stderr[:4000])

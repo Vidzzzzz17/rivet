@@ -1,0 +1,13 @@
+# Checked native geometry and numerical operations.
+fn distance(x:f64, y:f64):f64 = f64_hypot(x,y)
+
+let points = [3.0,4.0]
+say distance(points[0],points[1])
+say f64_sqrt(81.0)
+say f64_floor(-2.5)
+say f64_round(-2.5)
+say f64_clamp(42.0,0.0,10.0)
+say f64_pow(-2.0,3.0)
+say f64_fma(2.0,3.0,4.0)
+say f64_log(1.0)
+say f64_hypot(1e308,1e308) > 1e308

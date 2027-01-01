@@ -17,12 +17,13 @@ def main():
             executable = root / name
             c.write_text(emit_c(source, filename=filename, module_root=module_root), encoding="utf-8")
             subprocess.run(["cc", "-std=c11", "-O1", "-pthread", "-fsanitize=undefined,float-cast-overflow", "-ffp-contract=off",
-                            "-fno-sanitize-recover=all", "-DRIVET_TRACK_HEAP", str(c), "-o", str(executable)],
+                            "-fno-sanitize-recover=all", "-DRIVET_TRACK_HEAP", str(c), "-o", str(executable), "-lm"],
                            check=True, timeout=120)
             return subprocess.run([str(executable), *args], input=data, cwd=cwd, capture_output=True, timeout=10)
 
         cases = [
             ("borrowed_returns", b"", b"3\n20\n42\n42\n30\n"),
+            ("math", b"", b"5\n9\n-3\n-3\n10\n-8\n10\n0\ntrue\n"),
             ("numerics", b"", b"3\n4.5\n20.25\n-4\n0.125\ntrue\n"),
             ("packet", b"", b"100\n189\n10\n99\n"),
             ("record", b"", b"1\n2\n0\n255\n"),
@@ -54,6 +55,10 @@ def main():
             print(f"{name}: UBSan passed ({len(result.stdout)} output bytes)")
 
         for name, source, diagnostic in (
+            ("math_sqrt_domain", "say f64_sqrt(-1.0)\n", b"f64_sqrt domain"),
+            ("math_log_domain", "say f64_log(-0.0)\n", b"f64_log domain"),
+            ("math_pow_domain", "say f64_pow(-2.0,0.5)\n", b"f64_pow domain"),
+            ("math_exp_overflow", "say f64_exp(1000.0)\n", b"non-finite floating-point result"),
             ("f64_cast_upper", "say i64(9223372036854775808.0)\n", b"floating-point conversion out of i64 range"),
             ("f64_cast_lower", "say i64(-1e30)\n", b"floating-point conversion out of i64 range"),
             ("f64_div_zero", "say 1.0/-0.0\n", b"floating-point division by zero"),

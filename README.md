@@ -6,7 +6,7 @@ Rivet by Vidit Sharma · [Canonical repository](https://github.com/Vidzzzzz17/ri
 
 Rivet (`.rvt`) is an experimental systems programming language with its own syntax, checked native C11-to-machine-code compiler, and a Python 3.9+ compiler toolchain. It also includes an **optimizing bytecode compiler, JSON `.rvtc` bytecode serializer, stack-based VM, disassembler, branch-sensitive contract prover, structs with invariants, module/import system, error handling, formatter, test runner, and built-in standard library**.
 
-Latest compiler version: [package metadata](pyproject.toml). The [cross-platform CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) show the verified commit, tests and available unsigned preview artifacts (temporary, not stable installers). [Alpha 25 main verification](https://github.com/Vidzzzzz17/rivet/actions/runs/53114642012) passed 293 tests per platform; earlier results are historical, not a speed guarantee.
+Latest compiler version: [package metadata](pyproject.toml). The [cross-platform CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) show the verified commit, tests and available unsigned preview artifacts (temporary, not stable installers). [Alpha 26 integrated verification](https://github.com/Vidzzzzz17/rivet/actions/runs/53118990488) passed 305 tests per platform; earlier results are historical, not a speed guarantee.
 
 ## Highlights
 
@@ -95,9 +95,10 @@ One range check, zero copying, checked numeric semantics. [Bulk native operation
 let distance: f64 = 12.5
 let seconds = 2.0
 say distance / seconds
+say f64_hypot(3.0, 4.0)
 ```
 
-Finite binary64 arithmetic, explicit conversion, scientific literals and typed containers. Overflow and division by zero trap; normal rounding is permitted. [Native numerics](docs/native-numerics.md) explains semantics and benchmark.
+Finite binary64 arithmetic, explicit conversion, scientific literals and typed containers. 22 checked native mathematical operations cover geometry, rounding, powers, logarithms and explicit fused multiply-add. Invalid domains, overflow and division by zero trap; normal rounding is permitted. [Native numerics](docs/native-numerics.md) explains semantics and benchmark.
 
 ## Return borrowed views
 

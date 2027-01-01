@@ -54,6 +54,9 @@ jobs:
       - name: Compare checked returned slices, direct views and copies
         if: matrix.os == 'ubuntu-latest'
         run: python -m benchmarks.slice_returns --passes 5000 --runs 5 --require-rust
+      - name: Compare checked native square root versus C and Rust
+        if: matrix.os == 'ubuntu-latest'
+        run: python -m benchmarks.math_recurrence --iterations 2000000 --runs 5 --require-rust
       - name: Install command
         run: python -m pip install .
       - name: Verify installed command

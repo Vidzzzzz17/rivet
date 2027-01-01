@@ -1,4 +1,4 @@
-# Checked native numerics (Alpha 25)
+# Checked native numerics (Alpha 25–27)
 
 Rivet now supports finite binary64 floating-point values in its native compiler.
 This extends real machine-code workloads to measurement, statistics and numerical
@@ -57,8 +57,51 @@ The native build disables floating-point contraction (`-ffp-contract=off`);
 fast math or finite-only math is rejected at C compilation. If compiling emitted
 C yourself, use C11, normal binary64 evaluation and the same contraction flag.
 The host C compiler remains trusted; this is not a verified numerical backend.
-No f32, complex/decimal arithmetic, math library, SIMD API or reproducibility
+No f32, complex/decimal arithmetic, SIMD API or reproducibility
 across arbitrary floating-point environments is claimed.
+
+## Alpha 27: native mathematical operations
+
+All 22 functions accept explicit f64 arguments and return f64. No implicit
+integer conversion is introduced. These are native-only compiler intrinsics,
+not names added to the managed interpreter/VM. They are pure with respect
+to Rivet state and usable in runtime contracts, generic specializations and
+isolated native workers.
+
+| Functions | Meaning and checked domain |
+| --- | --- |
+| `f64_abs(x)`, `f64_floor(x)`, `f64_ceil(x)`, `f64_trunc(x)`, `f64_round(x)` | Absolute value, floor, ceiling, truncation toward zero, nearest with halfway cases away from zero |
+| `f64_sqrt(x)` | Square root; x >= 0, including either signed zero |
+| `f64_sin(x)`, `f64_cos(x)`, `f64_tan(x)` | Trigonometry in radians |
+| `f64_asin(x)`, `f64_acos(x)`, `f64_atan(x)`, `f64_atan2(y,x)` | Inverse trigonometry in radians; asin/acos require x in [-1,1]; atan2 uses platform libm quadrant conventions |
+| `f64_exp(x)`, `f64_log(x)`, `f64_log10(x)` | Exponential, natural and base-10 logarithms; logs require x > 0 |
+| `f64_pow(x,y)` | Real power; negative bases require integer exponents; zero to negative power rejected; 0^0 is 1 |
+| `f64_hypot(x,y)` | Scaled Euclidean length, avoiding intermediate square overflow/underflow when final result is representable |
+| `f64_min(x,y)`, `f64_max(x,y)` | Ordered values; min prefers negative zero and max positive zero when both arguments are zero |
+| `f64_clamp(x,lo,hi)` | Clamp to inclusive bounds; reversed bounds trap; preserve x when already inside |
+| `f64_fma(x,y,z)` | Explicit fused multiply-add, rounded once; unlike ordinary multiply followed by add, only final value is checked |
+
+Invalid domains and non-finite outputs trap with a source line. Underflow to
+zero and representable subnormals remain allowed. Trigonometric functions
+operate on the actual rounded binary64 argument (not symbolic multiples of
+pi). Accuracy for transcendental functions depends on the host C math
+library; cross-platform bit-identical results or correctly rounded
+transcendentals are not promised. Host floating-point exception flags and
+errno may change when calling an exported numerical function. The host must
+retain the supported floating-point environment.
+
+```rivet
+fn distance(x:f64, y:f64):f64 = f64_hypot(x,y)
+say distance(3.0,4.0)
+say f64_hypot(1e308,1e308) > 1e308
+```
+
+Output: 5 and true. The second example would overflow if implemented by
+squaring both inputs directly. `rivet build` and library builds automatically
+link the system math library where required. When compiling emitted C
+manually on Unix, place `-lm` after the source/object files and use
+`-ffp-contract=off`. No extra package or runtime download is required.
+See `examples/systems/math.rvt` for a complete example.
 
 ## Benchmark
 
@@ -71,3 +114,10 @@ after each multiply and addition, against C and available Rust, requiring the
 same binary64 result as the Python reference. It measures fresh process medians
 including startup and alternates sample order. One workload does not prove
 language-wide speed superiority.
+
+For the Alpha 27 square-root recurrence (same checks and exact expected
+binary64 result, compared against C and Rust when installed):
+
+```sh
+python -m benchmarks.math_recurrence --iterations 2000000 --runs 5
+```
