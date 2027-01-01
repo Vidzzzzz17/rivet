@@ -1,0 +1,57 @@
+# Persistent checked TCP stream. Use a server you own or are authorized to test.
+# tcp_stream 127.0.0.1 12345 "hello" (or ::1 for IPv6)
+fn decimal_port(text:&bytes):i64
+    if len(text)==0 or len(text)>5
+        return 0
+    end
+    let port=0
+    for i in 0..len(text)
+        let digit=i64(text[i])-48
+        if digit<0 or digit>9
+            return 0
+        end
+        port=port*10+digit
+    end
+    return port
+end
+if arg_count()!=3
+    say "Usage: tcp_stream IP_LITERAL PORT MESSAGE"
+    exit_status(2)
+end
+let host=arg_bytes(0)
+let port_text=arg_bytes(1)
+let request=arg_bytes(2)
+let reply=buffer(0)
+let port=decimal_port(&port_text)
+let conn=socket_handle()
+if socket_connect(&host,port,&mut conn,5000)!=SocketStatus.Ok
+    say "Connect failed."
+    exit_status(1)
+end
+if socket_send(&mut conn,&request,5000)!=SocketStatus.Ok
+    say "Send failed; delivery may be partial."
+    exit_status(1)
+end
+if socket_shutdown_write(&mut conn)!=SocketStatus.Ok
+    say "Shutdown failed."
+    exit_status(1)
+end
+let total=0
+while true
+    let status=socket_read(&mut conn,&mut reply,4096,5000)
+    if status==SocketStatus.Eof
+        break
+    end
+    if status!=SocketStatus.Ok or total+len(reply)>1048576
+        say "Read failed or response too large."
+        exit_status(1)
+    end
+    total=total+len(reply)
+    for index in 0..len(reply)
+        write_byte(reply[index])
+    end
+end
+if socket_close(&mut conn)!=SocketStatus.Ok
+    say "Close failed."
+    exit_status(1)
+end
