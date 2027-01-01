@@ -28,19 +28,20 @@ jobs:
       actions: read
       contents: write
     env:
-      RUN_ID: ${{ github.event.workflow_run.id }}
-      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: "53130129550"
+      HEAD_SHA: "e85a75a8b1bb28caad6aa008f7d510d25ae8e6a6"
+      RECOVERY_COMMIT: ${{ github.sha }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
-      - name: Only the intended Alpha 30 integration commit is eligible
+      - name: Only the immediate Alpha 30 release-validator repair is eligible
         id: intent
         run: |
-          if [ "$(git rev-parse HEAD^)" = "034b68bddce8f1c8fd306024e4a2cef529068699" ]; then
+          if [ "$(git rev-parse HEAD^)" = "e85a75a8b1bb28caad6aa008f7d510d25ae8e6a6" ]; then
             echo "eligible=true" >> "$GITHUB_OUTPUT"
           else
             echo "No release intent introduced by this commit"
