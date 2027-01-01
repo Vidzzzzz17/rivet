@@ -412,6 +412,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--no-opt", action="store_true", help="Disable peephole optimizer")
     p_run.add_argument("--time", action="store_true", help="Print compile and execution timings")
 
+    p_debug = sub.add_parser("debug", help="Debug local managed VM bytecode (not native executables)")
+    p_debug.add_argument("file", help="Path to the .rvt source or .rvtc managed bytecode")
+    p_debug.add_argument("-b", "--break", dest="breakpoints", type=int, action="append", default=[], metavar="LINE",
+                         help="Set an entry-source breakpoint (repeatable)")
+    p_debug.add_argument("--continue", dest="start_continuing", action="store_true",
+                         help="Run until a breakpoint instead of pausing initially")
+    p_debug.add_argument("--max-instructions", type=int, default=1_000_000,
+                         help="Debug-run opcode budget, 1..10000000")
+
     p_compile = sub.add_parser("compile", help="Compile a .rvt file to .rvtc bytecode")
     p_compile.add_argument("file", help="Path to the .rvt file")
     p_compile.add_argument("-o", "--out", default=None, help="Output .rvtc path")
@@ -482,6 +491,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     known = {
         "run",
         "compile",
+        "debug",
         "build",
         "build-lib",
         "abi-header",
@@ -507,6 +517,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.command == "run":
         return cmd_run(args.file, engine=args.engine, optimize=not args.no_opt, show_time=args.time)
+    if args.command == "debug":
+        from .debugger import debug_file
+        return debug_file(args.file, breakpoints=args.breakpoints, start_continuing=args.start_continuing,
+                          budget=args.max_instructions)
     if args.command == "compile":
         return cmd_compile(args.file, out_path=args.out, optimize=not args.no_opt)
     if args.command in ("build-lib", "abi-header"):
