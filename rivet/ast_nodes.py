@@ -161,6 +161,14 @@ class LetStmt(Stmt):
 
 
 @dataclass
+class SplitLetStmt(Stmt):
+    left: str
+    right: str
+    value: Expr
+    span: SourceSpan
+
+
+@dataclass
 class AssignStmt(Stmt):
     name: str
     value: Expr

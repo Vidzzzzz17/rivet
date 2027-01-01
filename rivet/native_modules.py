@@ -192,6 +192,10 @@ class _Linker:
                 for param in node.type_params:
                     if param in symbols or param in namespaces or param in self.reserved:
                         self.fail(node, f"Generic type parameter shadows module symbol {param!r}")
+            if isinstance(node, a.SplitLetStmt):
+                for name in (node.left, node.right):
+                    if name in symbols or name in namespaces:
+                        self.fail(node, f"Native split binding cannot shadow module symbol {name!r}")
             if isinstance(node, (a.Param, a.LetStmt, a.ForStmt)):
                 name = node.var_name if isinstance(node, a.ForStmt) else node.name
                 if name in symbols or name in namespaces:

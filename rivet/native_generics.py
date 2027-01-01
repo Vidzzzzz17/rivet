@@ -337,6 +337,10 @@ class _Specializer:
                     for arg in pattern.args:
                         if isinstance(arg, a.IdentExpr) and (arg.name in self.generic_names or arg.name in self.data_names or arg.name in self.traits or arg.name in substitutions):
                             self.fail(arg, f"Native pattern binding cannot shadow generic symbol {arg.name!r}")
+        if isinstance(node, a.SplitLetStmt):
+            for name in (node.left, node.right):
+                if name in self.generic_names or name in self.data_names or name in self.traits or name in substitutions:
+                    self.fail(node, f"Native split binding cannot shadow generic symbol {name!r}")
         if isinstance(node, (a.Param, a.LetStmt, a.ForStmt)):
             name = node.var_name if isinstance(node, a.ForStmt) else node.name
             if name in self.generic_names or name in self.data_names or name in self.traits or name in substitutions:

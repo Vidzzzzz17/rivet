@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rivet-lang"
-version = "1.2.0a40"
+version = "1.2.0a41"
 description = "Rivet (.rvt): experimental contract-oriented systems language with a checked native compiler and bytecode VM."
 authors = [{name = "Vidit Sharma"}]
 license = "Apache-2.0"

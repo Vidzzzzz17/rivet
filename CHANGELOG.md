@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a40 (development preview)
+## 1.2.0a41 (development preview)
+
+- Checked dynamic disjoint mutable slices: `let left,right=split_at(&mut root,midpoint)` validates one dynamic boundary and produces two zero-copy sibling views. Nested splits, independent reborrows, fixed arrays, bytes, copyable vectors and projected storage; parent stays borrowed until lexical block exit. No slice escape or pair storage. Real native and Linux UBSan, independent 325-case partition oracle and lexical ownership rejection tests.
+
+## 1.2.0a40
 
 - Locked native projects can explicitly enumerate trusted local C adapter source/object files and headers. Exact SHA-256 pinning, private snapshots, checked portable paths, bounded metadata, explicit build-only --allow-c consent and no partial output. Real module-compatible C byte-adapter project and mutation/tampering regressions; original pure Rivet manifest/lock layout retained.
 
