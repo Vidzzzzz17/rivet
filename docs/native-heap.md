@@ -73,5 +73,4 @@ Control flow uses conservative possible-move tracking: if any branch can
 consume an owner, subsequent use is rejected. Alternate branches may each
 transfer the same original independently. Moves from outside an active
 repeating loop are rejected; per-iteration owners can transfer. No implicit
-reinitialization of moved bindings, generalized move joins, ownership of
-record fields or arrays, persistent references, or proof of the compiler.
+reinitialization of moved bindings, generalized move joins, ownership in fixed arrays, persistent references, or proof of the compiler. Alpha 22 supports [move-only record fields](native-owned-records.md).

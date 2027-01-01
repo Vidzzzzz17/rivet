@@ -1,0 +1,30 @@
+struct Packet
+    field id:i64
+    field body:bytes
+end
+struct Bundle
+    field packet:Packet
+    field history:Vec[bytes]
+end
+
+fn create():Bundle
+    let text=bytes_from("hello")
+    let packet=Packet(7,move(text))
+    let history:Vec[bytes]=vec()
+    let note=bytes_from("old")
+    push(&mut history,move(note))
+    return Bundle(move(packet),move(history))
+end
+
+fn edit(bundle:&mut Bundle):i64
+    bundle.packet.body[0]=u8(72)
+    bundle.packet.id+=1
+    return len(bundle.packet.body)
+end
+
+let bundle=create()
+say edit(&mut bundle)
+say bundle.packet.id
+let packet=take_field(move(bundle),"packet")
+let output=take_field(move(packet),"body")
+say_utf8(&output)

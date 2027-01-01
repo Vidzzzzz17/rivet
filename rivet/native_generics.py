@@ -78,8 +78,8 @@ class _Specializer:
                 self.fail(node,f"{name} expects {len(template.type_params)} type arguments")
             for arg in args:
                 self.validate_type(node,arg,params)
-                if arg.startswith(("[","&")) or arg=="bytes":
-                    self.fail(node,"Generic data type arguments require copyable named types")
+                if arg.startswith(("[","&")):
+                    self.fail(node,"Generic data type arguments require named types")
             return
         if typ not in set(params)|self.types:
             self.fail(node,f"Unknown native type {typ!r}")
@@ -131,8 +131,8 @@ class _Specializer:
             self.fail(node,f"Unknown or forward generic data type {name!r}")
         if len(args)!=len(template.type_params):
             self.fail(node,f"{name} expects {len(template.type_params)} type arguments")
-        if any(arg not in self.types or arg=="bytes" for arg in args):
-            self.fail(node,"Generic data type arguments require copyable named types; owned bytes are not supported")
+        if any(arg not in self.types for arg in args):
+            self.fail(node,"Generic data type arguments require named types")
         key=(name,tuple(args))
         if key in self.data_instantiating:
             self.fail(node,"Recursive generic data layout is not supported")
@@ -173,8 +173,6 @@ class _Specializer:
             if len(set(names))!=len(names):
                 self.fail(node,"Duplicate field name")
             for field in node.native_fields:
-                if field.type_annotation=="bytes" or field.type_annotation.startswith("Vec["):
-                    self.fail(field,"Owned heap buffers cannot be generic record fields")
                 self.validate_type(field,field.type_annotation,params)
         else:
             if not 1<=len(node.variants)<=64 or len(set(node.variants))!=len(node.variants):

@@ -23,7 +23,6 @@ class HeapTypeTests(unittest.TestCase):
             "let a: bytes = 1\n",
             "fn f(b: bytes): i64\n return 0\nend\nlet b=buffer(1)\nsay f(b)\n",
             "fn f(): bytes\n let a=buffer(1)\n return a\nend\n",
-            "struct R\n field data: bytes\nend\n",
             "let a: [bytes;2] = [1,2]\n",
             "fn f(b: &bytes): i64\n b[0] = u8(1)\n return 0\nend\n",
             "fn f(b: &bytes): i64\n ensures len(old(b)) == 1\n return 0\nend\n",

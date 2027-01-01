@@ -748,7 +748,7 @@ _SCALARS = _NUMBERS | {"bool"}
 _TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "string": "rv_str", **_WIDTHS}
 _ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "str": "string", **{name: name for name in _WIDTHS}}
 _INTRINSICS = {"i64", "u8", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view"} | set(_WIDTHS)
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "take_field"} | set(_WIDTHS)
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus", "Vec", "Slice"}
 
 
@@ -770,7 +770,7 @@ class _SliceType:
 
 
 def _owned(typ):
-    return typ == "buffer" or isinstance(typ, _VectorType)
+    return typ == "buffer" or isinstance(typ, _VectorType) or (isinstance(typ, _RecordType) and typ.owned)
 
 
 def _owner_depth(typ):
@@ -785,6 +785,7 @@ class _RecordType:
     name: str
     c_name: str
     size_bound: int
+    owned: bool = False
 
 
 @dataclass(frozen=True)
@@ -909,6 +910,8 @@ class _Emitter:
             elem = self.annotation(node, args[0])
             if isinstance(elem, (tuple, _RefType, _SliceType)):
                 self.err(node, "Vec elements cannot be arrays or borrowed values")
+            if isinstance(elem, _RecordType) and elem.owned:
+                self.err(node, "Vectors of owned records require typed element destruction; not supported yet")
             return _VectorType(elem)
         if annotation in self.enums:
             return self.enums[annotation]
@@ -934,9 +937,19 @@ class _Emitter:
             return _RefType(self.annotation(node, target), mutable)
         return self.annotation(node, annotation) if annotation else "int"
 
+    def transfer(self, typ, value, line):
+        helper = f"{typ.c_name}_take" if isinstance(typ, _RecordType) else "rv_take"
+        return f"{helper}(&({value}), {line})"
+
+    def drop(self, typ, value):
+        if isinstance(typ, _RecordType):
+            return f"{typ.c_name}_drop(&({value}));"
+        depth = _owner_depth(typ)
+        return f"rv_drop_nested(&({value}), {depth});" if depth else f"rv_drop(&({value}));"
+
     def temp(self, typ, expression):
         if _owned(typ) or isinstance(typ, _SliceType):
-            raise NativeError('Internal error: heap buffers and lexical views are not copyable')
+            raise NativeError('Owned values and lexical views cannot be implicitly copied')
         name = self.fresh()
         self.emit(f"{self.ctype(typ)} {name} = {expression};")
         return typ, name
@@ -1009,18 +1022,25 @@ class _Emitter:
                         self.err(e, "Payload-bearing variant requires its value")
                     return self.temp(typ, f"({typ.c_name}){{.tag={variant}}}")
                 return self.temp(typ, variant)
+            # Direct field projections may read copyable members without
+            # copying any enclosing owner. No field-owner alias is returned.
+            if isinstance(e.target, (a.IdentExpr, a.GetAttrExpr)) and self.projection_root(e.target):
+                typ, value = self.read_place(e)
+                if _owned(typ):
+                    self.err(e, "Owned fields cannot be copied; use take_field(move(record), field_name)")
+                return self.temp(typ, value)
             typ, value = self.expr(e.target)
             member_type, c_member = self.field(e, typ, e.name)
             return self.temp(member_type, f"{value}.{c_member}")
         if isinstance(e, a.IndexExpr):
-            if isinstance(e.target, a.IdentExpr):
-                typ, c = self.lookup(e.target, e.target.name)
+            if isinstance(e.target, (a.IdentExpr, a.GetAttrExpr)) and self.projection_root(e.target):
+                typ, c = self.read_place(e.target)
                 if isinstance(typ, _SliceType):
                     idx = self.need(e.index, self.expr(e.index), "int")
                     return self.temp(typ.element, f"((const {self.ctype(typ.element)} *){c}.data)[rv_index({idx}, {c}.len, {e.span.line})]")
-                if _owned(typ):
+                if typ == "buffer" or isinstance(typ, _VectorType):
                     idx = self.need(e.index, self.expr(e.index), "int")
-                    self.lookup(e.target, e.target.name)  # index evaluation may transfer an owner
+                    self.read_place(e.target)  # index evaluation may transfer an owner
                     elem = typ.element if isinstance(typ, _VectorType) else "byte"
                     if _owned(elem):
                         self.err(e, "Owned vector elements cannot be copied by indexing; use pop(&mut vector)")
@@ -1094,6 +1114,8 @@ class _Emitter:
                 typ, fields = self.records[name]
                 if len(e.args) != len(fields):
                     self.err(e, f"{name} expects {len(fields)} fields")
+                if typ.owned:
+                    self.err(e, "Owned record construction requires a let binding or owned return")
                 values = [self.need(arg, self.expr(arg), t) for arg, (t, _) in zip(e.args, fields.values())]
                 return self.temp(typ, f"({typ.c_name}){{" + ", ".join(values) + "}")
             if name in self.functions:
@@ -1121,13 +1143,13 @@ class _Emitter:
                     # Require an explicit transfer of a named owner at the call
                     # boundary; no implicit copies of allocation descriptors.
                     value = self.need(arg, self.take(arg), typ)
-                    args.append(f"rv_take(&{value}, {arg.span.line})")
+                    args.append(self.transfer(typ, value, arg.span.line))
                 else:
                     args.append(self.need(arg, self.expr(arg), typ))
             invocation = f"{c}({', '.join(args)})"
             if want_owner:
                 c_result = self.fresh()
-                self.emit(f"rv_buffer {c_result} = {invocation};")
+                self.emit(f"{self.ctype(result_type)} {c_result} = {invocation};")
                 return result_type, c_result
             return self.temp(result_type, invocation)
         finally:
@@ -1154,7 +1176,7 @@ class _Emitter:
             self.err(e, "Cannot move an outer owner in a repeating loop")
         self.moved.add(cname)
         value = self.fresh()
-        self.emit(f"rv_buffer {value} = rv_take(&{cname}, {e.span.line});")
+        self.emit(f"{self.ctype(typ)} {value} = {self.transfer(typ, cname, e.span.line)};")
         return typ, value
 
     def is_owned_expr(self, e):
@@ -1163,8 +1185,9 @@ class _Emitter:
             if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
                 typ, _ = self.lookup(e.args[0], e.args[0].name, borrowing=True)
                 return isinstance(typ, _VectorType) and _owned(typ.element)
-            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec") or (
-                name in self.functions and _owned(self.functions[name][2]))
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field") or (
+                name in self.functions and _owned(self.functions[name][2])) or (
+                name in self.records and self.records[name][0].owned)
         return False
 
     def owned_expr(self, e, expected=None):
@@ -1175,6 +1198,32 @@ class _Emitter:
             return self.take(e)
         if name == "pop":
             return self.vector_operation(e, name, want_owner=True)
+        if name == "take_field":
+            if self.contract or len(e.args) != 2 or not isinstance(e.args[1], a.LiteralExpr) or not isinstance(e.args[1].value, str):
+                self.err(e, "take_field requires move(record) and a literal field name")
+            typ, owner = self.take(e.args[0])
+            field_type, member = self.field(e, typ, e.args[1].value)
+            if not _owned(field_type):
+                self.err(e, "take_field requires an owned field")
+            result = self.fresh()
+            self.emit(f"{self.ctype(field_type)} {result} = {self.transfer(field_type, owner + '.' + member, e.span.line)};")
+            self.emit(self.drop(typ, owner))
+            return field_type, result
+        if name in self.records:
+            typ, fields = self.records[name]
+            if self.contract or not typ.owned or len(e.args) != len(fields):
+                self.err(e, "Owned record constructor requires its declared fields outside contracts")
+            values = []
+            for arg, (field_type, member) in zip(e.args, fields.values()):
+                if _owned(field_type):
+                    value = self.need(arg, self.take(arg), field_type)
+                    value = self.transfer(field_type, value, arg.span.line)
+                else:
+                    value = self.need(arg, self.expr(arg), field_type)
+                values.append(f".{member}={value}")
+            result = self.fresh()
+            self.emit(f"{typ.c_name} {result} = ({typ.c_name}){{.alive=true, " + ", ".join(values) + "};")
+            return typ, result
         if name == "vec":
             if not isinstance(expected, _VectorType) or e.args:
                 self.err(e, "vec() requires an explicit Vec[T] binding or return type and no arguments")
@@ -1299,6 +1348,8 @@ class _Emitter:
                     self.err(value, f"{purpose}s require static calls")
                 elif callee.name in self.functions:
                     self.worker(value, callee.name, seen, purpose, allow_lane)
+                elif callee.name in self.records and self.records[callee.name][0].owned:
+                    self.err(value, f"{purpose} cannot construct owned records")
                 elif callee.name not in pure and callee.name not in self.records:
                     self.err(value, f"{purpose} effect is not allowed: {callee.name}")
             for field in fields(value):
@@ -1310,7 +1361,7 @@ class _Emitter:
     def intrinsic(self, e, name):
         if name == "view":
             self.err(e, "view() must be bound to a lexical let or passed to a Slice parameter; views cannot escape")
-        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec"):
+        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
         if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
             writes = name != "sum_range"
@@ -1547,9 +1598,9 @@ class _Emitter:
                     self.active_loans[loan].pop()
                     if not self.active_loans[loan]:
                         del self.active_loans[loan]
-        if name == "len" and len(e.args) == 1 and isinstance(e.args[0], a.IdentExpr):
-            typ, c = self.lookup(e.args[0], e.args[0].name)
-            if _owned(typ) or isinstance(typ, _SliceType):
+        if name == "len" and len(e.args) == 1 and self.projection_root(e.args[0]):
+            typ, c = self.read_place(e.args[0])
+            if typ == "buffer" or isinstance(typ, (_VectorType, _SliceType)):
                 return self.temp("int", f"{c}.len")
         if name in ("read_byte", "write_byte") and self.contract:
             self.err(e, "I/O is not allowed in native contracts")
@@ -1639,8 +1690,7 @@ class _Emitter:
         # Reverse declaration order; called before every explicit scope exit.
         for scope in reversed(self.owner_scopes[first:]):
             for owner in reversed(scope):
-                depth = _owner_depth(self.owner_types[owner])
-                self.emit(f"rv_drop_nested(&{owner}, {depth});" if depth else f"rv_drop(&{owner});")
+                self.emit(self.drop(self.owner_types[owner], owner))
 
     def leave_scope(self):
         # A lexical view borrows for its entire block, even after last use.
@@ -1803,7 +1853,7 @@ class _Emitter:
                 typ, transferred = self.owned_expr(s.value, declared)
                 if declared is not None:
                     self.need(s, (typ, transferred), declared)
-                c = self.define(s, s.name, typ, f"rv_take(&{transferred}, {s.span.line})")
+                c = self.define(s, s.name, typ, self.transfer(typ, transferred, s.span.line))
                 self.owner_scopes[-1].append(c)
                 self.owner_types[c] = typ
                 return
@@ -1816,13 +1866,15 @@ class _Emitter:
         elif isinstance(s, a.SetAttrStmt):
             owner_type, owner = self.place(s.target)
             typ, member = self.field(s, owner_type, s.name)
+            if _owned(typ):
+                self.err(s, "Owned record fields cannot be replaced")
             val = self.need(s, self.expr(s.value), typ)
+            self.place(s.target)  # RHS must not consume the enclosing owner
             self.emit(f"{owner}.{member} = {val};")
         elif isinstance(s, a.IndexAssignStmt):
             typ, place, recheck = self.array_lvalue(s, s.target, s.index)
             value = self.need(s, self.expr(s.value), typ)
-            if isinstance(s.target, a.IdentExpr):
-                self.lookup(s.target, s.target.name)  # RHS must not move the indexed owner
+            self.place(s.target)  # RHS must not move the indexed owner
             if recheck:
                 self.emit(recheck)
             self.emit(f"{place} = {value};")
@@ -1844,8 +1896,7 @@ class _Emitter:
                     self.err(s, "Native assignment requires a local variable or array element")
                 lhs = self.temp(typ, c)
                 val = self.binary(s, s.op, lhs, self.expr(s.value))
-                if isinstance(s.target, a.IndexExpr) and isinstance(s.target.target, a.IdentExpr):
-                    self.lookup(s.target.target, s.target.target.name)
+                self.place(s.target.target if isinstance(s.target, a.IndexExpr) else s.target)
                 if recheck:
                     self.emit(recheck)
             self.emit(f"{c} = {self.need(s, val, typ)};")
@@ -1922,13 +1973,27 @@ class _Emitter:
                 self.err(s, "Native return requires a value in a function")
             if _owned(self.return_type):
                 value = self.need(s, self.owned_expr(s.value, self.return_type), self.return_type)
-                self.emit(f"rv_result = rv_take(&{value}, {s.span.line});")
+                self.emit(f"rv_result = {self.transfer(self.return_type, value, s.span.line)};")
             else:
                 self.emit(f"rv_result = {self.need(s, self.expr(s.value), self.return_type)};")
             self.cleanup(1)
             self.emit("goto rv_done;")
         else:
             self.err(s, f"Unsupported native statement: {type(s).__name__}")
+
+    def projection_root(self, target):
+        while isinstance(target, a.GetAttrExpr):
+            target = target.target
+        return isinstance(target, a.IdentExpr) and any(target.name in scope for scope in self.scopes)
+
+    def read_place(self, target):
+        if isinstance(target, a.IdentExpr):
+            return self.lookup(target, target.name)
+        if isinstance(target, a.GetAttrExpr):
+            owner_type, owner = self.read_place(target.target)
+            typ, member = self.field(target, owner_type, target.name)
+            return typ, f"{owner}.{member}"
+        self.err(target, "Field access requires a local record")
 
     def field(self, node, typ, name):
         if not isinstance(typ, _RecordType) or name not in self.records[typ.name][1]:
@@ -1955,7 +2020,7 @@ class _Emitter:
         typ, c = self.place(target)
         if isinstance(typ, _SliceType):
             elem, length = typ.element, f"{c}.len"
-        elif _owned(typ):
+        elif typ == "buffer" or isinstance(typ, _VectorType):
             elem, length = (typ.element if isinstance(typ, _VectorType) else "byte"), f"{c}.len"
         elif isinstance(typ, tuple):
             elem, length = typ
@@ -1964,8 +2029,7 @@ class _Emitter:
         if _owned(elem):
             self.err(node, "Owned vector elements cannot be overwritten or copied by indexing")
         idx = self.need(index, self.expr(index), "int")
-        if isinstance(target, a.IdentExpr):
-            self.lookup(target, target.name)
+        self.place(target)
         checked = self.fresh()
         self.emit(f"size_t {checked} = rv_index({idx}, {length}, {node.span.line});")
         # A RHS call may resize an owned buffer after the original index check.
@@ -2079,19 +2143,32 @@ class _Emitter:
             if field.name in fields:
                 self.err(field, f"Duplicate field {field.name!r}")
             field_type = self.annotation(field, field.type_annotation)
-            if _owned(field_type):
-                self.err(field, 'Owned heap buffers cannot be record fields')
             size_bound += (field_type.size_bound if isinstance(field_type, (_RecordType, _SumType))
-                           else 8 * field_type[1] if isinstance(field_type, tuple) else 16 if field_type == "string" else 8)
+                           else 8 * field_type[1] if isinstance(field_type, tuple) else
+                           32 if _owned(field_type) else 16 if field_type == "string" else 8)
             if size_bound > 16384:
                 self.err(field, "Native record exceeds the conservative 16 KiB value limit")
             member = f"f{len(fields)}"
             fields[field.name] = (field_type, member)
             declarations.append(f"{self.ctype(field_type)} {member};")
-        typ = _RecordType(s.name, c_name, size_bound)
+        owned = any(_owned(t) for t, _ in fields.values())
+        if owned:
+            size_bound += 8  # live marker plus conservative alignment
+            if size_bound > 16384:
+                self.err(s, "Owned record exceeds the conservative 16 KiB value limit")
+            declarations.insert(0, "bool alive;")
+        typ = _RecordType(s.name, c_name, size_bound, owned)
         self.records[s.name] = (typ, fields)
         self.record_declarations.append(
             "typedef struct { " + " ".join(declarations) + f" }} {typ.c_name};")
+        if owned:
+            drops = " ".join(self.drop(t, f"value->{member}") for t, member in reversed(tuple(fields.values())) if _owned(t))
+            self.record_declarations.append(
+                f"static void {c_name}_drop({c_name} *value) {{ if (!value->alive) return; {drops} value->alive = false; }}")
+            self.record_declarations.append(
+                f"static {c_name} {c_name}_take({c_name} *source, int line) {{ "
+                f'if (!source->alive) rv_fail("use after move", line); '
+                f"{c_name} value = *source; *source = ({c_name}){{0}}; return value; }}")
 
     def enum(self, s):
         if s.name in self.enums or s.name in self.records or s.name in self.functions or s.name in _RESERVED or s.name in _ANNOTATIONS:

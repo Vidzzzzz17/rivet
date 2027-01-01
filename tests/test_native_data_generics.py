@@ -24,7 +24,6 @@ class GenericDataTypeTests(unittest.TestCase):
             "struct Box[T]\nfield value:Missing\nend\n",
             "struct Box[T]\nfield value:Box[T]\nend\n",
             "struct Box[T]\nfield value:&T\nend\n",
-            "struct Box[T]\nfield value:bytes\nend\n",
             "struct Box[T]\nfield value:T\nfield value:T\nend\n",
             "enum Option[T]\nSome(T)\nSome(T)\nend\n",
             "enum Option[T]\nSome(Option[T])\nend\n",
