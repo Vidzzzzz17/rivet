@@ -40,3 +40,7 @@ asynchronous I/O, foreign pointers or general OS system call access.
 Alpha 12 adds [recoverable file read/write and bounded IPv4 TCP exchange](native-io.md).
 Alpha 28 adds [scoped TCP listeners with native handlers](native-io.md#alpha-28-scoped-tcp-listeners).
 For recoverable copy errors and explicit process exit statuses, see [native enums](native-enums.md). The earlier trapping APIs above remain unchanged.
+
+## Shared atomic concurrency (Alpha 43)
+
+See [native atomic cells and scoped workers](native-atomics.md). Rivet can share an explicit atomic i64 cell with two joined native workers; general shared mutable data and detached threads remain unsupported.

@@ -80,6 +80,7 @@ _Static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && si
 #include <process.h>
 #else
 #include <pthread.h>
+#include <stdatomic.h>
 #endif
 #endif
 
@@ -324,6 +325,132 @@ static void rv_heap_check(void) {
     if (rv_file_live != 0) rv_fail("unreleased native file handle", 1);
 #endif
 }
+#ifdef RIVET_THREADS
+/* A uniquely owned descriptor points to a separately initialized atomic cell.
+   Moving a descriptor never copies or relocates a live atomic object. */
+#ifdef _WIN32
+typedef volatile LONG64 rv_atomic_cell;
+#else
+typedef _Atomic int64_t rv_atomic_cell;
+#endif
+typedef struct { rv_atomic_cell *cell; } rv_atomic_handle;
+
+static rv_atomic_handle rv_atomic_new(int64_t initial,int line) {
+    rv_atomic_cell *cell=(rv_atomic_cell *)malloc(sizeof(*cell));
+    if (!cell) rv_fail("atomic allocation failed",line);
+#ifdef _WIN32
+    *cell=(LONG64)initial; /* private until published to a joined worker */
+#else
+    atomic_init(cell,initial);
+#endif
+#ifdef RIVET_TRACK_HEAP
+    ++rv_heap_live;
+#endif
+    return (rv_atomic_handle){cell};
+}
+static rv_atomic_handle rv_atomic_take(rv_atomic_handle *h,int line) {
+    if (!h->cell) rv_fail("use after atomic owner move",line);
+    rv_atomic_handle result=*h;
+    h->cell=NULL;
+    return result;
+}
+static void rv_atomic_drop(rv_atomic_handle *h) {
+    if (!h->cell) return;
+#ifdef RIVET_TRACK_HEAP
+    if (!rv_heap_live) rv_fail("unbalanced atomic drop",1);
+    --rv_heap_live;
+#endif
+    free((void *)h->cell);
+    h->cell=NULL;
+}
+static rv_atomic_cell *rv_atomic_get(const rv_atomic_handle *h,int line) {
+    if (!h->cell) rv_fail("use after atomic owner move",line);
+    return h->cell;
+}
+static int64_t rv_atomic_read(const rv_atomic_handle *h,int line) {
+    rv_atomic_cell *cell=rv_atomic_get(h,line);
+#ifdef _WIN32
+    return (int64_t)InterlockedCompareExchange64(cell,0,0);
+#else
+    return atomic_load_explicit(cell,memory_order_seq_cst);
+#endif
+}
+static int64_t rv_atomic_exchange(const rv_atomic_handle *h,int64_t value,int line) {
+    rv_atomic_cell *cell=rv_atomic_get(h,line);
+#ifdef _WIN32
+    return (int64_t)InterlockedExchange64(cell,(LONG64)value);
+#else
+    return atomic_exchange_explicit(cell,value,memory_order_seq_cst);
+#endif
+}
+static bool rv_atomic_compare_exchange(const rv_atomic_handle *h,int64_t expected,int64_t desired,int line) {
+    rv_atomic_cell *cell=rv_atomic_get(h,line);
+#ifdef _WIN32
+    return (int64_t)InterlockedCompareExchange64(cell,(LONG64)desired,(LONG64)expected)==expected;
+#else
+    return atomic_compare_exchange_strong_explicit(cell,&expected,desired,
+                memory_order_seq_cst,memory_order_seq_cst);
+#endif
+}
+static int64_t rv_atomic_add(const rv_atomic_handle *h,int64_t delta,int line) {
+    rv_atomic_cell *cell=rv_atomic_get(h,line);
+    int64_t observed=rv_atomic_read(h,line);
+    for (;;) {
+        /* Valid at the observed value; do not perform signed overflow. */
+        if ((delta>0 && observed>INT64_MAX-delta) ||
+            (delta<0 && observed<INT64_MIN-delta))
+            rv_fail("atomic integer overflow",line);
+        int64_t next=observed+delta;
+#ifdef _WIN32
+        int64_t actual=(int64_t)InterlockedCompareExchange64(cell,(LONG64)next,(LONG64)observed);
+        if (actual==observed) return observed;
+        observed=actual;
+#else
+        if (atomic_compare_exchange_weak_explicit(cell,&observed,next,
+                memory_order_seq_cst,memory_order_seq_cst)) return observed;
+#endif
+    }
+}
+typedef int64_t (*rv_atomic_worker)(const rv_atomic_handle *,int64_t);
+typedef struct { rv_atomic_worker fn; const rv_atomic_handle *cell; int64_t argument,result; } rv_atomic_task;
+#ifdef _WIN32
+static unsigned __stdcall rv_atomic_thread_start(void *arg) {
+    rv_lane=1;
+    rv_atomic_task *task=(rv_atomic_task *)arg;
+    task->result=task->fn(task->cell,task->argument);
+    return 0;
+}
+#else
+static void *rv_atomic_thread_start(void *arg) {
+    rv_lane=1;
+    rv_atomic_task *task=(rv_atomic_task *)arg;
+    task->result=task->fn(task->cell,task->argument);
+    return NULL;
+}
+#endif
+static rv_pair rv_atomic_pair(const rv_atomic_handle *cell,rv_atomic_worker first,int64_t x,
+                              rv_atomic_worker second,int64_t y,int line) {
+    (void)rv_atomic_get(cell,line);
+    rv_atomic_task task={first,cell,x,0};
+#ifdef _WIN32
+    uintptr_t raw=_beginthreadex(NULL,0,rv_atomic_thread_start,&task,0,NULL);
+    if (!raw) rv_fail("cannot start native atomic worker",line);
+    HANDLE thread=(HANDLE)raw;
+    int64_t other=second(cell,y);
+    DWORD joined=WaitForSingleObject(thread,INFINITE);
+    BOOL closed=CloseHandle(thread);
+    if (joined!=WAIT_OBJECT_0 || !closed) rv_fail("cannot join native atomic worker",line);
+#else
+    pthread_t thread;
+    if (pthread_create(&thread,NULL,rv_atomic_thread_start,&task)!=0)
+        rv_fail("cannot start native atomic worker",line);
+    int64_t other=second(cell,y);
+    if (pthread_join(thread,NULL)!=0) rv_fail("cannot join native atomic worker",line);
+#endif
+    return (rv_pair){task.result,other};
+}
+#endif
+
 /* String descriptors borrow only immutable static literal storage. No heap
    buffer is ever converted to a borrowed string descriptor. */
 typedef struct { const uint8_t *data; int64_t len; } rv_str;
@@ -1444,8 +1571,8 @@ static int64_t rv_mod(int64_t x, int64_t y, int l) {
 _WIDTHS = {"i16": "int16_t", "u16": "uint16_t", "i32": "int32_t", "u32": "uint32_t"}
 _NUMBERS = {"int", "byte", *_WIDTHS}
 _SCALARS = _NUMBERS | {"bool", "f64"}
-_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "file_handle": "rv_file_handle", "socket_handle": "rv_socket_handle", "listener_handle": "rv_listener_handle", "string": "rv_str", "f64": "double", **_WIDTHS}
-_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "FileHandle": "file_handle", "SocketHandle": "socket_handle", "ListenerHandle": "listener_handle", "str": "string", "f64": "f64", **{name: name for name in _WIDTHS}}
+_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "file_handle": "rv_file_handle", "socket_handle": "rv_socket_handle", "listener_handle": "rv_listener_handle", "atomic_i64": "rv_atomic_handle", "string": "rv_str", "f64": "double", **_WIDTHS}
+_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "FileHandle": "file_handle", "SocketHandle": "socket_handle", "ListenerHandle": "listener_handle", "AtomicI64": "atomic_i64", "str": "string", "f64": "f64", **{name: name for name in _WIDTHS}}
 _FLOAT_MATH = {
     **{f"f64_{name}": 1 for name in ("sqrt", "abs", "floor", "ceil", "trunc", "round",
                                      "sin", "cos", "tan", "asin", "acos", "atan",
@@ -1453,6 +1580,7 @@ _FLOAT_MATH = {
     **{f"f64_{name}": 2 for name in ("pow", "hypot", "atan2", "min", "max")},
     "f64_clamp": 3, "f64_fma": 3,
 }
+_ATOMIC_INTRINSICS = {"atomic_i64", "atomic_read", "atomic_exchange", "atomic_add", "atomic_compare_exchange", "atomic_pair"}
 _LISTENER_INTRINSICS = {"listener_handle", "listener_open", "listener_accept", "listener_close",
                         "listener_port", "listener_is_open"}
 _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_read",
@@ -1460,8 +1588,8 @@ _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_
 _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
                       "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "take_field", "replace_owned"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS
-_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "NetStatus", "ServerStatus", "Vec", "Slice"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "take_field", "replace_owned"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
+_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ServerStatus", "Vec", "Slice"}
 
 
 @dataclass(frozen=True)
@@ -1506,7 +1634,7 @@ class _SliceType:
 
 
 def _owned(typ):
-    return typ in ("buffer","file_handle","socket_handle","listener_handle") or isinstance(typ, _VectorType) or (isinstance(typ, (_RecordType, _SumType)) and typ.owned)
+    return typ in ("buffer","file_handle","socket_handle","listener_handle","atomic_i64") or isinstance(typ, _VectorType) or (isinstance(typ, (_RecordType, _SumType)) and typ.owned)
 
 
 def _typed_vector(typ):
@@ -1612,7 +1740,7 @@ def _type_label(typ):
         return typ.name
     if isinstance(typ, tuple):
         return f"[{_type_label(typ[0])}; {typ[1]}]"
-    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes", "file_handle": "FileHandle", "socket_handle": "SocketHandle", "listener_handle": "ListenerHandle", "string": "str", "f64": "f64", **{name: name for name in _WIDTHS}}[typ]
+    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes", "file_handle": "FileHandle", "socket_handle": "SocketHandle", "listener_handle": "ListenerHandle", "atomic_i64": "AtomicI64", "string": "str", "f64": "f64", **{name: name for name in _WIDTHS}}[typ]
 _ARITH = {"+": "rv_add", "-": "rv_sub", "*": "rv_mul", "%": "rv_mod"}
 
 
@@ -1669,6 +1797,8 @@ class _Emitter:
         return "rv_v" + str(self.serial)
 
     def ctype(self, typ):
+        if typ == "atomic_i64":
+            self.uses_threads = True
         if typ in ("socket_handle","listener_handle"):
             self.uses_net = True
         if isinstance(typ, _RefType):
@@ -1701,7 +1831,7 @@ class _Emitter:
             if len(args) != 1 or args[0].startswith(("&", "[")):
                 self.err(node, "Vec requires one named or owned vector element type")
             elem = self.annotation(node, args[0])
-            if isinstance(elem, (tuple, _RefType, _SliceType)) or elem in ("file_handle","socket_handle","listener_handle"):
+            if isinstance(elem, (tuple, _RefType, _SliceType)) or elem in ("file_handle","socket_handle","listener_handle","atomic_i64"):
                 self.err(node, "Vec elements cannot be arrays, borrowed values or standalone resource handles")
             return _VectorType(elem)
         if annotation in self.enums:
@@ -1729,7 +1859,8 @@ class _Emitter:
         return self.annotation(node, annotation) if annotation else "int"
 
     def transfer(self, typ, value, line):
-        helper = ("rv_listener_take" if typ=="listener_handle" else
+        helper = ("rv_atomic_take" if typ=="atomic_i64" else
+                  "rv_listener_take" if typ=="listener_handle" else
                   "rv_socket_take" if typ=="socket_handle" else
                   "rv_file_take" if typ=="file_handle" else
                   f"{typ.c_name}_take" if isinstance(typ, (_RecordType, _SumType)) else "rv_take")
@@ -1754,6 +1885,8 @@ class _Emitter:
         return name
 
     def drop(self, typ, value):
+        if typ == "atomic_i64":
+            return f"rv_atomic_drop(&({value}));"
         if typ == "listener_handle":
             return f"rv_listener_drop(&({value}));"
         if typ == "socket_handle":
@@ -2076,7 +2209,7 @@ class _Emitter:
             if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
                 typ = self.borrow_target_type(e.args[0])
                 return isinstance(typ, _VectorType) and _owned(typ.element)
-            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "file_handle", "socket_handle", "listener_handle") or (
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "file_handle", "socket_handle", "listener_handle", "atomic_i64") or (
                 name in self.functions and _owned(self.functions[name][2])) or (
                 name in self.records and self.records[name][0].owned)
         return False
@@ -2111,6 +2244,14 @@ class _Emitter:
         name = e.callee.name
         if name == "move":
             return self.take(e)
+        if name == "atomic_i64":
+            if self.contract or len(e.args)!=1:
+                self.err(e,"atomic_i64() requires one i64 argument outside contracts")
+            initial=self.need(e.args[0],self.expr(e.args[0]),"int")
+            self.uses_threads=True
+            value=self.fresh()
+            self.emit(f"rv_atomic_handle {value}=rv_atomic_new({initial}, {e.span.line});")
+            return "atomic_i64",value
         if name == "listener_handle":
             if e.args or self.contract:
                 self.err(e,"listener_handle() requires no arguments outside contracts")
@@ -2393,7 +2534,7 @@ class _Emitter:
         self.emit(f"{self.ctype(expected)} {name} = {initializer};")
         return name
 
-    def worker(self, node, name, seen, purpose="Parallel worker", allow_lane=True):
+    def worker(self, node, name, seen, purpose="Parallel worker", allow_lane=True, allow_atomic=False):
         if name in seen:
             return
         if len(seen) >= 256:
@@ -2404,12 +2545,16 @@ class _Emitter:
         if name in self.foreign_functions:
             self.err(node, f"{purpose} cannot call trusted foreign functions")
         _, params, result = self.functions[name]
-        if any(isinstance(t, (_RefType, _SliceType)) or _owned(t) for t in params) or _owned(result) or isinstance(result, _SliceType):
-            self.err(node, f"{purpose}s cannot use borrowed or owned heap parameters/results")
+        if (any((isinstance(t, (_RefType, _SliceType)) and not
+                 (allow_atomic and t == _RefType("atomic_i64",False))) or _owned(t) for t in params)
+                or _owned(result) or isinstance(result, (_SliceType,_RefType))):
+            self.err(node, f"{purpose}s cannot use general borrowed or owned heap parameters/results")
         pure = {"old", "len", "i64", "u8", "f64", "idiv", "bit_and", "bit_or", "bit_xor",
                 "bit_not", "shl", "shr", "str_slice", *_WIDTHS, *_FLOAT_MATH}
         if allow_lane:
             pure.add("worker_lane")
+        if allow_atomic:
+            pure.update(("atomic_read","atomic_exchange","atomic_add","atomic_compare_exchange"))
         def visit(value):
             if isinstance(value, (list, tuple)):
                 for item in value:
@@ -2428,7 +2573,7 @@ class _Emitter:
                 elif not isinstance(callee, a.IdentExpr):
                     self.err(value, f"{purpose}s require static calls")
                 elif callee.name in self.functions:
-                    self.worker(value, callee.name, seen, purpose, allow_lane)
+                    self.worker(value, callee.name, seen, purpose, allow_lane, allow_atomic)
                 elif callee.name in self.records and self.records[callee.name][0].owned:
                     self.err(value, f"{purpose} cannot construct owned records")
                 elif callee.name not in pure and callee.name not in self.records:
@@ -2449,7 +2594,7 @@ class _Emitter:
         seen.add(name)
         effects = {"tcp_serve", "tcp_exchange", "try_read_file", "try_write_file_new",
                    "copy_file_new", "read_file", "write_file_new", "read_byte",
-                   "write_byte", "say_utf8", "parallel_pair", "exit_status"} | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS
+                   "write_byte", "say_utf8", "parallel_pair", "exit_status"} | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
         def visit(value):
             if isinstance(value, (tuple, list)):
                 for item in value:
@@ -2519,6 +2664,8 @@ class _Emitter:
             finally:
                 for loan in reversed(loans):
                     self.release_loan(loan)
+        if name in _ATOMIC_INTRINSICS:
+            return self.atomic_operation(e,name)
         if name in _LISTENER_INTRINSICS:
             return self.listener_handle_operation(e,name)
         if name in _SOCKET_INTRINSICS:
@@ -2528,6 +2675,51 @@ class _Emitter:
         if name in ("push", "pop", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
+
+    def atomic_operation(self,e,name):
+        if self.contract:
+            self.err(e,"Atomic state operations are not allowed in native contracts")
+        self.uses_threads=True
+        if name=="atomic_i64":
+            self.err(e,"Atomic owner construction requires a let binding or owned return")
+        owner=_RefType("atomic_i64",False)
+        if name=="atomic_pair":
+            if len(e.args)!=5:
+                self.err(e,"atomic_pair requires &cell, function, i64, function, i64")
+            functions=[]
+            for arg in (e.args[1],e.args[3]):
+                if not isinstance(arg,a.IdentExpr) or arg.name not in self.functions:
+                    self.err(arg,"Atomic worker must name a declared native function")
+                c,params,result=self.functions[arg.name]
+                if params!=[owner,"int"] or result!="int":
+                    self.err(arg,"Atomic worker signature must be fn(&AtomicI64,i64):i64")
+                self.worker(arg,arg.name,set(),"Atomic worker",True,True)
+                functions.append(c)
+            loans=[]
+            try:
+                ptr=self.borrow_arg(e.args[0],owner,loans)
+                x=self.need(e.args[2],self.expr(e.args[2]),"int")
+                y=self.need(e.args[4],self.expr(e.args[4]),"int")
+                pair=self.fresh()
+                self.emit(f"rv_pair {pair}=rv_atomic_pair({ptr}, {functions[0]}, {x}, {functions[1]}, {y}, {e.span.line});")
+                return self.temp(("int",2),"{{"+pair+".first, "+pair+".second}}")
+            finally:
+                for loan in reversed(loans):
+                    self.release_loan(loan)
+        arity={"atomic_read":1,"atomic_compare_exchange":3}.get(name,2)
+        if len(e.args)!=arity:
+            self.err(e,f"{name} expects {arity} argument(s) including explicit shared atomic borrow")
+        loans=[]
+        try:
+            args=[self.borrow_arg(e.args[0],owner,loans)]
+            for arg in e.args[1:]:
+                args.append(self.need(arg,self.expr(arg),"int"))
+            args.append(str(e.span.line))
+            return self.temp("bool" if name=="atomic_compare_exchange" else "int",
+                             f"rv_{name}({', '.join(args)})")
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
 
     def listener_handle_operation(self,e,name):
         if self.contract and name not in ("listener_is_open","listener_port"):
@@ -3590,7 +3782,7 @@ class _Emitter:
             if field.name in fields:
                 self.err(field, f"Duplicate field {field.name!r}")
             field_type = self.annotation(field, field.type_annotation)
-            if field_type in ("file_handle","socket_handle","listener_handle"):
+            if field_type in ("file_handle","socket_handle","listener_handle","atomic_i64"):
                 self.err(field,"Native resources must be standalone owners, not record fields")
             size_bound += (field_type.size_bound if isinstance(field_type, (_RecordType, _SumType))
                            else 8 * field_type[1] if isinstance(field_type, tuple) else
@@ -3633,7 +3825,7 @@ class _Emitter:
             if annotation is None:
                 continue
             value_type = self.annotation(s, annotation)
-            if value_type in ("file_handle","socket_handle","listener_handle"):
+            if value_type in ("file_handle","socket_handle","listener_handle","atomic_i64"):
                 self.err(s,"Native resources must be standalone owners, not enum payloads")
             size = (value_type.size_bound if isinstance(value_type, (_RecordType, _SumType))
                     else 8 * value_type[1] if isinstance(value_type, tuple)

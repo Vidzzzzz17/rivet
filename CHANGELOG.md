@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a42 (development preview)
+## 1.2.0a43 (development preview)
+
+- Native standalone AtomicI64 owner, sequentially consistent atomic read/exchange/compare-exchange and overflow-checked fetch-add. Scoped atomic_pair runs two native workers sharing only an explicitly borrowed atomic cell, with joined lifetime and checked static effects; real contention, 100 compare-exchange races, recursive helper/ownership and sanitizer tests. No arbitrary shared mutable references or detached threads.
+
+## 1.2.0a42
 
 - Checked owned subvalue replacement via `replace_owned(&mut record.field,new_owner)` or checked vector element projection. Returns the previous unique owner and fills the slot with an initialized new owner; preserves siblings, vector length/capacity and enclosing ownership. Nested values and disjoint replacements, checked evaluation order, alias/escape rejection, recursive drop/UBSan tests.
 
