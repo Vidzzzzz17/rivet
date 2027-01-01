@@ -1,0 +1,12 @@
+Rivet
+Copyright 2026–2027 Vidit Sharma and Rivet contributors
+
+Rivet's original language implementation, tests, documentation and example
+source are distributed under the Apache License, Version 2.0.
+
+Rivet's name, wordmark and original logo (website/assets/rivet-logo.png) are
+branding assets; no right to use them as a product identity or endorsement is
+granted by the software license. The Apache License does not grant trademark
+rights (Section 6). The website also contains original adaptations of motion
+patterns inspired by Skiper UI, credited in website/README.md and the site
+footer. Third-party materials and tools remain subject to their own terms.

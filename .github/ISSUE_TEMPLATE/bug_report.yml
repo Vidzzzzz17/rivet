@@ -1,0 +1,38 @@
+name: Compiler or tooling bug
+description: Report a reproducible Rivet defect (not a security vulnerability).
+title: "[Bug]: "
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Include a synthetic .rvt program and exact command; remove private data.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Rivet version / commit
+      placeholder: python -m rivet --version
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: OS, Python, and native compiler version
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Reporting checklist
+      options:
+        - label: I removed secrets and private data, and this is not a vulnerability report.
+          required: true

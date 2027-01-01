@@ -1,0 +1,29 @@
+# Changelog
+
+Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
+
+## Unreleased
+
+- Repository documentation, attribution, contribution and security policy, issue/PR templates and dependency/security analysis configuration.
+
+## 1.2.0a28
+
+- Scoped, sequential native IPv4 TCP listener with bounded request/reply buffers, typed status and monotonic I/O deadlines. Trusted handlers are not CPU-preempted; no HTTP, TLS or general socket handles.
+- Alpha 28 verified on Windows, macOS and Linux: [324 tests per platform](https://github.com/Vidzzzzz17/rivet/actions/runs/53124288956).
+
+## 1.2.0a27
+
+- 22 checked finite binary64 native mathematical operations, domain/overflow checks, explicit fused multiply-add and portable system math library.
+- [314 tests per platform](https://github.com/Vidzzzzz17/rivet/actions/runs/53121546941).
+
+## 1.2.0a26
+
+- Input-derived borrowed slice returns, caller lexical loan tracking and rejection of local-storage escapes.
+- [305 tests per platform](https://github.com/Vidzzzzz17/rivet/actions/runs/53118990488).
+
+## 1.2.0a25
+
+- Checked finite binary64 arithmetic, explicit conversions, numerical arrays/vectors, scientific notation and scalar C ABI.
+- [293 tests per platform](https://github.com/Vidzzzzz17/rivet/actions/runs/53114642012).
+
+Older alphas introduced native C11 compilation, checked integers, contracts, typed ownership, generics, file/TCP I/O, vectors, checked bulk operations, projected borrows, and VM cleanup repairs. See the linked history for their exact scope. Earlier `.rvtc` artifacts may require recompilation from `.rvt` source.
