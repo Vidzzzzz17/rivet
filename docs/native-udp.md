@@ -24,7 +24,11 @@ milliseconds and covers socket setup, send and receive using the existing
 monotonic deadline. The operation reuses the explicit borrow and
 `NetStatus` rules of `tcp_exchange`. `InvalidLimit` also covers an
 oversized request. `TooLarge` is returned for a datagram beyond the
-requested receive bound, including Windows' message-size error. No partial
+requested receive bound, including Windows' message-size error.
+Large messages may require a larger socket buffer than the OS default.
+Rivet requests bounded per-socket space; it never changes system-wide
+network settings. The OS may deny the request or the network may reject
+the datagram, producing a recoverable error. No partial
 data is published. Every failure leaves the previous reply untouched.
 This operation is forbidden in contracts and restricted workers.
 

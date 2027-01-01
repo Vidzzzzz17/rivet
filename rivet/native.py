@@ -1507,6 +1507,18 @@ done:
 #endif
     return status;
 }
+/* Darwin's default UDP send space is much smaller than a maximum
+   datagram. Grow only this socket's buffer, never an OS-wide setting,
+   and only when the caller actually requests a large datagram. */
+static bool rv_udp_room(rv_socket sock, int option, int64_t requested) {
+    if (requested<=8192) return true;
+    int current=0;
+    rv_socklen length=(rv_socklen)sizeof(current);
+    if (getsockopt(sock,SOL_SOCKET,option,(char *)&current,&length)!=0) return false;
+    if ((int64_t)current>=requested+1024) return true;
+    int space=131072;
+    return setsockopt(sock,SOL_SOCKET,option,(const char *)&space,sizeof(space))==0;
+}
 /* A connected UDP socket selects a numeric peer, not an authenticated
    connection. Exactly one datagram is sent and one matching reply read.
    Receive one extra byte to distinguish truncation from an exact limit;
@@ -1539,6 +1551,8 @@ static rv_net_status rv_udp_exchange(const rv_buffer *host, int64_t port,
     int64_t deadline=now+timeout_ms;
     sock=socket(family,SOCK_DGRAM,IPPROTO_UDP);
     if (sock==RV_BAD_SOCKET || !rv_ip_socket_family(sock,family) || !rv_nonblocking(sock)) goto done;
+    if (!rv_udp_room(sock,SO_SNDBUF,request->len) ||
+        !rv_udp_room(sock,SO_RCVBUF,limit+1)) goto done;
     if (connect(sock,(const struct sockaddr *)&addr,addr_length)!=0) {
         if (!rv_would_block()) { status=RV_NET_CONNECT; goto done; }
         int ready=rv_wait_socket(sock,true,deadline);

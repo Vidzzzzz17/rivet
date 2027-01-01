@@ -112,6 +112,10 @@ end
 
     def test_maximum_conservative_datagram_boundary(self):
         with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as peer,tempfile.TemporaryDirectory() as folder:
+            # Darwin defaults to a small UDP send buffer. The independent
+            # peer also needs room for a full-sized datagram.
+            peer.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,131072)
+            peer.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,131072)
             peer.bind(("127.0.0.1",0))
             peer.settimeout(5)
             port=peer.getsockname()[1]
@@ -139,7 +143,7 @@ say i64(response[65506])
             result=subprocess.run([str(exe)],capture_output=True,timeout=8)
             thread.join(6)
             self.assertFalse(thread.is_alive())
-            self.assertEqual(errors,[])
+            self.assertEqual(errors,[],f"peer error; client output: {result.stdout!r}, {result.stderr!r}")
             self.assertEqual((result.returncode,result.stdout.splitlines()),(0,[b"true",b"65507",b"17",b"23"]))
 
     def test_invalid_parameters_preserve_output(self):
@@ -160,6 +164,38 @@ say_utf8(&response)
             build_native(source,exe,compiler=CC)
             result=subprocess.run([str(exe)],capture_output=True,timeout=5)
             self.assertEqual((result.returncode,result.stdout.splitlines()),(0,[b"true"]*7+[b"keep"]))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"),"Linux socket-buffer regression test")
+    def test_udp_room_grows_a_small_socket_without_global_settings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            c=root/"room.c"
+            exe=root/"room"
+            # Same emitted helper, exercised with intentionally small buffers
+            # to emulate the constrained Darwin default on this Linux host.
+            harness=r"""
+#undef main
+int main(void) {
+    rv_socket s=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+    if (s==RV_BAD_SOCKET) return 1;
+    int small_buffer=4096, current=0;
+    rv_socklen length=sizeof(current);
+    if(setsockopt(s,SOL_SOCKET,SO_SNDBUF,(const char*)&small_buffer,sizeof(small_buffer))!=0) return 2;
+    if(setsockopt(s,SOL_SOCKET,SO_RCVBUF,(const char*)&small_buffer,sizeof(small_buffer))!=0) return 3;
+    if(getsockopt(s,SOL_SOCKET,SO_SNDBUF,(char*)&current,&length)!=0 || current>=65507) return 4;
+    if(!rv_udp_room(s,SO_SNDBUF,65507) || !rv_udp_room(s,SO_RCVBUF,65508)) return 5;
+    if(getsockopt(s,SOL_SOCKET,SO_SNDBUF,(char*)&current,&length)!=0 || current<65507) return 6;
+    if(getsockopt(s,SOL_SOCKET,SO_RCVBUF,(char*)&current,&length)!=0 || current<65508) return 7;
+    RV_CLOSE_SOCKET(s);
+    puts("bounded socket growth");
+    return 0;
+}
+"""
+            code=emit_c(INPUT+"udp_exchange(&host,1,&request,&mut response,1,1)\n")
+            c.write_text("#define main rivet_unused_main\n"+code+harness,encoding="utf-8")
+            subprocess.run([CC,"-std=c11","-O2","-fsanitize=undefined","-fno-sanitize-recover=all",str(c),"-o",str(exe)],check=True,timeout=45)
+            result=subprocess.run([str(exe)],capture_output=True,timeout=5)
+            self.assertEqual((result.returncode,result.stdout.splitlines(),result.stderr),(0,[b"bounded socket growth"],b""))
 
     @unittest.skipUnless(sys.platform.startswith("linux"),"Linux native sanitizer check")
     def test_native_ubsan_and_heap_balance(self):
