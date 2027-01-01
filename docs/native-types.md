@@ -1,4 +1,4 @@
-# Native type and value semantics (1.2 alpha 10)
+# Native type and value semantics (1.2 alpha 25)
 
 This document specifies the implemented native subset rather than promises
 about a future full language. The Python-hosted VM and interpreter implement
@@ -14,13 +14,14 @@ the original dynamic language. Native type annotations are accepted by
 | `i16`, `i32`, `u16`, `u32` | checked fixed-width integers | corresponding stdint C types |
 | `str` | immutable static UTF-8 string | private static descriptor |
 | Enum name | named tag, optional copyable or owned payload | C enum or tagged union |
+| `f64` | finite binary64 floating point | C double |
 | `bool` | true or false | C bool |
 | `[T; N]` | fixed length value array, scalar T, 1 <= N <= 1024 | C struct containing an array |
 | Record name | named fields with prior-defined value types | C struct |
 | `&T`, `&mut T` | call-scoped shared or exclusive parameter | C pointer (const for shared) |
 | `bytes` | sole-owner runtime-sized byte buffer; explicit move or borrow | private C allocation descriptor |
 
-Integer literals have i64 type; bool literals have bool type. Byte values
+Integer literals have i64 type; finite decimal and scientific literals have f64 type; bool literals have bool type. See [native numerics](native-numerics.md) for rounding and checked explicit conversions. Byte values
 require explicit checked conversion `u8(i64)`; `i64(u8)` widens. Operations
 between unlike scalar types are rejected rather than coerced. Array literals
 infer one homogeneous scalar element type and their exact length. Empty,
@@ -56,7 +57,7 @@ and checks each argument's type.
 
 Expressions evaluate left to right. `and` and `or` require booleans and
 short-circuit. Equality accepts equal scalar types only; ordering accepts
-two i64 or two u8. Checked arithmetic traps rather than wrapping. Signed
+two matching numeric types. Checked arithmetic traps rather than wrapping. Signed
 remainder is floor remainder (sign of divisor); `idiv` truncates toward zero.
 The i64 minimum divided by -1, zero divisors, a byte cast outside 0..255,
 and byte shifts outside 0..7 produce runtime errors. Left shifts also trap

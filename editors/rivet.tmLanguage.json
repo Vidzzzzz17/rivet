@@ -57,11 +57,11 @@
       ]
     },
     "native-types": {
-      "patterns": [{ "name": "storage.type.rivet", "match": "\\b(i64|u8|bool|bytes)\\b" }]
+      "patterns": [{ "name": "storage.type.rivet", "match": "\\b(i64|i16|i32|u8|u16|u32|f64|bool|bytes)\\b" }]
     },
     "numbers": {
       "patterns": [
-        { "name": "constant.numeric.float.rivet", "match": "\\b\\d+\\.\\d+\\b" },
+        { "name": "constant.numeric.float.rivet", "match": "\\b\\d+(?:\\.\\d+(?:[eE][+-]?\\d+)?|[eE][+-]?\\d+)\\b" },
         { "name": "constant.numeric.integer.rivet", "match": "\\b\\d+\\b" }
       ]
     },

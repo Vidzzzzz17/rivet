@@ -21,7 +21,7 @@ class _Specializer:
         self.program = program
         self.sources = sources
         self.reserved = reserved
-        self.types = {"i64", "u8", "bool", "bytes", "str", "FileStatus", "NetStatus", "i16", "u16", "i32", "u32"}
+        self.types = {"i64", "u8", "bool", "f64", "bytes", "str", "FileStatus", "NetStatus", "i16", "u16", "i32", "u32"}
         self.templates = {}
         self.declared = set()
         self.instances = {}
@@ -60,7 +60,7 @@ class _Specializer:
             return self.validate_type(node,target,params)
         if typ.startswith("["):
             item,count=typ[1:-1].split(";")
-            if not 1<=int(count)<=1024 or item not in set(params)|{"i64","u8","bool","i16","u16","i32","u32"}:
+            if not 1<=int(count)<=1024 or item not in set(params)|{"i64","u8","bool","f64","i16","u16","i32","u32"}:
                 self.fail(node,"Invalid generic fixed array annotation")
             return
         applied=split_application(typ)

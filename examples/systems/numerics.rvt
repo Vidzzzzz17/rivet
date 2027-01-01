@@ -1,0 +1,31 @@
+struct Measurement
+    field value: f64
+end
+
+fn square[T](x: T): T = x * x
+
+fn average(values: &Slice[f64]): f64
+    requires len(values) > 0
+    let sum = 0.0
+    for i in 0..len(values)
+        sum += values[i]
+    end
+    return sum / f64(len(values))
+end
+
+fn scale(value: &mut f64, factor: f64): f64
+    value *= factor
+    return value
+end
+
+let samples: Vec[f64] = vec()
+push(&mut samples, 1.5)
+push(&mut samples, 2.5)
+push(&mut samples, 5e0)
+say average(view(&samples, 0, len(samples)))
+let sample = Measurement(2.25)
+say scale(&mut sample.value, 2.0)
+say square[f64](sample.value)
+say i64(-4.75)
+say 1.0 / 8.0
+say 1.0e-3 < 1.0

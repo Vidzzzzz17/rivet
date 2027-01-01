@@ -27,10 +27,11 @@ compiler. Rivet never downloads or silently installs one.
 - [Move-only records with owned fields](native-owned-records.md), explicit transfers and recursive cleanup.
 - Named enums with optional single copyable or owned payload and lexical pattern binding and exhaustive `match` with same-type equality, lexical branch ownership and imported enums. Recoverable `copy_file_new` returns a typed `FileStatus`, and `exit_status` returns a checked native exit code. See [native enums and Windows CLI](native-enums.md).
 
-- Scalars: `i64`, `i16`, `i32`, `u8`, `u16`, `u32`, `bool`. Explicit parameter, return and local type
+- Scalars: `i64`, `i16`, `i32`, `u8`, `u16`, `u32`, `bool`, `f64`. Explicit parameter, return and local type
   annotations plus inferred locals. Unannotated functions retain i64 parameters
   and return values. No implicit numeric conversion; `u8(x)` checks 0..255 and
   `i64(x)` widens a byte.
+- [Checked finite binary64 numerics](native-numerics.md): explicit conversions, scientific literals, arithmetic, comparisons and checked scalar ABI exports.
 - Checked integer arithmetic (`+`, `-`, `*`, `%`), `idiv(x,y)` for
   signed integer division toward zero, comparisons, and short-circuit boolean
   operators. Byte operations `bit_and`, `bit_or`, `bit_xor`, `bit_not`,
@@ -110,7 +111,7 @@ binary-safe piping or redirection supported by your shell. Typed syntax and
 record fields are native-only; the VM rejects those annotations rather than
 silently ignoring them. See [native type semantics](native-types.md).
 
-Native floating-point values, `/` (the VM returns a float), arbitrary heap allocation beyond supported owned types, persistent references,
+Native integer `/` (use `idiv` or explicit f64 conversion), arbitrary heap allocation beyond supported owned types, persistent references,
 general lifetime inference and persistent/conditional relocation, arbitrary pointers, record methods/invariants, arrays of records,
 dynamic imports, exceptions, closures, recursive generic specialization, default/rest parameters and the
 dynamic standard library are not available natively. The normal VM and

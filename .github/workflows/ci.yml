@@ -48,6 +48,9 @@ jobs:
       - name: Compare checked projected mutation versus C and Rust
         if: matrix.os == 'ubuntu-latest'
         run: python -m benchmarks.projected --iterations 1000000 --runs 5 --require-rust
+      - name: Compare checked binary64 recurrence versus C and Rust
+        if: matrix.os == 'ubuntu-latest'
+        run: python -m benchmarks.numerics --iterations 5000000 --runs 5 --require-rust
       - name: Install command
         run: python -m pip install .
       - name: Verify installed command

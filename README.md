@@ -88,6 +88,16 @@ say sum_range(&samples,0,len(samples))
 
 One range check, zero copying, checked numeric semantics. [Bulk native operations](docs/native-bulk.md) explains the proof and benchmarks.
 
+## Native floating-point numerics
+
+```rivet
+let distance: f64 = 12.5
+let seconds = 2.0
+say distance / seconds
+```
+
+Finite binary64 arithmetic, explicit conversion, scientific literals and typed containers. Overflow and division by zero trap; normal rounding is permitted. [Native numerics](docs/native-numerics.md) explains semantics and benchmark.
+
 ## Systems tooling
 
 - [Locked local projects](docs/native-projects.md): `init/check/status/lock/verify/build` with starter templates, exact source hashes and a locked snapshot.
