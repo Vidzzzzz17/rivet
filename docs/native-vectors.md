@@ -98,3 +98,7 @@ machine do not establish language-wide superiority.
 Alpha 19 also supports [lexical zero-copy vector views](native-views.md).
 The entire vector remains borrowed until the declaring block ends, preventing
 reallocation, mutation or transfer that could invalidate its elements.
+
+## Alpha 42: owned element replacement
+
+Use `let prior=replace_owned(&mut items[index],move(new))` to exchange an owned vector element without changing vector length or capacity. See [owned replacement rules](native-owned-records.md#alpha-42-replace-an-owned-subvalue).
