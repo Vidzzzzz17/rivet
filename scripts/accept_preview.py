@@ -88,7 +88,7 @@ def validate_wheel(wheel, version):
         require(seen == set(names), "Incomplete wheel RECORD")
 
 
-def inspect_package(package, *, expected_version=None):
+def inspect_package(package, *, expected_version=None, expected_platform=None):
     manifest_path = package / "manifest.json"
     sums = package / "SHA256SUMS"
     for path in (manifest_path, sums):
@@ -108,8 +108,11 @@ def inspect_package(package, *, expected_version=None):
             and (expected_version is None or version == expected_version), "Unexpected package version")
     require(manifest.get("preview") is True and manifest.get("signed") is False,
             "Expected an explicitly unsigned preview")
-    require(manifest.get("system") == platform.system()
-            and manifest.get("machine") == platform.machine(), "Package platform mismatch")
+    # Local acceptance defaults to the actual host. The read-only release
+    # collector supplies a fixed, trusted CI matrix platform instead.
+    system, machine = expected_platform or (platform.system(), platform.machine())
+    require(manifest.get("system") == system
+            and manifest.get("machine") == machine, "Package platform mismatch")
     assets = manifest.get("assets")
     require(isinstance(assets, list) and 0 < len(assets) <= 256, "Invalid asset list")
     names = set()
