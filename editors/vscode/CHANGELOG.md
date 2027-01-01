@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+- Highlight native handles and status types, Unicode definition names, and
+  nested maps within interpolated expressions.
+- Recover syntax highlighting after incomplete strings; mark invalid escapes.
+- Test the canonical grammar with the actual TextMate/Oniguruma tokenizer
+  against representative snippets and every shipped example.
+
 ## 0.1.0
 
 - Local .rvt language definition, existing TextMate syntax and editor indentation.
