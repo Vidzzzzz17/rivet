@@ -40,7 +40,7 @@ returns. `old(a)` is an entry-value snapshot, not another reference.
 - Shared parameters are read-only, including nested fields and arrays.
   Reborrowing a shared parameter as mutable is rejected. Reborrowing an
   exclusive parameter is allowed, subject to the same loan rules.
-- No references in local declarations, arrays, records or return types.
+- No general references in local declarations, arrays, records or return types. Alpha 26 permits only [input-derived borrowed slice returns](native-views.md#alpha-26-return-borrowed-subranges).
   A bare parameter read yields a copy of the pointed-to scalar or record/array value; heap buffers cannot be copied. A bare
   `&value` outside a direct reference argument is rejected. No pointer
   arithmetic, null references, unsafe casts or external FFI.

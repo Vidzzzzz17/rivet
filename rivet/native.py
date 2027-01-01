@@ -877,6 +877,9 @@ class _Emitter:
         self.scopes = [{}]
         self.functions = {}
         self.function_nodes = {}
+        self.slice_return_params = {}  # function name -> unique input slice index
+        self.view_origins = {}  # C binding -> original caller-owned slice parameter
+        self.return_origin = None
         self.prototypes = []
         self.uses_threads = False
         self.uses_net = False
@@ -1186,10 +1189,13 @@ class _Emitter:
             self.err(e, f"Unknown native function {name!r}")
         self.err(e, f"Unsupported native expression: {type(e).__name__}")
 
-    def call(self, e, name, *, want_owner):
+    def call(self, e, name, *, want_owner, slice_loans=None):
         if self.contract:
             self.err(e, "Native contracts cannot call user functions")
         c, param_types, result_type = self.functions[name]
+        slice_result = isinstance(result_type, _SliceType)
+        if slice_result and slice_loans is None:
+            self.err(e, "Borrowed slice results require a lexical let, slice argument or valid borrowed return")
         if _owned(result_type) != want_owner:
             self.err(e, "Owned results require a let binding or an owned return")
         if len(e.args) != len(param_types):
@@ -1210,6 +1216,14 @@ class _Emitter:
                 else:
                     args.append(self.need(arg, self.expr(arg), typ))
             invocation = f"{c}({', '.join(args)})"
+            if slice_result:
+                # Transfer exactly the input loan(s) to the caller's lexical
+                # scope or enclosing call. The call cannot shorten their life.
+                c_result = self.fresh()
+                self.emit(f"{self.ctype(result_type)} {c_result} = {invocation};")
+                slice_loans.extend(loans)
+                loans.clear()
+                return result_type, c_result
             if want_owner:
                 c_result = self.fresh()
                 self.emit(f"{self.ctype(result_type)} {c_result} = {invocation};")
@@ -1431,12 +1445,41 @@ class _Emitter:
         self.emit(f"{self.ctype(expected)} {pointer} = &({c});")
         return pointer
 
+    def is_slice_call(self, expr):
+        return (isinstance(expr, a.CallExpr) and isinstance(expr.callee, a.IdentExpr)
+                and (expr.callee.name == "view" or expr.callee.name in self.slice_return_params))
+
+    def slice_origin(self, expr, depth=0):
+        # Track the backing storage, never the address of a transient C slice
+        # descriptor. Bindings have fresh C names, so sibling scopes cannot
+        # accidentally inherit a previous view's provenance.
+        if depth >= 64:
+            self.err(expr, "Borrowed slice origin chain exceeds 64 calls")
+        if isinstance(expr, (a.BorrowExpr, a.IdentExpr)):
+            typ, binding = self.lookup(expr, expr.name, borrowing=True)
+            return self.view_origins.get(binding) if isinstance(typ, _SliceType) else None
+        if self.is_slice_call(expr):
+            index = 0 if expr.callee.name == "view" else self.slice_return_params[expr.callee.name]
+            if index < len(expr.args):
+                return self.slice_origin(expr.args[index], depth+1)
+        return None
+
+    def slice_expression(self, expr, loans, *, allow_named=False):
+        if self.is_slice_call(expr):
+            if expr.callee.name == "view":
+                return self.make_view(expr, loans)
+            return self.call(expr, expr.callee.name, want_owner=False, slice_loans=loans)
+        if allow_named and isinstance(expr, a.IdentExpr):
+            typ, binding = self.lookup(expr, expr.name)
+            if isinstance(typ, _SliceType):
+                return typ, binding
+        self.err(expr, "Expected view(), a slice-returning call or a valid returned slice binding")
+
     def borrow_view_arg(self, arg, expected, loans):
         # Direct view() expressions borrow their source only until this call
         # returns. Named views are reborrowed, not copied as Rivet values.
-        if (isinstance(arg, a.CallExpr) and isinstance(arg.callee, a.IdentExpr)
-                and arg.callee.name == "view"):
-            actual, initializer = self.make_view(arg, loans)
+        if self.is_slice_call(arg):
+            actual, initializer = self.slice_expression(arg, loans)
             if actual != expected:
                 self.err(arg, f"Slice argument requires {_type_label(expected)}, got {_type_label(actual)}")
         else:
@@ -1466,7 +1509,7 @@ class _Emitter:
         if name not in self.functions:
             self.err(node, f"{purpose} requires a declared native function")
         _, params, result = self.functions[name]
-        if any(isinstance(t, (_RefType, _SliceType)) or _owned(t) for t in params) or _owned(result):
+        if any(isinstance(t, (_RefType, _SliceType)) or _owned(t) for t in params) or _owned(result) or isinstance(result, _SliceType):
             self.err(node, f"{purpose}s cannot use borrowed or owned heap parameters/results")
         pure = {"old", "len", "i64", "u8", "f64", "idiv", "bit_and", "bit_or", "bit_xor",
                 "bit_not", "shl", "shr", "str_slice", *_WIDTHS}
@@ -2025,14 +2068,16 @@ class _Emitter:
 
     def bind_view(self, statement, call):
         if statement.type_annotation is not None:
-            self.err(statement, "Lexical view types are inferred; view() cannot be converted")
-        typ, initializer = self.make_view(call, self.loan_scopes[-1])
-        self.define(statement, statement.name, typ, initializer)
+            self.err(statement, "Lexical view types are inferred; views cannot be converted")
+        origin = self.slice_origin(call)
+        typ, initializer = self.slice_expression(call, self.loan_scopes[-1])
+        binding = self.define(statement, statement.name, typ, initializer)
+        if origin is not None:
+            self.view_origins[binding] = origin
 
     def stmt(self, s):
         if isinstance(s, a.LetStmt):
-            if (isinstance(s.value, a.CallExpr) and isinstance(s.value.callee, a.IdentExpr)
-                    and s.value.callee.name == "view"):
+            if self.is_slice_call(s.value):
                 self.bind_view(s, s.value)
                 return
             if self.is_owned_expr(s.value):
@@ -2160,7 +2205,14 @@ class _Emitter:
         elif isinstance(s, a.ReturnStmt):
             if not self.in_function or s.value is None:
                 self.err(s, "Native return requires a value in a function")
-            if _owned(self.return_type):
+            if isinstance(self.return_type, _SliceType):
+                # A returned descriptor may designate only the backing
+                # storage of the signature's sole borrowed slice parameter.
+                if self.slice_origin(s.value) != self.return_origin:
+                    self.err(s, "Returned slice must derive from the function's unique input slice")
+                typ, value = self.slice_expression(s.value, self.loan_scopes[-1], allow_named=True)
+                self.emit(f"rv_result = {self.need(s, (typ, value), self.return_type)};")
+            elif _owned(self.return_type):
                 value = self.need(s, self.owned_expr(s.value, self.return_type), self.return_type)
                 self.emit(f"rv_result = {self.transfer(self.return_type, value, s.span.line)};")
             else:
@@ -2252,7 +2304,19 @@ class _Emitter:
             if p.is_rest or p.default is not None:
                 self.err(p, "Native functions do not support default or variadic parameters")
             types.append(self.parameter_type(p, p.type_annotation))
-        result = self.annotation(s, s.return_type) if s.return_type else "int"
+        if s.return_type and s.return_type.startswith("&"):
+            result = self.parameter_type(s, s.return_type)
+            if not isinstance(result, _SliceType):
+                self.err(s, "Only input-derived borrowed Slice[T] returns are supported")
+            sources = [i for i,t in enumerate(types) if isinstance(t, _SliceType)]
+            if len(sources) != 1 or any(isinstance(t, _RefType) for t in types):
+                self.err(s, "Borrowed slice return requires exactly one input slice and no other borrowed parameters")
+            source = types[sources[0]]
+            if source.element != result.element or (result.mutable and not source.mutable):
+                self.err(s, "Returned slice must preserve element type and cannot increase mutability")
+            self.slice_return_params[s.name] = sources[0]
+        else:
+            result = self.annotation(s, s.return_type) if s.return_type else "int"
         c = self.fresh()
         self.functions[s.name] = (c, types, result)
         self.function_nodes[s.name] = s
@@ -2269,6 +2333,8 @@ class _Emitter:
         self.ref_params = {}
         self.moved = set()
         self.return_type = result
+        self.view_origins = {}
+        self.return_origin = None
         params = []
         for p, typ in zip(s.params, param_types):
             c_param = self.define(p, p.name, typ)
@@ -2278,6 +2344,10 @@ class _Emitter:
                 self.scopes[0][p.name] = (typ.target, f"(*{c_param})")
             elif isinstance(typ, _SliceType):
                 self.ref_params[p.name] = typ.mutable
+                self.view_origins[c_param] = c_param
+                source_index = self.slice_return_params.get(s.name)
+                if source_index is not None and s.params[source_index].name == p.name:
+                    self.return_origin = c_param
             elif _owned(typ):
                 self.owner_scopes[0].append(c_param)
                 self.owner_types[c_param] = typ
@@ -2307,6 +2377,8 @@ class _Emitter:
         self.depth -= 1
         self.emit("}")
         self.return_type = None
+        self.return_origin = None
+        self.view_origins = {}
         self.in_function = False
         self.scopes = [{}]
         self.owner_scopes = [[]]

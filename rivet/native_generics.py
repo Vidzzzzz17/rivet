@@ -276,7 +276,17 @@ class _Specializer:
             self.fail(node, "Generic type parameters cannot shadow existing types or symbols")
         if node.return_type is None or any(p.type_annotation is None for p in node.params):
             self.fail(node, "Generic functions require explicit parameter and return types")
-        self.validate_type(node,node.return_type,params)
+        # Only slice return annotations can express a borrowed result. The
+        # concrete emitter checks the unique input and provenance on every
+        # specialized return path.
+        borrow_return = node.return_type.startswith(("&Slice[", "&mut Slice["))
+        self.validate_type(node,node.return_type,params,allow_ref=borrow_return)
+        if borrow_return:
+            borrowed = [p.type_annotation for p in node.params if p.type_annotation.startswith("&")]
+            if len(borrowed) != 1 or not borrowed[0].startswith(("&Slice[", "&mut Slice[")):
+                self.fail(node, "Borrowed slice return requires exactly one input slice")
+            if node.return_type.startswith("&mut ") and not borrowed[0].startswith("&mut "):
+                self.fail(node, "Borrowed slice return cannot increase mutability")
         for p in node.params:
             self.validate_type(p,p.type_annotation,params,allow_ref=True)
             if p.default is not None or p.is_rest:

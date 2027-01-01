@@ -1,4 +1,4 @@
-# Native type and value semantics (1.2 alpha 25)
+# Native type and value semantics (1.2 alpha 26)
 
 This document specifies the implemented native subset rather than promises
 about a future full language. The Python-hosted VM and interpreter implement
@@ -41,8 +41,8 @@ writing a field or element of a copied array or record cannot mutate its
 original. No raw addresses, persistent pointers or explicit deallocation are exposed.
 The `bytes` type supports explicit affine transfers via `move(owner)` and [automatically cleaned owned heap buffers](native-heap.md)
 without exposing allocation pointers. Call-scoped references support shared and exclusive access under
-[restricted borrowing rules](native-borrows.md); reference values cannot
-escape their calls. Stack exhaustion and toolchain defects are still possible;
+[restricted borrowing rules](native-borrows.md); ordinary references cannot
+escape their calls. [Input-derived slice returns](native-views.md#alpha-26-return-borrowed-subranges) preserve the caller loan. Stack exhaustion and toolchain defects are still possible;
 this is not a complete ownership/lifetime checker.
 
 Indices must be i64. Each generated index read or write checks
