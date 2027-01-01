@@ -38,7 +38,7 @@ def main():
     if len(wheels)!=1:
         raise RuntimeError("Expected exactly one compiler wheel")
     extension=".exe" if os.name=="nt" else ""
-    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server","reference_returns","stream_copy","tcp_stream","tcp_listener","split_views","replace_owned","atomic_pair","parallel_map"):
+    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server","reference_returns","stream_copy","tcp_stream","tcp_listener","split_views","replace_owned","atomic_pair","parallel_map","resolve_host"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
     adapter=root/"examples"/"systems"/"foreign_scalar.c"
@@ -78,6 +78,9 @@ def main():
     map_demo=subprocess.run([str(output/("rivet-parallel-map"+extension))],capture_output=True,check=True,timeout=20)
     if map_demo.stdout.splitlines()!=[b"12",b"121",b"4",b"16"]:
         raise RuntimeError("Packaged parallel map demo output mismatch")
+    resolve_demo=subprocess.run([str(output/("rivet-resolve-host"+extension))],capture_output=True,check=True,timeout=20)
+    if resolve_demo.stdout.splitlines()!=[b"true",b"true"]:
+        raise RuntimeError("Packaged resolver demo output mismatch")
     trait_project=root/"examples"/"systems"/"trait_project"/"main.rvt"
     trait_demo=build_native(trait_project.read_text(encoding="utf-8"),
         output/("rivet-module-traits"+extension),filename=str(trait_project),module_root=trait_project.parent)

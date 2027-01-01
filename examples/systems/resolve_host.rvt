@@ -1,0 +1,5 @@
+let name=bytes_from("localhost")
+let address=buffer(0)
+let status=resolve_host(&name,4,&mut address)
+say status==ResolveStatus.Ok
+say len(address)>0 and len(address)<=45

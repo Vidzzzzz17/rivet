@@ -48,3 +48,7 @@ See [native atomic cells and scoped workers](native-atomics.md). Rivet can share
 ## Ordered parallel mapping (Alpha 44)
 
 See [native parallel map](native-parallel-map.md) for bounded pure-worker computation over shared i64 vectors and slices.
+
+## Explicit native hostname resolution (Alpha 45)
+
+See [native resolver](native-resolver.md) for separate synchronous hostname resolution before a numeric TCP connection.

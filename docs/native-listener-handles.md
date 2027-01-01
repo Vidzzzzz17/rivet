@@ -53,7 +53,7 @@ Winsock startup reference. Actual loopback tests independently close the
 listener while continuing both accepted streams, then verify EOF and cleanup.
 Construction and I/O are prohibited in contracts, scalar C exports, scoped
 TCP handlers and parallel workers; read-only port/open predicates are
-permitted in contracts. DNS, TLS, async, remote endpoint queries and
+permitted in contracts. Implicit DNS, TLS, async, remote endpoint queries and
 general native thread sharing remain future work.
 
 ```sh
