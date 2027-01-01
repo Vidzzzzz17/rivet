@@ -62,17 +62,18 @@ int main(int argc,char **argv) {
     narrow_type narrow=(narrow_type)SYM(lib,"rivet_narrow");
     if(!square||!divide||!range||!narrow)return 12;
     int64_t out=17;
-    uint8_t small=99;
+    /* Windows RPC headers define small as a macro. */
+    uint8_t rv_result_byte=99;
     if(square(12,&out)!=RIVET_ABI_OK||out!=144)return 13;
     if(square(-1,&out)!=RIVET_ABI_TRAP||out!=144)return 14;
     if(square(INT64_MAX,&out)!=RIVET_ABI_TRAP||out!=144)return 15;
     if(divide(84,0,&out)!=RIVET_ABI_TRAP||out!=144)return 16;
     if(divide(84,2,&out)!=RIVET_ABI_OK||out!=42)return 17;
     if(square(1,NULL)!=RIVET_ABI_INVALID)return 18;
-    if(range(5,0,10,&small)!=RIVET_ABI_OK||small!=1)return 19;
-    if(range(5,10,0,&small)!=RIVET_ABI_TRAP||small!=1)return 20;
-    if(narrow(256,&small)!=RIVET_ABI_TRAP||small!=1)return 21;
-    if(narrow(255,&small)!=RIVET_ABI_OK||small!=255)return 22;
+    if(range(5,0,10,&rv_result_byte)!=RIVET_ABI_OK||rv_result_byte!=1)return 19;
+    if(range(5,10,0,&rv_result_byte)!=RIVET_ABI_TRAP||rv_result_byte!=1)return 20;
+    if(narrow(256,&rv_result_byte)!=RIVET_ABI_TRAP||rv_result_byte!=1)return 21;
+    if(narrow(255,&rv_result_byte)!=RIVET_ABI_OK||rv_result_byte!=255)return 22;
     if(square(8,&out)!=RIVET_ABI_OK||out!=64)return 23;
     CLOSE(lib); puts("native C host passed"); return 0;
 }
