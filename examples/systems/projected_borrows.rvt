@@ -1,0 +1,31 @@
+struct Packet
+    field data:bytes
+    field samples:Vec[i64]
+end
+
+fn bump(value:&mut i64):i64
+    value+=1
+    return value
+end
+
+fn inspect(packet:&Packet):i64
+    return len(packet.data)
+end
+
+let packets:Vec[Packet]=vec()
+let text=bytes_from("hello")
+let numbers:Vec[i64]=vec()
+push(&mut numbers,41)
+let packet=Packet(move(text),move(numbers))
+push(&mut packets,move(packet))
+let extra=bytes_from(" world")
+append_bytes(&mut packets[0].data,&extra)
+say_utf8(&packets[0].data)
+say bump(&mut packets[0].samples[0])
+say inspect(&packets[0])
+if true
+    let part=view(&mut packets[0].data,0,5)
+    part[0]=u8(72)
+end
+say_utf8(&packets[0].data)
+say sum_range(&packets[0].samples,0,1)

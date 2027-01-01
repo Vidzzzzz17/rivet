@@ -69,7 +69,7 @@ Moving a descriptor transfers its allocation without copying the payload;
 children while retaining the outer capacity; lexical exits recursively
 drop the entire tree. Copyable vectors keep their original fast paths.
 Indexed reads/writes, slices and bulk copies/fills of owned elements
-are intentionally rejected until projection-aware borrowing is implemented.
+remain rejected as ownership copies. Alpha 24 permits explicit projected borrows such as &mut v[i] with whole-root loans.
 To edit a child, pop it, mutate it locally, then move it back.
 Alpha 22 permits [owned record fields](native-owned-records.md), including vectors as fields. Alpha 23 supports vectors of owned records and owned enums, including nested vectors, with concrete typed destruction. Escaping borrows, raw pointers, shared ownership and recursive nominal layouts are not supported yet. The runtime enforces a 16 MiB allocation limit per vector; logical
 length and capacity count elements, not bytes. Growth doubles capacity up to

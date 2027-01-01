@@ -39,8 +39,7 @@ Output: 7, 5 and Hello on separate lines.
   owned fields in reverse declaration order. No garbage collector.
   The existing standalone checked traps terminate the process.
 
-Owned fields cannot be replaced directly, borrowed separately, copied into
-a slice, or used as escaped references. Alpha 23 supports owned enum payloads and vectors of owned records, with typed destruction. Whole-record reference parameters work
+Owned fields cannot be replaced directly, copied into a slice, or used as escaped references. Alpha 24 enables checked projected borrowing with whole-root loans. Alpha 23 supports owned enum payloads and vectors of owned records, with typed destruction. Whole-record reference parameters work
 with the same conservative loan checks as other native types. Record
 definitions remain nonrecursive and bounded by the 16 KiB value limit.
 The native C ABI and isolated worker effect restrictions remain intact.
