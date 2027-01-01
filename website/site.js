@@ -64,3 +64,24 @@ if(location.hash){
  const anchor=document.getElementById(location.hash.slice(1));
  if(anchor)requestAnimationFrame(()=>anchor.scrollIntoView({block:"start",behavior:"instant"}));
 }
+
+// Accessible chapter switcher; no changes to documentation search/platform tabs.
+const showcaseTabs=[...document.querySelectorAll("[data-showcase]")];
+function selectShowcase(tab, focus=false){
+ showcaseTabs.forEach(item=>{
+  const selected=item===tab;
+  item.setAttribute("aria-selected",String(selected));
+  item.tabIndex=selected?0:-1;
+ });
+ document.querySelectorAll("[data-showcase-panel]").forEach(panel=>panel.hidden=panel.dataset.showcasePanel!==tab.dataset.showcase);
+ if(focus)tab.focus();
+}
+showcaseTabs.forEach((tab,index)=>{
+ tab.addEventListener("click",()=>selectShowcase(tab));
+ tab.addEventListener("keydown",event=>{
+  const offsets={ArrowRight:1,ArrowLeft:-1,Home:-index,End:showcaseTabs.length-1-index};
+  if(!Object.hasOwn(offsets,event.key))return;
+  event.preventDefault();
+  selectShowcase(showcaseTabs[(index+offsets[event.key]+showcaseTabs.length)%showcaseTabs.length],true);
+ });
+});
