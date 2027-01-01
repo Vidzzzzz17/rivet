@@ -52,3 +52,35 @@ See [native parallel map](native-parallel-map.md) for bounded pure-worker comput
 ## Explicit native hostname resolution (Alpha 45)
 
 See [native resolver](native-resolver.md) for separate synchronous hostname resolution before a numeric TCP connection.
+
+## Native clocks and blocking sleep (Alpha 55)
+
+All values are checked i64 milliseconds. No Python runtime, network or
+external library is required.
+
+| Expression | Behavior |
+| --- | --- |
+| `monotonic_ms()` | Nonnegative monotonic OS timestamp with an arbitrary origin; subtract samples for elapsed durations. |
+| `unix_time_ms()` | Signed wall-clock milliseconds relative to 1970-01-01 UTC; wall-clock adjustments can change it in either direction. |
+| `sleep_ms(duration)` | Block the calling thread for the requested measured monotonic interval and return measured elapsed milliseconds; 0 returns exactly 0. |
+
+```rivet
+let start=monotonic_ms()
+let elapsed=sleep_ms(20)
+say elapsed>=20
+say monotonic_ms()-start>=elapsed
+say unix_time_ms()>0
+```
+
+The monotonic clock is shared with native socket deadline logic. Windows uses
+GetTickCount64 and system FILETIME; POSIX uses CLOCK_MONOTONIC,
+CLOCK_REALTIME and nanosleep. Clock resolution and scheduler latency vary
+by platform; integer milliseconds do not imply millisecond-accurate
+scheduling. Sleep accepts 0 through 60000 milliseconds inclusive, checks
+invalid durations before waiting, and recomputes the remaining interval
+after wake/interruption instead of restarting a full delay. Scheduling or
+suspend can extend a delay; this is not a real-time or cancellable API.
+OS clock failures and unrepresentable timestamps trap. These operations are
+forbidden in native contracts, restricted library exports, pure workers and
+the bounded scoped TCP handler call graph. Async timers, cancellation,
+calendar formatting and timezone conversion remain future work.

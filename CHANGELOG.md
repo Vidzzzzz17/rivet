@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a54 (development preview)
+## 1.2.0a55 (development preview)
+
+- Native monotonic and Unix wall-clock milliseconds with checked timestamp conversion; bounded synchronous `sleep_ms(duration)` uses the same monotonic clock as socket deadlines, rechecks on wake/interruption, and returns measured elapsed milliseconds. Windows and POSIX implementations, effect guards, independent host-clock checks, POSIX signal-interruption/overflow tests, native UBSan and clean installed compiler acceptance. No async or real-time scheduling claim.
+
+## 1.2.0a54
 
 - Checked indexed insertion with `insert_at(&mut vector, index, item)`: supports empty, front, middle and end positions; evaluates arguments once under an exclusive loan, checks bounds before evaluating the item, reserves storage before shifting initialized values, then updates length after installing the item. Preserves order with copyable and uniquely owned elements, including nested owners and projected generic vectors. Mixed 300-operation list oracle, heap/UBSan and effect guards.
 

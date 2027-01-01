@@ -188,7 +188,20 @@ def accept_systems(root, package, suffix, run, rivet, cc):
     accept_abi(root,package,suffix,run,rivet,cc)
     accept_loopback(asset,run)
     accept_udp(asset,run)
+    # Compile and execute timing through the clean installed wheel.  The
+    # fixed boolean results do not require an exact platform clock value.
+    source=root/"timing.rvt"
+    source.write_text("""let start=monotonic_ms()
+let elapsed=sleep_ms(20)
+say elapsed>=20
+say monotonic_ms()-start>=elapsed
+say sleep_ms(0)
+say unix_time_ms()>0
+""",encoding="utf-8")
+    timing=root/("timing"+suffix)
+    run(rivet,"build",source,"-o",timing)
+    run(timing,expected=["true","true","0","true"])
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, two foreign adapters.")
