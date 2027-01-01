@@ -1,10 +1,12 @@
-# Rivet v1.2 (development alpha 17)
+# Rivet v1.2 (development preview)
 
 > *"Easier than Python, fastened by proof."*
 
 Rivet by Vidit Sharma · [Canonical repository](https://github.com/Vidzzzzz17/rivet)
 
-Rivet (`.rvt`) is an experimental, zero-runtime-dependency programming language written in Python 3.9+ with an **optimizing bytecode compiler, JSON `.rvtc` bytecode serializer, stack-based VM, disassembler, branch-sensitive contract prover, structs with invariants, module/import system, error handling, formatter, test runner, and built-in standard library**.
+Rivet (`.rvt`) is an experimental systems programming language with its own syntax, checked native C11-to-machine-code compiler, and a Python 3.9+ compiler toolchain. It also includes an **optimizing bytecode compiler, JSON `.rvtc` bytecode serializer, stack-based VM, disassembler, branch-sensitive contract prover, structs with invariants, module/import system, error handling, formatter, test runner, and built-in standard library**.
+
+Latest compiler version: [package metadata](pyproject.toml). The [cross-platform CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) show the verified commit, tests and available unsigned preview artifacts (temporary, not stable installers). [Alpha 25 main verification](https://github.com/Vidzzzzz17/rivet/actions/runs/53114642012) passed 293 tests per platform; earlier results are historical, not a speed guarantee.
 
 ## Highlights
 
@@ -20,8 +22,7 @@ Rivet (`.rvt`) is an experimental, zero-runtime-dependency programming language 
 
 ## Experimental native compiler
 
-Rivet is taking its first step beyond its Python-hosted virtual machine. The
-new backend emits checked C11 with explicit scalar types, value records, fixed arrays,
+Rivet’s native compiler emits checked C11 with explicit scalar types, value records, fixed arrays,
 checked indexing, call-scoped borrowing, owned heap buffers with explicit transfers, native modules, command-line arguments, binary file I/O, typed enums with value payloads, exhaustive pattern binding, recoverable file-copy status, statically specialized generic functions and value data types, immutable UTF-8 strings, checked binary slicing, bounded recursion, additional integer widths, resizable owned memory, structured native thread pairs, recoverable file reads/writes and bounded IPv4 TCP exchanges, and uses an installed GCC or Clang toolchain to
 build a real platform executable. The resulting program does not need Python
 or Rivet installed.
@@ -97,6 +98,19 @@ say distance / seconds
 ```
 
 Finite binary64 arithmetic, explicit conversion, scientific literals and typed containers. Overflow and division by zero trap; normal rounding is permitted. [Native numerics](docs/native-numerics.md) explains semantics and benchmark.
+
+## Return borrowed views
+
+```rivet
+fn tail[T](items: &Slice[T], start: i64): &Slice[T]
+    return view(&items, start, len(items))
+end
+let data = [10,20,30]
+let part = tail[i64](view(&data,0,3),1)
+say part[0]
+```
+
+Input-derived slices preserve the caller’s lexical loan and require no element copy. Local-storage escapes, root mutation while borrowed, and unsupported reference returns are rejected. See [borrowed views](docs/native-views.md#alpha-26-return-borrowed-subranges).
 
 ## Systems tooling
 

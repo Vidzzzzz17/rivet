@@ -22,6 +22,7 @@ def main():
             return subprocess.run([str(executable), *args], input=data, cwd=cwd, capture_output=True, timeout=10)
 
         cases = [
+            ("borrowed_returns", b"", b"3\n20\n42\n42\n30\n"),
             ("numerics", b"", b"3\n4.5\n20.25\n-4\n0.125\ntrue\n"),
             ("packet", b"", b"100\n189\n10\n99\n"),
             ("record", b"", b"1\n2\n0\n255\n"),
