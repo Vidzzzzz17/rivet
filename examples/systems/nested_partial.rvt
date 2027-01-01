@@ -1,0 +1,21 @@
+# Move nested owned members while retaining explicitly disjoint siblings.
+struct Payload
+    field body:bytes
+    field metadata:bytes
+end
+struct Packet
+    field inner:Payload
+    field header:bytes
+end
+let body=bytes_from("body")
+let meta=bytes_from("meta")
+let inner=Payload(move(body),move(meta))
+let header=bytes_from("header")
+let packet=Packet(move(inner),move(header))
+let extracted=take_member(&mut packet.inner.body)
+say_utf8(&extracted)
+say_utf8(&packet.inner.metadata)
+say_utf8(&packet.header)
+restore_member(&mut packet.inner.body,bytes_from("restored"))
+let whole=move(packet)
+say_utf8(&whole.inner.body)

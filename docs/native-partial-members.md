@@ -1,5 +1,7 @@
 # Checked partial record ownership (Alpha 50)
 
+For the Alpha 51 nested extension, see [nested ownership paths](native-nested-partial.md).
+
 A uniquely owned local record can transfer one direct owned field and
 keep its intact siblings. No storage is copied. The compiler tracks
 which member may be missing; whole-record moves, whole-record borrows

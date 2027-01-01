@@ -94,7 +94,7 @@ class ArchiveTests(unittest.TestCase):
 
     def test_real_validator_cross_platform_and_repack(self):
         manifest, wheel, execs = self.read(self.make())
-        self.assertEqual(len(manifest["assets"]), 38)
+        self.assertEqual(len(manifest["assets"]), 39)
         self.assertEqual(execs,self.execs)
         target = self.root/"repacked.zip"
         pack(target, self.root/"extracted", execs)

@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a50 (development preview)
+## 1.2.0a51 (development preview)
+
+- Nested static partial ownership paths: `take_member(&mut packet.inner.body)` moves the selected child without consuming initialized siblings. Ancestor/descendant overlap rejection across control-flow joins; restoring an ancestor safely drops the still-live portion and clears all covered missing paths. 125 independent nested overlap oracle cases, recursive cleanup and sanitizer tests. Dynamic vector holes and generalized lifetime inference remain unsupported.
+
+## 1.2.0a50
 
 - Checked direct-record partial ownership: `take_member(&mut local.field)` transfers one owned field without consuming intact siblings; `restore_member` safely reinitializes moved or possibly moved fields. Conservative branch and exhaustive-match joins, whole-record and moved-path rejection, local loop scopes, generic/module-linked records and runtime cleanup. Includes independent 343-sequence and 64-branch static oracle cases and native sanitizer tests. Nested partial paths, dynamic vector holes and unrestricted lifetimes remain outside this milestone.
 
