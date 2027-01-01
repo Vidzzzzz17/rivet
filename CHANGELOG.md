@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a49 (development preview)
+## 1.2.0a50 (development preview)
+
+- Checked direct-record partial ownership: `take_member(&mut local.field)` transfers one owned field without consuming intact siblings; `restore_member` safely reinitializes moved or possibly moved fields. Conservative branch and exhaustive-match joins, whole-record and moved-path rejection, local loop scopes, generic/module-linked records and runtime cleanup. Includes independent 343-sequence and 64-branch static oracle cases and native sanitizer tests. Nested partial paths, dynamic vector holes and unrestricted lifetimes remain outside this milestone.
+
+## 1.2.0a49
 
 - Native checked numeric IPv4/IPv6 UDP exchange: one bounded datagram request and one matching-peer reply, a shared monotonic I/O deadline, recoverable oversize/timeout errors and unchanged output on failure. Empty datagrams are valid; peer selection is not cryptographic authentication. Real IPv4/IPv6 loopback, wrong-peer filtering, sanitizers and packaged CLI.
 
