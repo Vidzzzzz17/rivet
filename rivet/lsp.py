@@ -128,7 +128,7 @@ def analyze(source: str, mode: str, uri: str) -> tuple[list, list]:
 
     # The declaration keyword and next token identify the actual name span.
     by_position = {(t.span.line, t.span.col): i for i, t in enumerate(tokens)}
-    kinds = ((a.FnStmt, 12), (a.StructStmt, 23), (a.EnumStmt, 10), (a.LetStmt, 13))
+    kinds = ((a.FnStmt, 12), (a.StructStmt, 23), (a.EnumStmt, 10), (a.TraitStmt, 11), (a.LetStmt, 13))
     symbols = []
     for stmt in program.statements:
         for cls, kind in kinds:

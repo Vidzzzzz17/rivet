@@ -35,7 +35,7 @@ def main():
     if len(wheels)!=1:
         raise RuntimeError("Expected exactly one compiler wheel")
     extension=".exe" if os.name=="nt" else ""
-    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds"):
+    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
     adapter=root/"examples"/"systems"/"foreign_scalar.c"
@@ -45,6 +45,9 @@ def main():
     foreign=subprocess.run([str(foreign_exe)],capture_output=True,check=True,timeout=20)
     if foreign.stdout.splitlines()!=[b"42",b"5",b"true",b"7"]:
         raise RuntimeError("Packaged foreign scalar demo output mismatch")
+    traits=subprocess.run([str(output/("rivet-static-traits"+extension))],capture_output=True,check=True,timeout=20)
+    if traits.stdout.splitlines()!=[b"42",b"18"]:
+        raise RuntimeError("Packaged static traits fixture output mismatch")
     bounds=subprocess.run([str(output/("rivet-generic-bounds"+extension))],capture_output=True,check=True,timeout=20)
     if bounds.stdout.splitlines()!=[b"42",b"5",b"true",b"7",b"9"]:
         raise RuntimeError("Packaged generic bounds fixture output mismatch")

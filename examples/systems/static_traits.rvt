@@ -1,0 +1,21 @@
+trait Measure
+    fn measure(value: &Self): i64
+end
+struct Meter
+    field number: i64
+end
+fn meter_measure(value: &Meter): i64 = value.number
+fn int_measure(value: &i64): i64 = value
+impl Measure for Meter
+    measure = meter_measure
+end
+impl Measure for i64
+    measure = int_measure
+end
+fn twice[T: Measure](value: &T): i64
+    return Measure.measure[T](&value) * 2
+end
+let meter = Meter(21)
+let value = 9
+say twice[Meter](&meter)
+say twice[i64](&value)

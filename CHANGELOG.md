@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a31 (development preview)
+## 1.2.0a32 (development preview)
+
+- Native single-source traits with explicit method signatures, checked concrete implementations, generic trait bounds and monomorphized static method calls. Ordinary borrow, contract and effect checks remain active.
+
+## 1.2.0a31
 
 - Explicit compile-time type-family bounds for native generic functions, records and enums, checked before each specialization and nested application. Existing checked native semantics and monomorphized code are preserved.
 

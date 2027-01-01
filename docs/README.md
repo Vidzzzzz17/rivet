@@ -27,3 +27,5 @@ This is the canonical codebase's reference index. Rivet is an experimental compi
 - [Roadmap](roadmap.md), [completion plan](completion-plan.md), [release readiness](release-readiness.md)
 - [Repository guide](repository.md), [security policy](../SECURITY.md)
 - [Website source and rebuild](../website/README.md)
+
+- [Static native traits and implementations](native-traits.md)

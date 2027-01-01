@@ -81,7 +81,7 @@ runtime dispatch or type tags. They do not waive ordinary ownership,
 borrow, arithmetic or contract checks: a concrete scalar specialization may
 still be invalid (for example, arithmetic on `bool`).
 
-The built-in families are not user-defined traits/interfaces; no implicit
+The built-in families are separate from [user-defined static traits](native-traits.md). No implicit
 conversion or type inference is introduced. Generic bodies are still checked
 at concrete instantiation rather than proven sound for every possible member.
 
@@ -121,7 +121,7 @@ AST expansion budget. Names must not shadow existing declared types or
 symbols. The ordinary native compiler performs all concrete type checks and
 emits ordinary checked C11.
 
-User-defined traits/interfaces, inferred type arguments, lifetime parameters, type-level
+Dynamic trait objects, cross-module trait declarations, inferred type arguments, lifetime parameters, type-level
 arithmetic, or arbitrary type expressions as type arguments. Signature
 annotations are validated at declaration; unused template bodies are not
 fully type checked until instantiated. The legacy VM/interpreter syntax

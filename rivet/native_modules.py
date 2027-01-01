@@ -80,6 +80,8 @@ class _Linker:
         imports, records, funcs, statements = [], [], [], []
         phase = 0
         for stmt in program.statements:
+            if isinstance(stmt, (a.TraitStmt, a.ImplStmt)):
+                self.fail(stmt, "Native traits and implementations currently require a single source file")
             if isinstance(stmt, (a.ImportStmt, a.FromImportStmt)):
                 if phase:
                     self.fail(stmt, "Native imports must precede declarations and statements")

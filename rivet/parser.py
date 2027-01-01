@@ -41,6 +41,7 @@ from .ast_nodes import (
     SetAttrStmt,
     Stmt,
     StructStmt,
+    TraitStmt, TraitMethod, ImplStmt,
     ThrowStmt,
     TryStmt,
     UnaryExpr,
@@ -196,6 +197,10 @@ class Parser:
         if self.native_types and tok.type == TokenType.IDENT:
             if tok.lexeme == "extern" and self._peek(1).type == TokenType.FN:
                 return self._parse_native_extern()
+            if tok.lexeme == "trait" and self._peek(1).type == TokenType.IDENT:
+                return self._parse_native_trait()
+            if tok.lexeme == "impl" and self._peek(1).type == TokenType.IDENT:
+                return self._parse_native_impl()
             if tok.lexeme == "enum":
                 return self._parse_native_enum()
             if tok.lexeme == "match":
@@ -262,6 +267,59 @@ class Parser:
 
     def _context(self, word):
         return self._check(TokenType.IDENT) and self._peek().lexeme == word
+
+    def _parse_native_trait(self):
+        start = self._advance()
+        name = self._expect(TokenType.IDENT, "Expected trait name")
+        self._consume_stmt_end()
+        methods = []
+        while not self._at_end() and not self._check(TokenType.END):
+            kw = self._expect(TokenType.FN, "Expected trait method signature")
+            method = self._expect(TokenType.IDENT, "Expected trait method name")
+            self._expect(TokenType.LPAREN, "Expected trait parameter list")
+            params = []
+            self._skip_newlines()
+            if not self._check(TokenType.RPAREN):
+                while True:
+                    param = self._expect(TokenType.IDENT, "Expected trait parameter name")
+                    self._expect(TokenType.COLON, "Trait parameter requires a type")
+                    params.append(Param(name=param.lexeme, span=param.span, type_annotation=self._parse_native_type()))
+                    if len(params)>16:
+                        raise ParseError("Trait method exceeds 16 parameters", span=kw.span, source=self.source)
+                    self._skip_newlines()
+                    if not self._match(TokenType.COMMA):
+                        break
+                    self._skip_newlines()
+                    if self._check(TokenType.RPAREN):
+                        break
+            self._expect(TokenType.RPAREN, "Expected ')' after trait parameters")
+            self._expect(TokenType.COLON, "Trait method requires a return type")
+            methods.append(TraitMethod(method.lexeme, params, self._parse_native_type(), kw.span))
+            if len(methods)>8:
+                raise ParseError("Trait exceeds eight methods", span=start.span, source=self.source)
+            self._consume_stmt_end()
+        self._expect(TokenType.END, "Expected end after trait")
+        self._consume_stmt_end()
+        return TraitStmt(name.lexeme, methods, start.span)
+
+    def _parse_native_impl(self):
+        start = self._advance()
+        trait = self._expect(TokenType.IDENT, "Expected implemented trait name")
+        self._expect(TokenType.FOR, "Expected for after trait name")
+        target = self._expect(TokenType.IDENT, "Expected concrete implementation type")
+        self._consume_stmt_end()
+        bindings = []
+        while not self._at_end() and not self._check(TokenType.END):
+            method = self._expect(TokenType.IDENT, "Expected implemented method")
+            self._expect(TokenType.EQUAL, "Expected '=' before native implementation function")
+            function = self._expect(TokenType.IDENT, "Expected native implementation function")
+            bindings.append((method.lexeme, function.lexeme))
+            if len(bindings)>8:
+                raise ParseError("Implementation exceeds eight methods", span=start.span, source=self.source)
+            self._consume_stmt_end()
+        self._expect(TokenType.END, "Expected end after trait implementation")
+        self._consume_stmt_end()
+        return ImplStmt(trait.lexeme, target.lexeme, bindings, start.span)
 
     def _parse_native_enum(self):
         kw = self._advance()
