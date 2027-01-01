@@ -219,3 +219,5 @@ PYTHONPATH=. python tests/native_sanitizers.py
 
 CI tests Windows, Linux and macOS; it produces unsigned, checksummed previews. These are **not stable installers**. Signed releases, clean-machine installation and broader native/verification gates remain open. Review [release-readiness](release-readiness.md) before distributing.
 
+
+For editor integration, install the [local Rivet VS Code extension](../editors/vscode/README.md). The packaged preview supplies syntax highlighting, native/legacy diagnostics and document symbols backed by the existing language server. It is not yet a full IDE or debugger.

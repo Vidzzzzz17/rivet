@@ -35,7 +35,7 @@ def main():
     if len(wheels)!=1:
         raise RuntimeError("Expected exactly one compiler wheel")
     extension=".exe" if os.name=="nt" else ""
-    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits"):
+    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
     adapter=root/"examples"/"systems"/"foreign_scalar.c"
@@ -51,6 +51,9 @@ def main():
     module_traits=subprocess.run([str(trait_demo)],capture_output=True,check=True,timeout=20)
     if module_traits.stdout.splitlines()!=[b"42",b"42",b"21"]:
         raise RuntimeError("Packaged linked trait fixture output mismatch")
+    disjoint=subprocess.run([str(output/("rivet-disjoint-borrows"+extension))],capture_output=True,check=True,timeout=20)
+    if disjoint.stdout.splitlines()!=[b"34",b"43",b"56",b"31",b"25"]:
+        raise RuntimeError("Packaged disjoint borrow fixture output mismatch")
     traits=subprocess.run([str(output/("rivet-static-traits"+extension))],capture_output=True,check=True,timeout=20)
     if traits.stdout.splitlines()!=[b"42",b"18"]:
         raise RuntimeError("Packaged static traits fixture output mismatch")
@@ -81,7 +84,7 @@ def main():
     lifetimes=subprocess.run([str(output/("rivet-explicit-lifetimes"+extension))],capture_output=True,check=True,timeout=20)
     if lifetimes.stdout.splitlines()!=[b"20",b"42",b"42",b"2"]:
         raise RuntimeError("Packaged explicit lifetime fixture output mismatch")
-    for name in ("recoverable-file","tcp-client","tcp-server"):
+    for name in ("recoverable-file","tcp-client","tcp-server","tcp-ipv6-server"):
         usage=subprocess.run([str(output/("rivet-"+name+extension))],capture_output=True,timeout=20)
         if usage.returncode!=2 or not usage.stdout.startswith(b"Usage:"):
             raise RuntimeError("Packaged native utility usage check failed: "+name)

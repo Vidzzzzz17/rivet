@@ -1,0 +1,2 @@
+# Rivet source is UTF-8 text; keep its repository representation consistent.
+*.rvt text eol=lf

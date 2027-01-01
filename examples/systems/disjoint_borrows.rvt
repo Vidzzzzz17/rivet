@@ -1,0 +1,25 @@
+struct Pair
+    field left: [i64; 2]
+    field right: [i64; 2]
+end
+
+fn update(a: &mut i64, b: &mut i64): i64
+    a += 10
+    b += 20
+    return a + b
+end
+
+fn keep_first(a: &mut Slice[i64], b: &mut i64): &mut Slice[i64] from a
+    b += 1
+    return view(&mut a, 0, 1)
+end
+
+let pair = Pair([1,2], [3,4])
+say update(&mut pair.left[0], &mut pair.right[0])
+say update(&mut pair.left[0], &mut pair.left[1])
+if true
+    let part = keep_first(view(&mut pair.left,0,2), &mut pair.right[1])
+    say update(&mut part[0], &mut pair.right[1])
+end
+say pair.left[0]
+say pair.right[1]

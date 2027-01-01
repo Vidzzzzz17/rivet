@@ -564,6 +564,7 @@ typedef enum {
 #ifdef RIVET_NET
 #ifdef _WIN32
 typedef SOCKET rv_socket;
+typedef int rv_socklen;
 #define RV_BAD_SOCKET INVALID_SOCKET
 #define RV_CLOSE_SOCKET closesocket
 #define RV_SHUT_WRITE SD_SEND
@@ -578,6 +579,7 @@ static bool rv_nonblocking(rv_socket s) {
 static int64_t rv_now_ms(void) { return (int64_t)GetTickCount64(); }
 #else
 typedef int rv_socket;
+typedef socklen_t rv_socklen;
 #define RV_BAD_SOCKET (-1)
 #define RV_CLOSE_SOCKET close
 #define RV_SHUT_WRITE SHUT_WR
@@ -619,23 +621,87 @@ static int rv_wait_socket(rv_socket s, bool writing, int64_t deadline) {
         return n > 0 ? 1 : n == 0 ? 0 : -1;
     }
 }
+/* Only numeric, unbracketed IP literals. No DNS, interface-zone lookup,
+   implicit IPv4-mapped connection, or unbounded resolver call. */
+static int rv_ip_literal(const rv_buffer *host, char text[46]) {
+    if (host->len < 2 || host->len > 45) return AF_UNSPEC;
+    bool has_colon = false, has_hex = false;
+    for (int64_t i = 0; i < host->len; ++i) {
+        uint8_t ch = host->data[i];
+        if (ch == ':') has_colon = true;
+        else if ((ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) has_hex = true;
+        else if ((ch < '0' || ch > '9') && ch != '.') return AF_UNSPEC;
+        text[i] = (char)ch;
+    }
+    text[host->len] = '\0';
+    if (has_colon) return AF_INET6;
+    if (has_hex || host->len < 7 || host->len > 15) return AF_UNSPEC;
+    return AF_INET;
+}
+/* Windows requires initialized Winsock before this routine. Using the
+   concrete sockaddr structures avoids storage-aliasing assumptions. */
+static bool rv_tcp_address(const char *ip, int family, int64_t port,
+                           struct sockaddr_storage *storage, rv_socklen *length) {
+    memset(storage, 0, sizeof(*storage));
+    if (family == AF_INET) {
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons((uint16_t)port);
+#ifdef __APPLE__
+        addr.sin_len = sizeof(addr);
+#endif
+#ifdef _WIN32
+        if (InetPtonA(AF_INET, ip, &addr.sin_addr) != 1) return false;
+#else
+        if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) return false;
+#endif
+        memcpy(storage, &addr, sizeof(addr));
+        *length = (rv_socklen)sizeof(addr);
+        return true;
+    }
+    struct sockaddr_in6 addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin6_family = AF_INET6;
+    addr.sin6_port = htons((uint16_t)port);
+#ifdef __APPLE__
+    addr.sin6_len = sizeof(addr);
+#endif
+#ifdef _WIN32
+    if (InetPtonA(AF_INET6, ip, &addr.sin6_addr) != 1) return false;
+#else
+    if (inet_pton(AF_INET6, ip, &addr.sin6_addr) != 1) return false;
+#endif
+    /* Keep family selection explicit: these mapped addresses would refer
+       to IPv4 peers. Users can select the equivalent dotted IPv4 literal. */
+    if (IN6_IS_ADDR_V4MAPPED(&addr.sin6_addr)) return false;
+    memcpy(storage, &addr, sizeof(addr));
+    *length = (rv_socklen)sizeof(addr);
+    return true;
+}
+static bool rv_ip_socket_family(rv_socket sock, int family) {
+    if (family != AF_INET6) return true;
+    /* IPV6_V6ONLY defaults differ by OS; enforce IPv6-only behavior before
+       connect/bind so a wildcard listener never silently binds IPv4 too. */
+#ifdef _WIN32
+    DWORD yes = 1;
+#else
+    int yes = 1;
+#endif
+    return setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY,
+                      (const char *)&yes, sizeof(yes)) == 0;
+}
 static rv_net_status rv_tcp_exchange(const rv_buffer *host, int64_t port,
                                       const rv_buffer *request, rv_buffer *response,
                                       int64_t limit, int64_t timeout_ms, int line) {
-    if (host->len < 7 || host->len > 15) return RV_NET_INVALID_ADDRESS;
-    char ip[16];
-    for (int64_t i = 0; i < host->len; ++i) {
-        uint8_t ch = host->data[i];
-        if ((ch < '0' || ch > '9') && ch != '.') return RV_NET_INVALID_ADDRESS;
-        ip[i] = (char)ch;
-    }
-    ip[host->len] = '\0';
+    char ip[46];
+    int family = rv_ip_literal(host, ip);
+    if (family == AF_UNSPEC) return RV_NET_INVALID_ADDRESS;
     if (port < 1 || port > 65535) return RV_NET_INVALID_PORT;
     if (limit < 0 || limit > INT64_C(16777216)) return RV_NET_INVALID_LIMIT;
     if (timeout_ms < 1 || timeout_ms > 10000) return RV_NET_INVALID_TIMEOUT;
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
+    struct sockaddr_storage addr;
+    rv_socklen addr_length = 0;
 #ifdef _WIN32
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return RV_NET_SOCKET;
@@ -643,25 +709,22 @@ static rv_net_status rv_tcp_exchange(const rv_buffer *host, int64_t port,
     /* Standalone networking programs must report peer shutdown, not die from SIGPIPE. */
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return RV_NET_SOCKET;
 #endif
-    addr.sin_port = htons((uint16_t)port);
     rv_net_status status = RV_NET_SOCKET;
     rv_socket sock = RV_BAD_SOCKET;
     rv_buffer temporary = {NULL, 0, 0};
-#ifdef _WIN32
-    if (InetPtonA(AF_INET, ip, &addr.sin_addr) != 1) { status = RV_NET_INVALID_ADDRESS; goto done; }
-#else
-    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) { status = RV_NET_INVALID_ADDRESS; goto done; }
-#endif
+    if (!rv_tcp_address(ip, family, port, &addr, &addr_length)) {
+        status = RV_NET_INVALID_ADDRESS; goto done;
+    }
     int64_t now = rv_now_ms();
     if (now < 0 || now > INT64_MAX - timeout_ms) goto done;
     int64_t deadline = now + timeout_ms;
-    sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (sock == RV_BAD_SOCKET || !rv_nonblocking(sock)) goto done;
+    sock = socket(family, SOCK_STREAM, IPPROTO_TCP);
+    if (sock == RV_BAD_SOCKET || !rv_ip_socket_family(sock, family) || !rv_nonblocking(sock)) goto done;
 #ifdef SO_NOSIGPIPE
     int yes = 1;
     if (setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&yes, sizeof(yes)) != 0) goto done;
 #endif
-    if (connect(sock, (const struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    if (connect(sock, (const struct sockaddr *)&addr, addr_length) != 0) {
         if (!rv_would_block()) { status = RV_NET_CONNECT; goto done; }
         int ready = rv_wait_socket(sock, true, deadline);
         if (ready <= 0) { status = ready == 0 ? RV_NET_TIMEOUT : RV_NET_CONNECT; goto done; }
@@ -726,42 +789,33 @@ static rv_server_status rv_tcp_serve(const rv_buffer *host, int64_t port,
                                      rv_server_handler handler, int64_t clients,
                                      int64_t request_limit, int64_t reply_limit,
                                      int64_t timeout_ms, int line) {
-    if (host->len < 7 || host->len > 15) return RV_SERVER_INVALID_ADDRESS;
-    char ip[16];
-    for (int64_t i = 0; i < host->len; ++i) {
-        uint8_t ch = host->data[i];
-        if ((ch < '0' || ch > '9') && ch != '.') return RV_SERVER_INVALID_ADDRESS;
-        ip[i] = (char)ch;
-    }
-    ip[host->len] = '\0';
+    char ip[46];
+    int family = rv_ip_literal(host, ip);
+    if (family == AF_UNSPEC) return RV_SERVER_INVALID_ADDRESS;
     if (port < 1 || port > 65535) return RV_SERVER_INVALID_PORT;
     if (clients < 1 || clients > 128) return RV_SERVER_INVALID_COUNT;
     if (request_limit < 0 || request_limit > INT64_C(16777216)
         || reply_limit < 0 || reply_limit > INT64_C(16777216)) return RV_SERVER_INVALID_LIMIT;
     if (timeout_ms < 1 || timeout_ms > 10000) return RV_SERVER_INVALID_TIMEOUT;
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
+    struct sockaddr_storage addr;
+    rv_socklen addr_length = 0;
 #ifdef _WIN32
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return RV_SERVER_SOCKET;
 #elif !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return RV_SERVER_SOCKET;
 #endif
-    addr.sin_port = htons((uint16_t)port);
     rv_socket listener = RV_BAD_SOCKET, peer = RV_BAD_SOCKET;
     rv_buffer request = {NULL, 0, 0}, reply = {NULL, 0, 0};
     rv_server_status status = RV_SERVER_SOCKET;
-#ifdef _WIN32
-    if (InetPtonA(AF_INET, ip, &addr.sin_addr) != 1) { status = RV_SERVER_INVALID_ADDRESS; goto done; }
-#else
-    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) { status = RV_SERVER_INVALID_ADDRESS; goto done; }
-#endif
+    if (!rv_tcp_address(ip, family, port, &addr, &addr_length)) {
+        status = RV_SERVER_INVALID_ADDRESS; goto done;
+    }
     int64_t now = rv_now_ms();
     if (now < 0 || now > INT64_MAX - timeout_ms) goto done;
     int64_t deadline = now + timeout_ms;
-    listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (listener == RV_BAD_SOCKET || !rv_nonblocking(listener)) goto done;
+    listener = socket(family, SOCK_STREAM, IPPROTO_TCP);
+    if (listener == RV_BAD_SOCKET || !rv_ip_socket_family(listener, family) || !rv_nonblocking(listener)) goto done;
     int yes = 1;
 #ifdef _WIN32
     /* Do not let another listener steal a bound address on Windows. */
@@ -772,7 +826,7 @@ static rv_server_status rv_tcp_serve(const rv_buffer *host, int64_t port,
     if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR,
                    (const char *)&yes, sizeof(yes)) != 0) goto done;
 #endif
-    if (bind(listener, (const struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    if (bind(listener, (const struct sockaddr *)&addr, addr_length) != 0) {
         status = RV_SERVER_BIND; goto done;
     }
     if (listen(listener, 8) != 0) { status = RV_SERVER_LISTEN; goto done; }
@@ -992,6 +1046,30 @@ _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "Fil
 class _RefType:
     target: object
     mutable: bool
+
+
+@dataclass(frozen=True, eq=False)
+class _Loan:
+    """A distinct compiler loan, including its conservative projected place."""
+    root: str
+    path: tuple
+    mutable: bool
+
+
+def _disjoint_places(left, right):
+    """Prove disjointness only at different fields or literal elements.
+
+    An unknown index, equal/prefix path or differing projection kind cannot
+    prove disjointness. A whole-root loan has the empty path.
+    """
+    for a_part,b_part in zip(left,right):
+        a_kind,a_value=a_part
+        b_kind,b_value=b_part
+        if a_kind != b_kind or a_value is None or b_value is None:
+            return False
+        if a_value != b_value:
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -1235,7 +1313,7 @@ class _Emitter:
         return typ, name
 
     def lookup(self, node, name, *, borrowing=False):
-        if not borrowing and any(self.active_loans.get(name, ())):
+        if not borrowing and any(loan.mutable for loan in self.active_loans.get(name, ())):
             self.err(node, f"Cannot access {name!r} while exclusively borrowed")
         for scope in reversed(self.scopes):
             if name in scope:
@@ -1448,9 +1526,8 @@ class _Emitter:
             invocation = f"{c}({', '.join(args)})"
             if slice_result:
                 # All arguments remain borrowed during the call. Only the
-                # declared source's loan survives. Same-root overlapping loans
-                # can only be shared, so removing their stack entries by count
-                # is equivalent to removing their individual shared identities.
+                # declared source's exact loan survives, even if an unrelated
+                # argument used a disjoint path on the same root.
                 c_result = self.fresh()
                 self.emit(f"{self.ctype(result_type)} {c_result} = {invocation};")
                 first, last = retained
@@ -1472,9 +1549,7 @@ class _Emitter:
             return self.temp(result_type, invocation)
         finally:
             for loan in reversed(loans):
-                self.active_loans[loan].pop()
-                if not self.active_loans[loan]:
-                    del self.active_loans[loan]
+                self.release_loan(loan)
 
     def take(self, e):
         if (not isinstance(e, a.CallExpr) or not isinstance(e.callee, a.IdentExpr)
@@ -1609,9 +1684,7 @@ class _Emitter:
                 return "buffer", result
             finally:
                 for loan in reversed(loans):
-                    self.active_loans[loan].pop()
-                    if not self.active_loans[loan]:
-                        del self.active_loans[loan]
+                    self.release_loan(loan)
         if name == "read_file":
             if len(e.args) != 2:
                 self.err(e, "read_file requires &path and i64 limit")
@@ -1624,9 +1697,7 @@ class _Emitter:
                 return "buffer", value
             finally:
                 for loan in reversed(loans):
-                    self.active_loans[loan].pop()
-                    if not self.active_loans[loan]:
-                        del self.active_loans[loan]
+                    self.release_loan(loan)
         return self.call(e, name, want_owner=True)
 
     def projection_element(self, arg, typ):
@@ -1645,6 +1716,25 @@ class _Emitter:
             typ = self.field(arg, typ, part)[0] if isinstance(part, str) else self.projection_element(arg, typ)
         return typ
 
+    def release_loan(self, loan):
+        # Slice-return calls may retain a non-last loan on a root. Removing
+        # an exact identity rather than popping cannot drop its protection.
+        entries=self.active_loans[loan.root]
+        entries.remove(loan)
+        if not entries:
+            del self.active_loans[loan.root]
+
+    def loan_path(self, arg):
+        path=[]
+        for part in arg.projections:
+            if isinstance(part,str):
+                path.append(("field",part))
+            elif isinstance(part,a.LiteralExpr) and type(part.value) is int and part.value>=0:
+                path.append(("index",part.value))
+            else:
+                path.append(("index",None))
+        return tuple(path)
+
     def borrow_arg(self, arg, expected, loans):
         if not isinstance(arg, a.BorrowExpr) or arg.mutable != expected.mutable:
             self.err(arg, f"Expected explicit {_type_label(expected)} borrow")
@@ -1655,13 +1745,17 @@ class _Emitter:
         if arg.mutable and (self.ref_params.get(arg.name) is False or
                             (isinstance(root_type, _SliceType) and not root_type.mutable)):
             self.err(arg, f"Cannot mutably borrow shared reference {arg.name!r}")
+        path=self.loan_path(arg)
         existing = self.active_loans.get(arg.name, [])
-        if existing and (arg.mutable or any(existing)):
+        if any((arg.mutable or loan.mutable) and not _disjoint_places(path,loan.path)
+               for loan in existing):
             self.err(arg, f"Conflicting loans of {arg.name!r}: exclusive borrow requires unique access")
-        # Lock the entire root before evaluating indices. This prevents a
-        # later argument or index computation from moving/resizing the root.
-        self.active_loans.setdefault(arg.name, []).append(arg.mutable)
-        loans.append(arg.name)
+        # Register the precise loan before evaluating indices. Root moves,
+        # writes, and whole-root borrows still conflict, and unknown indices
+        # are conservatively overlapping.
+        loan=_Loan(arg.name,path,arg.mutable)
+        self.active_loans.setdefault(arg.name, []).append(loan)
+        loans.append(loan)
         current = root_type
         for part in arg.projections:
             if isinstance(part, str):
@@ -1864,9 +1958,7 @@ class _Emitter:
                 return self.temp("int", f"rv_vector_copy_range({ptr}, {at}, {src}, {start}, {end}, sizeof({ctype}), {line})")
             finally:
                 for loan in reversed(loans):
-                    self.active_loans[loan].pop()
-                    if not self.active_loans[loan]:
-                        del self.active_loans[loan]
+                    self.release_loan(loan)
         if name in ("push", "pop", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
@@ -1920,9 +2012,7 @@ class _Emitter:
             return self.temp("int", f"({ptr})->len")
         finally:
             for loan in reversed(loans):
-                self.active_loans[loan].pop()
-                if not self.active_loans[loan]:
-                    del self.active_loans[loan]
+                self.release_loan(loan)
 
     def other_intrinsic(self, e, name):
         if name in _FLOAT_MATH:
@@ -1984,9 +2074,7 @@ class _Emitter:
                 return self.temp("bool", f"rv_is_utf8({buf})")
             finally:
                 for loan in reversed(loans):
-                    self.active_loans[loan].pop()
-                    if not self.active_loans[loan]:
-                        del self.active_loans[loan]
+                    self.release_loan(loan)
         if name == "copy_into":
             if self.contract:
                 self.err(e, "Memory writes are not allowed in native contracts")
@@ -2001,9 +2089,7 @@ class _Emitter:
                 return self.temp("int", f"rv_copy_into({dest}, {offset}, {src}, {start}, {end}, {e.span.line})")
             finally:
                 for loan in reversed(loans):
-                    self.active_loans[loan].pop()
-                    if not self.active_loans[loan]:
-                        del self.active_loans[loan]
+                    self.release_loan(loan)
         if name == "exit_status":
             self.err(e, "exit_status is only a standalone statement in the native entry program")
         if name == "tcp_serve":
@@ -2027,9 +2113,7 @@ class _Emitter:
                 return self.temp(_SERVER_STATUS, f"rv_tcp_serve({host}, {port}, {c}, {', '.join(controls)}, {e.span.line})")
             finally:
                 for loan in reversed(loans):
-                    self.active_loans[loan].pop()
-                    if not self.active_loans[loan]:
-                        del self.active_loans[loan]
+                    self.release_loan(loan)
         if name in ("try_read_file", "try_write_file_new", "tcp_exchange"):
             if self.contract:
                 self.err(e, "OS effects are not allowed in native contracts")
@@ -2055,9 +2139,7 @@ class _Emitter:
                 return self.temp(_FILE_STATUS, f"rv_try_write_file_new({path}, {data})")
             finally:
                 for loan in reversed(loans):
-                    self.active_loans[loan].pop()
-                    if not self.active_loans[loan]:
-                        del self.active_loans[loan]
+                    self.release_loan(loan)
         if name == "copy_file_new":
             if self.contract:
                 self.err(e, "OS effects are not allowed in native contracts")
@@ -2071,9 +2153,7 @@ class _Emitter:
                 return self.temp(_FILE_STATUS, f"rv_copy_file_new({path}, {output}, {limit}, {e.span.line})")
             finally:
                 for loan in reversed(loans):
-                    self.active_loans[loan].pop()
-                    if not self.active_loans[loan]:
-                        del self.active_loans[loan]
+                    self.release_loan(loan)
         if name in ("arg_count", "write_file_new"):
             if self.contract:
                 self.err(e, "OS effects are not allowed in native contracts")
@@ -2090,9 +2170,7 @@ class _Emitter:
                 return self.temp("int", f"rv_write_file_new({path}, {data}, {e.span.line})")
             finally:
                 for loan in reversed(loans):
-                    self.active_loans[loan].pop()
-                    if not self.active_loans[loan]:
-                        del self.active_loans[loan]
+                    self.release_loan(loan)
         if name == "len" and len(e.args) == 1 and self.projection_root(e.args[0]):
             typ, c = self.read_place(e.args[0])
             if typ == "buffer" or isinstance(typ, (_VectorType, _SliceType)):
@@ -2208,9 +2286,7 @@ class _Emitter:
     def leave_scope(self):
         # A lexical view borrows for its entire block, even after last use.
         for root in reversed(self.loan_scopes.pop()):
-            self.active_loans[root].pop()
-            if not self.active_loans[root]:
-                del self.active_loans[root]
+            self.release_loan(root)
         self.cleanup(len(self.owner_scopes) - 1)
         for owner in self.owner_scopes[-1]:
             self.moved.discard(owner)
