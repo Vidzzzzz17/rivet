@@ -30,8 +30,10 @@ def main():
     root=Path(__file__).resolve().parents[1]
     output=args.output.absolute()
     output.mkdir(parents=False,exist_ok=False)
+    # Set it for both native linker invocations and the wheel subprocess.
+    # This is scoped to the packaging command, never the host environment.
+    os.environ.setdefault("SOURCE_DATE_EPOCH","1735689600")
     env=dict(os.environ)
-    env.setdefault("SOURCE_DATE_EPOCH","1735689600")
     flags=["--no-build-isolation","--no-index"] if args.offline else []
     subprocess.run([sys.executable,"-m","pip","wheel","--no-deps",*flags,"--wheel-dir",str(output),str(root)],check=True,env=env,timeout=180)
     wheels=list(output.glob("*.whl"))

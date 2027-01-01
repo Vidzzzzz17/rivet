@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,20 @@ def file_hashes(directory):
         require(file.is_file() and not file.is_symlink(), f"Unexpected output: {file.name}")
         result[file.name] = hashlib.sha256(file.read_bytes()).hexdigest()
     return result
+
+
+def pe_timestamp(path):
+    """Report the PE/COFF header timestamp without changing the artifact."""
+    with path.open("rb") as stream:
+        head = stream.read(64)
+        if len(head) != 64 or head[:2] != b"MZ":
+            return None
+        offset = struct.unpack_from("<I", head, 60)[0]
+        stream.seek(offset)
+        header = stream.read(12)
+        if len(header) != 12 or header[:4] != b"PE\0\0":
+            return None
+        return struct.unpack_from("<I", header, 8)[0]
 
 
 def main():
@@ -67,6 +82,10 @@ def main():
             print(f"Build {index + 1}: {len(manifest['assets'])} verified payloads, hash seed {seed}")
         names = set(results[0]) | set(results[1])
         different = sorted(name for name in names if results[0].get(name) != results[1].get(name))
+        for name in different:
+            if name.endswith((".exe", ".dll")) and all(name in r for r in results):
+                stamps = [pe_timestamp(root / f"package-{i}" / name) for i in range(2)]
+                print(f"PE header timestamp {name}: {stamps[0]} vs {stamps[1]}")
         require(not different, "Non-identical package files: " + ", ".join(different))
         print(f"PASS: {len(names)} byte-identical files, including native binaries, wheel, "
               "manifest and checksums, on this host/toolchain.")

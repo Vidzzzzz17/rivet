@@ -17,7 +17,12 @@ The check verifies both package manifests and payload hashes and compares
 every output byte, including wheel, executable and shared-library files,
 manifest and checksum listing. It prints the exact commit, platform,
 Python, build-tool and compiler versions. A mismatch is a failure, not
-a performance score.
+a performance score. On Windows, the preview build now explicitly requests
+reproducible PE linking: MSVC-targeting Clang passes `/Brepro` and disables
+incremental linking, while GNU/MinGW targets use `--no-insert-timestamp`.
+The check reports differing PE header timestamps on failure but never
+normalizes or excludes any binary bytes. Ordinary builds without
+`SOURCE_DATE_EPOCH` do not probe or change the linker flags.
 
 On January 1, 2027, the Alpha 45 release-quality candidate
 `35dec49e4a2f1dde9c00340aa204c1220b91982f` reproduced all 34 files
