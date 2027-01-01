@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
+from rivet import __version__
 from scripts.collect_preview_release import (REPO, MATRIX, PREFIX, validate_run,
     validate_jobs, validate_artifacts, expected_names, read_archive, pack, collect)
 from scripts.accept_preview import sha256
@@ -48,7 +49,7 @@ class ArchiveTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.version = "1.2.0a48"
+        self.version = __version__
         self.key = "windows-latest-py3.12"
         self.execs, self.names = expected_names(self.key, self.version)
 
@@ -93,7 +94,7 @@ class ArchiveTests(unittest.TestCase):
 
     def test_real_validator_cross_platform_and_repack(self):
         manifest, wheel, execs = self.read(self.make())
-        self.assertEqual(len(manifest["assets"]), 36)
+        self.assertEqual(len(manifest["assets"]), 37)
         self.assertEqual(execs,self.execs)
         target = self.root/"repacked.zip"
         pack(target, self.root/"extracted", execs)

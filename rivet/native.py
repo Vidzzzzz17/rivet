@@ -1507,6 +1507,104 @@ done:
 #endif
     return status;
 }
+/* Darwin's default UDP send space is much smaller than a maximum
+   datagram. Grow only this socket's buffer, never an OS-wide setting,
+   and only when the caller actually requests a large datagram. */
+static bool rv_udp_room(rv_socket sock, int option, int64_t requested) {
+    if (requested<=8192) return true;
+    int current=0;
+    rv_socklen length=(rv_socklen)sizeof(current);
+    if (getsockopt(sock,SOL_SOCKET,option,(char *)&current,&length)!=0) return false;
+    if ((int64_t)current>=requested+1024) return true;
+    int space=131072;
+    return setsockopt(sock,SOL_SOCKET,option,(const char *)&space,sizeof(space))==0;
+}
+/* A connected UDP socket selects a numeric peer, not an authenticated
+   connection. Exactly one datagram is sent and one matching reply read.
+   Receive one extra byte to distinguish truncation from an exact limit;
+   a zero-length datagram is a valid message, not TCP EOF. */
+static rv_net_status rv_udp_exchange(const rv_buffer *host, int64_t port,
+                                      const rv_buffer *request, rv_buffer *response,
+                                      int64_t limit, int64_t timeout_ms, int line) {
+    char ip[46];
+    int family = rv_ip_literal(host, ip);
+    if (family == AF_UNSPEC) return RV_NET_INVALID_ADDRESS;
+    if (port < 1 || port > 65535) return RV_NET_INVALID_PORT;
+    /* The conservative 65,507-byte ceiling works for both IP families. */
+    if (request->len < 0 || request->len > 65507 || limit < 0 || limit > 65507)
+        return RV_NET_INVALID_LIMIT;
+    if (timeout_ms < 1 || timeout_ms > 10000) return RV_NET_INVALID_TIMEOUT;
+    struct sockaddr_storage addr;
+    rv_socklen addr_length=0;
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2,2),&wsa)!=0) return RV_NET_SOCKET;
+#endif
+    rv_net_status status=RV_NET_SOCKET;
+    rv_socket sock=RV_BAD_SOCKET;
+    rv_buffer temporary={NULL,0,0};
+    if (!rv_tcp_address(ip,family,port,&addr,&addr_length)) {
+        status=RV_NET_INVALID_ADDRESS; goto done;
+    }
+    int64_t now=rv_now_ms();
+    if (now<0 || now>INT64_MAX-timeout_ms) goto done;
+    int64_t deadline=now+timeout_ms;
+    sock=socket(family,SOCK_DGRAM,IPPROTO_UDP);
+    if (sock==RV_BAD_SOCKET || !rv_ip_socket_family(sock,family) || !rv_nonblocking(sock)) goto done;
+    if (!rv_udp_room(sock,SO_SNDBUF,request->len) ||
+        !rv_udp_room(sock,SO_RCVBUF,limit+1)) goto done;
+    if (connect(sock,(const struct sockaddr *)&addr,addr_length)!=0) {
+        if (!rv_would_block()) { status=RV_NET_CONNECT; goto done; }
+        int ready=rv_wait_socket(sock,true,deadline);
+        if (ready<=0) { status=ready==0 ? RV_NET_TIMEOUT : RV_NET_CONNECT; goto done; }
+        int error=0;
+        rv_socklen length=(rv_socklen)sizeof(error);
+        if (getsockopt(sock,SOL_SOCKET,SO_ERROR,(char *)&error,&length)!=0 || error) {
+            status=RV_NET_CONNECT; goto done;
+        }
+    }
+    for (;;) {
+        int ready=rv_wait_socket(sock,true,deadline);
+        if (ready<=0) { status=ready==0 ? RV_NET_TIMEOUT : RV_NET_SEND; goto done; }
+        const char empty=0;
+        const char *data=request->len ? (const char *)request->data : &empty;
+#ifdef MSG_NOSIGNAL
+        int flags=MSG_NOSIGNAL;
+#else
+        int flags=0;
+#endif
+        int count=(int)send(sock,data,(int)request->len,flags);
+        if (count<0 && rv_would_block()) continue;
+        /* Never send a remainder as a different datagram. */
+        if (count<0 || count!=request->len) { status=RV_NET_SEND; goto done; }
+        break;
+    }
+    temporary=rv_allocate(limit+1,line);
+    for (;;) {
+        int ready=rv_wait_socket(sock,false,deadline);
+        if (ready<=0) { status=ready==0 ? RV_NET_TIMEOUT : RV_NET_RECEIVE; goto done; }
+        int count=(int)recv(sock,(char *)temporary.data,(int)(limit+1),0);
+#ifdef _WIN32
+        if (count<0 && WSAGetLastError()==WSAEMSGSIZE) {
+            status=RV_NET_TOO_LARGE; goto done;
+        }
+#endif
+        if (count<0 && rv_would_block()) continue;
+        if (count<0) { status=RV_NET_RECEIVE; goto done; }
+        if (count>limit) { status=RV_NET_TOO_LARGE; goto done; }
+        temporary.len=count;
+        rv_drop(response);
+        *response=rv_take(&temporary,line);
+        status=RV_NET_OK; break;
+    }
+done:
+    rv_drop(&temporary);
+    if (sock!=RV_BAD_SOCKET) RV_CLOSE_SOCKET(sock);
+#ifdef _WIN32
+    WSACleanup();
+#endif
+    return status;
+}
 /* A scoped listener, accepting a bounded number of sequential requests. The
    native callback gets two disjoint, fresh lexical buffers, never a raw fd.
    A single monotonic I/O deadline includes the entire listener invocation.
@@ -1772,7 +1870,7 @@ _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_
 _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
                       "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "Vec", "Slice"}
 
 
@@ -2819,7 +2917,7 @@ class _Emitter:
         if len(seen) >= 256:
             self.err(node, "TCP handler call graph exceeds 256 functions")
         seen.add(name)
-        effects = {"tcp_serve", "tcp_exchange", "resolve_host", "try_read_file", "try_write_file_new",
+        effects = {"tcp_serve", "tcp_exchange", "udp_exchange", "resolve_host", "try_read_file", "try_write_file_new",
                    "copy_file_new", "read_file", "write_file_new", "read_byte",
                    "write_byte", "say_utf8", "parallel_pair", "parallel_map", "exit_status"} | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
         def visit(value):
@@ -3222,24 +3320,24 @@ class _Emitter:
             finally:
                 for loan in reversed(loans):
                     self.release_loan(loan)
-        if name in ("try_read_file", "try_write_file_new", "tcp_exchange"):
+        if name in ("try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange"):
             if self.contract:
                 self.err(e, "OS effects are not allowed in native contracts")
-            expected = {"try_read_file": 3, "try_write_file_new": 2, "tcp_exchange": 6}[name]
+            expected = {"try_read_file": 3, "try_write_file_new": 2, "tcp_exchange": 6, "udp_exchange": 6}[name]
             if len(e.args) != expected:
                 self.err(e, f"{name} expects {expected} arguments with explicit buffer borrows")
             loans = []
             try:
                 path = self.borrow_arg(e.args[0], _RefType("buffer", False), loans)
                 line = e.span.line
-                if name == "tcp_exchange":
+                if name in ("tcp_exchange", "udp_exchange"):
                     port = self.need(e.args[1], self.expr(e.args[1]), "int")
                     request = self.borrow_arg(e.args[2], _RefType("buffer", False), loans)
                     response = self.borrow_arg(e.args[3], _RefType("buffer", True), loans)
                     limit = self.need(e.args[4], self.expr(e.args[4]), "int")
                     timeout = self.need(e.args[5], self.expr(e.args[5]), "int")
                     self.uses_net = True
-                    return self.temp(_NET_STATUS, f"rv_tcp_exchange({path}, {port}, {request}, {response}, {limit}, {timeout}, {line})")
+                    return self.temp(_NET_STATUS, f"rv_{name}({path}, {port}, {request}, {response}, {limit}, {timeout}, {line})")
                 data = self.borrow_arg(e.args[1], _RefType("buffer", name == "try_read_file"), loans)
                 if name == "try_read_file":
                     limit = self.need(e.args[2], self.expr(e.args[2]), "int")

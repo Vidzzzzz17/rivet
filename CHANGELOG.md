@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a48 (development preview)
+## 1.2.0a49 (development preview)
+
+- Native checked numeric IPv4/IPv6 UDP exchange: one bounded datagram request and one matching-peer reply, a shared monotonic I/O deadline, recoverable oversize/timeout errors and unchanged output on failure. Empty datagrams are valid; peer selection is not cryptographic authentication. Real IPv4/IPv6 loopback, wrong-peer filtering, sanitizers and packaged CLI.
+
+## 1.2.0a48
 
 - Checked independently positioned two-range mutable borrows: `let first,second=borrow_ranges(&mut root,a,b,c,d)`. Each endpoint evaluates exactly once; both half-open ranges are checked against initialized length and nonempty overlap traps before either sibling is created. Reversed/gapped/empty intervals, nested disjoint reborrows, scope cleanup, generic projected storage, native shared-library trap and independent set-based exhaustive oracle tests.
 

@@ -164,6 +164,22 @@ def accept_loopback(asset,run):
                 run(asset(name),"127.0.0.1",port,request.decode("ascii"),expected=[response.decode("ascii")])
                 server.result(timeout=12)
 
+def accept_udp(asset,run):
+    request=b"Rivet native datagram"
+    response=b"Rivet UDP verified"
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as peer:
+        peer.bind(("127.0.0.1",0))
+        peer.settimeout(10)
+        def serve():
+            data, remote=peer.recvfrom(65536)
+            require(data==request,"UDP request differs")
+            peer.sendto(response,remote)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            server=pool.submit(serve)
+            run(asset("udp-client"),"127.0.0.1",peer.getsockname()[1],request.decode("ascii"),
+                expected=[response.decode("ascii")])
+            server.result(timeout=12)
+
 
 def accept_systems(root, package, suffix, run, rivet, cc):
     def asset(name):
@@ -171,7 +187,8 @@ def accept_systems(root, package, suffix, run, rivet, cc):
     copied=accept_files(root,asset,run)
     accept_abi(root,package,suffix,run,rivet,cc)
     accept_loopback(asset,run)
+    accept_udp(asset,run)
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both loopback clients, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, two foreign adapters.")

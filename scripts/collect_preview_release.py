@@ -33,7 +33,7 @@ DEMOS = ("parallel", "copy-cli", "recoverable-file", "tcp-client", "data-generic
          "static-traits", "disjoint-borrows", "tcp-ipv6-server", "reference-returns",
          "stream-copy", "tcp-stream", "tcp-listener", "split-views", "replace-owned",
          "atomic-pair", "parallel-map", "resolve-host", "borrow-ranges",
-         "foreign-bytes", "foreign-spans", "foreign-project", "module-traits")
+         "foreign-bytes", "foreign-spans", "foreign-project", "module-traits", "udp-client")
 
 
 def expected_names(key, version):

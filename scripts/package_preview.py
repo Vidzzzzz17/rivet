@@ -40,7 +40,7 @@ def main():
     if len(wheels)!=1:
         raise RuntimeError("Expected exactly one compiler wheel")
     extension=".exe" if os.name=="nt" else ""
-    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server","reference_returns","stream_copy","tcp_stream","tcp_listener","split_views","replace_owned","atomic_pair","parallel_map","resolve_host","borrow_ranges"):
+    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes","generic_bounds","static_traits","disjoint_borrows","tcp_ipv6_server","reference_returns","stream_copy","tcp_stream","tcp_listener","split_views","replace_owned","atomic_pair","parallel_map","resolve_host","borrow_ranges","udp_client"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
     adapter=root/"examples"/"systems"/"foreign_scalar.c"
@@ -135,7 +135,7 @@ def main():
     lifetimes=subprocess.run([str(output/("rivet-explicit-lifetimes"+extension))],capture_output=True,check=True,timeout=20)
     if lifetimes.stdout.splitlines()!=[b"20",b"42",b"42",b"2"]:
         raise RuntimeError("Packaged explicit lifetime fixture output mismatch")
-    for name in ("recoverable-file","tcp-client","tcp-server","tcp-ipv6-server","stream-copy"):
+    for name in ("recoverable-file","tcp-client","tcp-server","tcp-ipv6-server","stream-copy","udp-client"):
         usage=subprocess.run([str(output/("rivet-"+name+extension))],capture_output=True,timeout=20)
         if usage.returncode!=2 or not usage.stdout.startswith(b"Usage:"):
             raise RuntimeError("Packaged native utility usage check failed: "+name)
