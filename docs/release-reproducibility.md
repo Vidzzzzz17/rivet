@@ -24,9 +24,17 @@ On January 1, 2027, the Alpha 45 release-quality candidate
 (32 payloads and two metadata files), on x86-64 Linux with Python 3.12.16,
 GCC 14.2.0, setuptools 84.2.1 and wheel 0.48.0.
 
+On the same day, the exact staged commit
+`d202f62feb93efdf7fdb3c870b8aa4750991a55d` independently reproduced
+all 34 files on both x86-64 Linux and a physical Windows 11 AMD64 PC.
+The Windows test used Python 3.13.14, portable LLVM-MinGW Clang 23.1.8,
+setuptools 84.2.1 and wheel 0.48.0 in an isolated workspace with no
+global changes. The two Windows builds used different checkout paths
+and hash seeds. CI runs this check on Linux and Windows.
+
 This is a same-toolchain reproducibility check. It does not establish
 byte identity across different operating systems, architectures,
-compiler versions or independent builders. Windows and macOS native
-reproducibility, publisher signing and authenticated release provenance
-remain separate gates. Run the installed-package acceptance check as
-well: `python -m scripts.accept_preview dist`.
+compiler versions or independent builders. macOS native reproducibility,
+publisher signing and authenticated release provenance remain separate
+gates. Run the installed-package acceptance check as well:
+`python -m scripts.accept_preview dist`.
