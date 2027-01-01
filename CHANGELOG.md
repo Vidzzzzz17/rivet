@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a44 (development preview)
+## 1.2.0a45 (development preview)
+
+- Explicit synchronous native hostname resolution using the OS resolver. Validate ASCII DNS host labels and requested IPv4/IPv6 family before lookup, return one compatible numeric address with recoverable status and preserve output on failure. Bounded candidate scan, scoped/mapped IPv6 filtering, real localhost resolution and linked TCP connection, static effect/loan restrictions. Resolution itself has no deadline guarantee.
+
+## 1.2.0a44
 
 - Bounded ordered native `parallel_map` over shared i64 vectors and slices, with 1–8 real joined OS worker lanes, independent output allocation, static transitive effect checking and input loans that survive argument evaluation. Randomized serial oracle, empty/small partitions, module callbacks, checked runtime failures, heap/UBSan and a native eight-thread barrier test.
 
