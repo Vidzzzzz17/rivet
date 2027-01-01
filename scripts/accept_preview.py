@@ -6,10 +6,19 @@ This tests package integrity, not publisher authenticity or signing.
 from __future__ import annotations
 
 import argparse
+import base64
+import csv
+from email import policy
+from email.parser import BytesParser
+import io
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
+import re
+import stat
+from zipfile import ZipFile
 import subprocess
 import sys
 import tempfile
@@ -28,35 +37,117 @@ def sha256(path):
         return result.hexdigest()
 
 
-def inspect_package(package):
-    manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
-    assets = manifest["assets"]
+MAX_FILE = 64 * 1024 * 1024
+MAX_TOTAL = 256 * 1024 * 1024
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+)?")
+
+
+def validate_wheel(wheel, version):
+    """Verify this project's wheel identity, license and complete RECORD."""
+    dist = f"rivet_lang-{version}.dist-info"
+    record = f"{dist}/RECORD"
+    require(wheel.name == f"rivet_lang-{version}-py3-none-any.whl",
+            "Unexpected wheel filename/version")
+    with ZipFile(wheel) as archive:
+        members = archive.infolist()
+        names = [m.filename for m in members]
+        require(0 < len(names) <= 512 and len({n.casefold() for n in names}) == len(names),
+                "Duplicate, colliding or excessive wheel entries")
+        require(sum(m.file_size for m in members) <= MAX_TOTAL, "Oversized wheel")
+        for member in members:
+            name = member.filename
+            require(not member.is_dir() and not stat.S_ISLNK(member.external_attr >> 16)
+                    and 0 <= member.file_size <= MAX_FILE
+                    and all(re.fullmatch(r"[A-Za-z0-9_.-]+", part) and part not in (".", "..")
+                            for part in name.split("/")),
+                    "Unsafe wheel member")
+        require({record, f"{dist}/METADATA", f"{dist}/WHEEL",
+                 f"{dist}/licenses/LICENSE", f"{dist}/licenses/NOTICE"} <= set(names),
+                "Wheel omits metadata or license notices")
+        metadata = BytesParser(policy=policy.default).parsebytes(archive.read(f"{dist}/METADATA"), headersonly=True)
+        require(not metadata.defects and metadata.get_all("Name") == ["rivet-lang"]
+                and metadata.get_all("Version") == [version]
+                and metadata.get_all("License-Expression") == ["Apache-2.0"]
+                and not metadata.get_all("Requires-Dist"), "Wheel identity, license or dependencies differ")
+        wheel_meta = BytesParser(policy=policy.default).parsebytes(archive.read(f"{dist}/WHEEL"), headersonly=True)
+        require(not wheel_meta.defects and wheel_meta.get_all("Root-Is-Purelib") == ["true"]
+                and wheel_meta.get_all("Tag") == ["py3-none-any"], "Unexpected wheel platform tag")
+        rows = csv.reader(io.StringIO(archive.read(record).decode("utf-8"), newline=""))
+        seen = set()
+        for row in rows:
+            require(len(row) == 3 and row[0] in names and row[0] not in seen,
+                    "Invalid or duplicate wheel RECORD entry")
+            name, digest, size = row
+            seen.add(name)
+            if name == record:
+                require(not digest and not size, "Invalid RECORD self-entry")
+            else:
+                data = archive.read(name)
+                expected = "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+                require(digest == expected and size == str(len(data)), f"Wheel RECORD mismatch: {name}")
+        require(seen == set(names), "Incomplete wheel RECORD")
+
+
+def inspect_package(package, *, expected_version=None):
+    manifest_path = package / "manifest.json"
+    sums = package / "SHA256SUMS"
+    for path in (manifest_path, sums):
+        require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 1024 * 1024,
+                "Missing or oversized package metadata")
+    def no_duplicate_keys(items):
+        result = {}
+        for key, value in items:
+            require(key not in result, "Duplicate manifest key")
+            result[key] = value
+        return result
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"), object_pairs_hook=no_duplicate_keys)
+    require(isinstance(manifest, dict), "Invalid package manifest")
+    version = manifest.get("rivet")
+    require(isinstance(version, str) and VERSION.fullmatch(version)
+            and (expected_version is None or version == expected_version), "Unexpected package version")
+    require(manifest.get("preview") is True and manifest.get("signed") is False,
+            "Expected an explicitly unsigned preview")
+    require(manifest.get("system") == platform.system()
+            and manifest.get("machine") == platform.machine(), "Package platform mismatch")
+    assets = manifest.get("assets")
+    require(isinstance(assets, list) and 0 < len(assets) <= 256, "Invalid asset list")
     names = set()
     checksums = []
+    total = 0
     for asset in assets:
+        require(isinstance(asset, dict) and set(asset) == {"name", "bytes", "sha256"}, "Invalid asset record")
         name = asset["name"]
-        require(isinstance(name, str) and name not in ("", ".", "..", "manifest.json", "SHA256SUMS")
-                and "/" not in name and "\\" not in name and ":" not in name,
-                "Invalid asset name")
+        require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", name)
+                and not name.endswith(".")
+                and name.split(".")[0].upper() not in {"CON", "PRN", "AUX", "NUL",
+                    *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+                and name.casefold() not in ("manifest.json", "sha256sums"), "Invalid asset name")
         require(name.casefold() not in names, "Duplicate or colliding asset name")
         names.add(name.casefold())
         path = package / name
         require(path.is_file() and not path.is_symlink(), f"Missing regular asset: {name}")
-        require(path.stat().st_size == asset["bytes"], f"Wrong asset size: {name}")
-        require(sha256(path) == asset["sha256"], f"Checksum mismatch: {name}")
+        require(type(asset["bytes"]) is int and 0 < asset["bytes"] <= MAX_FILE
+                and path.stat().st_size == asset["bytes"], f"Wrong asset size: {name}")
+        total += asset["bytes"]
+        require(total <= MAX_TOTAL, "Oversized package")
+        require(isinstance(asset["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", asset["sha256"])
+                and sha256(path) == asset["sha256"], f"Checksum mismatch: {name}")
         checksums.append(f"{asset['sha256']}  {name}\n")
-    require((package / "SHA256SUMS").read_text(encoding="utf-8") == "".join(checksums),
+    require(sums.read_text(encoding="utf-8") == "".join(checksums),
             "Checksum listing and manifest differ")
     require({p.name.casefold() for p in package.iterdir()} == names | {"manifest.json", "sha256sums"},
             "Unexpected package contents")
     wheels = [package / a["name"] for a in assets if a["name"].endswith(".whl")]
     require(len(wheels) == 1, "Expected exactly one wheel")
+    validate_wheel(wheels[0], version)
     return manifest, wheels[0]
 
 
 def accept(package, cc=None):
     package = package.resolve(strict=True)
-    manifest, wheel = inspect_package(package)
+    from rivet import __version__
+    manifest, wheel = inspect_package(package, expected_version=__version__)
     env = dict(os.environ)
     for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "__PYVENV_LAUNCHER__"):
         env.pop(name, None)
