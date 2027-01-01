@@ -88,6 +88,22 @@ _Static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && si
 #ifdef RIVET_LIBRARY
 #include <setjmp.h>
 static _Thread_local jmp_buf *rv_trap_target;
+/* These address checks do not establish the lifetime, allocation or
+   accessibility of an external host pointer. Those remain host obligations.
+   Check integer ranges without performing pointer arithmetic or dereference. */
+typedef struct { uintptr_t start,end; } rv_abi_span;
+static bool rv_abi_range(const void *pointer,int64_t count,size_t width,
+                         size_t alignment,rv_abi_span *range) {
+    if (count<0 || count>(int64_t)(INT64_C(16777216)/width)) return false;
+    if (!count) { *range=(rv_abi_span){0,0}; return true; }
+    uintptr_t first=(uintptr_t)pointer, bytes=(uintptr_t)count*width;
+    if (!pointer || first%alignment || first>UINTPTR_MAX-bytes) return false;
+    *range=(rv_abi_span){first,first+bytes};
+    return true;
+}
+static bool rv_abi_overlap(rv_abi_span a,rv_abi_span b) {
+    return a.start<a.end && b.start<b.end && a.start<b.end && b.start<a.end;
+}
 #ifdef _WIN32
 #define RV_EXPORT __declspec(dllexport)
 #else
@@ -2741,7 +2757,7 @@ class _Emitter:
         self.emit(f"{self.ctype(expected)} {name} = {initializer};")
         return name
 
-    def worker(self, node, name, seen, purpose="Parallel worker", allow_lane=True, allow_atomic=False):
+    def worker(self, node, name, seen, purpose="Parallel worker", allow_lane=True, allow_atomic=False, allow_spans=False):
         if name in seen:
             return
         if len(seen) >= 256:
@@ -2753,7 +2769,9 @@ class _Emitter:
             self.err(node, f"{purpose} cannot call trusted foreign functions")
         _, params, result = self.functions[name]
         if (any((isinstance(t, (_RefType, _SliceType)) and not
-                 (allow_atomic and t == _RefType("atomic_i64",False))) or _owned(t) for t in params)
+                 ((allow_atomic and t == _RefType("atomic_i64",False)) or
+                  (allow_spans and isinstance(t,_SliceType) and self.foreign_span_element(t) is not None)))
+                 or _owned(t) for t in params)
                 or _owned(result) or isinstance(result, (_SliceType,_RefType))):
             self.err(node, f"{purpose}s cannot use general borrowed or owned heap parameters/results")
         pure = {"old", "len", "i64", "u8", "f64", "idiv", "bit_and", "bit_or", "bit_xor",
@@ -2762,6 +2780,8 @@ class _Emitter:
             pure.add("worker_lane")
         if allow_atomic:
             pure.update(("atomic_read","atomic_exchange","atomic_add","atomic_compare_exchange"))
+        if allow_spans:
+            pure.update(("view","split_at"))
         def visit(value):
             if isinstance(value, (list, tuple)):
                 for item in value:
@@ -2780,7 +2800,7 @@ class _Emitter:
                 elif not isinstance(callee, a.IdentExpr):
                     self.err(value, f"{purpose}s require static calls")
                 elif callee.name in self.functions:
-                    self.worker(value, callee.name, seen, purpose, allow_lane, allow_atomic)
+                    self.worker(value, callee.name, seen, purpose, allow_lane, allow_atomic, allow_spans)
                 elif callee.name in self.records and self.records[callee.name][0].owned:
                     self.err(value, f"{purpose} cannot construct owned records")
                 elif callee.name not in pure and callee.name not in self.records:
@@ -4114,40 +4134,68 @@ class _Emitter:
             raise NativeError("Library requires 1..64 distinct explicit exported functions")
         signature = []
         declarations = []
-        # Whole library is pure: even unexported functions cannot allocate or
-        # perform OS effects. This makes a caught longjmp safe for Rivet-owned
-        # resources, with no reference or buffer allowed at the ABI boundary.
+        # No allocation, foreign or OS effects anywhere in a library.
+        # Bounded borrowed numeric slices may be used internally, but no
+        # owners or borrowed results can escape the protected call.
         seen = set()
         for name, node in self.function_nodes.items():
-            self.worker(node, name, seen, "Library function", False)
+            self.worker(node, name, seen, "Library function", False, allow_spans=True)
         for name in exports:
             if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", name) or name not in self.functions:
                 raise NativeError(f"Unknown concrete C ABI export: {name!r}")
             c, params, result = self.functions[name]
             node = self.function_nodes[name]
-            if len(params) > 16 or any(t not in _SCALARS for t in params) or result not in _SCALARS:
-                self.err(node, "C ABI exports support at most 16 scalar parameters and a scalar return")
+            def span(t):
+                return isinstance(t,_SliceType) and self.foreign_span_element(t) is not None
+            if len(params)>16 or any(t not in _SCALARS and not span(t) for t in params) or result not in _SCALARS:
+                self.err(node, "C ABI exports support at most 16 scalar or numeric slice parameters and a scalar return")
             c_abi = lambda t: "uint8_t" if t == "bool" else self.ctype(t)
-            args = [f"{c_abi(t)} a{i}" for i, t in enumerate(params)]
+            args,converted,spans=[],[],[]
+            for i,t in enumerate(params):
+                if span(t):
+                    element=self.ctype(t.element)
+                    qualifier="" if t.mutable else "const "
+                    args.extend((f"{qualifier}{element} *a{i}",f"int64_t n{i}"))
+                    converted.append(f"({self.ctype(t)}){{n{i} ? a{i} : NULL,n{i}}}")
+                    spans.append((i,t,element))
+                else:
+                    args.append(f"{c_abi(t)} a{i}")
+                    converted.append(f"(a{i} != 0)" if t=="bool" else f"a{i}")
             out_type = c_abi(result)
             decl = f"int32_t rivet_{name}({', '.join([*args, out_type + ' *out'])})"
             signature.append(decl)
             declarations.append(decl + ";")
             self.emit("RV_EXPORT " + decl + " {")
             self.depth += 1
-            self.emit("if (out == NULL) return 1;")
+            self.emit("rv_abi_span out_range;")
+            self.emit(f"if (!rv_abi_range(out,1,sizeof({out_type}),_Alignof({out_type}),&out_range)) return 1;")
             for i,t in enumerate(params):
                 if t == "bool":
                     self.emit(f"if (a{i} > 1) return 1;")
                 elif t == "f64":
                     self.emit(f"if (!isfinite(a{i})) return 1;")
+            for i,t,element in spans:
+                self.emit(f"rv_abi_span range{i};")
+                self.emit(f"if (!rv_abi_range(a{i},n{i},sizeof({element}),_Alignof({element}),&range{i})) return 1;")
+                self.emit(f"if (rv_abi_overlap(range{i},out_range)) return 1;")
+                for j,other,_ in spans:
+                    if j>=i: break
+                    if t.mutable or other.mutable:
+                        self.emit(f"if (rv_abi_overlap(range{i},range{j})) return 1;")
+            # No caller-supplied memory is dereferenced until every range,
+            # all exclusive overlaps, and the output range have passed.
             self.emit("if (rv_trap_target != NULL) return 3;")
+            for i,t,_ in spans:
+                if t.element=="f64":
+                    self.emit(f"for (int64_t j=0;j<n{i};++j) if (!isfinite(a{i}[j])) return 1;")
             self.emit("jmp_buf frame;")
             self.emit("rv_trap_target = &frame;")
             self.emit("rv_depth = 0;")
             self.emit("if (setjmp(frame) != 0) { rv_trap_target = NULL; rv_depth = 0; return 2; }")
-            converted = [f"(a{i} != 0)" if t == "bool" else f"a{i}" for i,t in enumerate(params)]
             self.emit(f"{self.ctype(result)} value = {c}({', '.join(converted)});")
+            for i,t,_ in spans:
+                if t.mutable and t.element=="f64":
+                    self.emit(f"for (int64_t j=0;j<n{i};++j) (void)rv_finite(a{i}[j], {node.span.line});")
             self.emit("rv_trap_target = NULL;")
             self.emit("rv_depth = 0;")
             self.emit(f"*out = ({out_type})value;")
@@ -4155,7 +4203,7 @@ class _Emitter:
             self.depth -= 1
             self.emit("}")
         guard = "RIVET_ABI_" + hashlib.sha256("\n".join(signature).encode("ascii")).hexdigest()[:16].upper() + "_H"
-        self.abi_header = ("/* Rivet checked scalar C ABI. Output untouched on nonzero status. */\n"
+        self.abi_header = ("/* Rivet checked C ABI. Scalar out untouched on nonzero status; mutable spans may change on trap. */\n"
                            f"#ifndef {guard}\n#define {guard}\n#include <stdint.h>\n"
                            "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
                            "#ifndef RIVET_ABI_STATUS_DEFINED\n#define RIVET_ABI_STATUS_DEFINED\n"
@@ -4308,7 +4356,7 @@ def library_suffix():
 
 def build_library(source: str, output: Path, exports, *, filename: str = "<native>",
                   compiler: str = None, module_root: Path = None, opt_level="2", intrinsic_checks=False) -> Path:
-    """Build a checked scalar library, never replacing an existing target."""
+    """Build a checked scalar/numeric-slice library, never replacing an existing target."""
     optimization = _optimization_flags(opt_level, intrinsic_checks)
     c_source, _ = emit_library(source, exports, filename=filename, module_root=module_root)
     cc = shutil.which(compiler) if compiler else next(

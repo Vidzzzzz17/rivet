@@ -66,8 +66,10 @@ class SliceParameterChecks(unittest.TestCase):
             "fn bad(s:&Slice[i64]):i64\n ensures old(s)==s\n return 1\nend\n",
             "fn leak[T](s:&Slice[T]):Slice[T]\n return s\nend\n",
         ])
+        _,header=emit_library(READ,["read"])
+        self.assertIn("const int64_t *a0, int64_t n0",header)
         with self.assertRaises(RivetError):
-            emit_library(READ, ["read"])
+            emit_library("fn read(s:&Slice[bool]):i64=len(s)\n",["read"])
         with self.assertRaises(RivetError):
             emit_c("fn worker(s:&Slice[i64]):i64\n return len(s)\nend\n"
                    "say parallel_pair(worker,1,worker,1)\n")

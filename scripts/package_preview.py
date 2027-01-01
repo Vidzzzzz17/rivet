@@ -149,6 +149,22 @@ assert f(-1,c.byref(out))==2 and out.value==144
 assert f(8,c.byref(out))==0 and out.value==64
 """
     subprocess.run([sys.executable,"-c",check,str(library)],check=True,timeout=20)
+    span_library_source=(root/"examples"/"systems"/"checked_spans.rvt").read_text(encoding="utf-8")
+    span_exports=["total","scale"]
+    span_library=build_library(span_library_source,output/("rivet-checked-spans"+library_suffix()),span_exports)
+    _,span_header=emit_library(span_library_source,span_exports)
+    (output/"rivet-checked-spans.h").write_text(span_header,encoding="utf-8")
+    span_check="""import ctypes as c,sys
+lib=c.CDLL(sys.argv[1]);I=c.c_int64;D=c.c_double
+f=lib.rivet_total;f.argtypes=[c.POINTER(I),I,c.POINTER(I)];f.restype=c.c_int32
+g=lib.rivet_scale;g.argtypes=[c.POINTER(D),I,D,c.POINTER(I)];g.restype=c.c_int32
+out=I(0);a=(I*2)(20,22);b=(D*2)(1.5,3.5)
+assert f(a,2,c.byref(out))==0 and out.value==42
+assert f(a,2,c.cast(a,c.POINTER(I)))==1 and list(a)==[20,22]
+assert g(b,2,2.0,c.byref(out))==0 and out.value==2 and list(b)==[3.0,7.0]
+assert g(b,2,float("inf"),c.byref(out))==1 and list(b)==[3.0,7.0]
+"""
+    subprocess.run([sys.executable,"-c",span_check,str(span_library)],check=True,timeout=20)
     files=[{"name":path.name,"bytes":path.stat().st_size,"sha256":digest(path)} for path in sorted(output.iterdir()) if path.is_file()]
     manifest={"rivet":__version__,"system":platform.system(),"machine":platform.machine(),"python":platform.python_version(),
               "signed":False,"preview":True,"assets":files}

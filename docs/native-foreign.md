@@ -89,3 +89,5 @@ sanitizer fixtures exercise the adapter and invalid-return guard.
 ## Typed numeric spans (Alpha 46)
 
 [Typed numeric spans](native-foreign-spans.md) also accept borrowed numeric vectors and slices. Mutable f64 outputs undergo finite-value checks before returning control. The same trusted-C contract applies.
+
+Alpha 47 adds the reverse direction: [checked numerical slice exports](native-abi-spans.md) in native libraries. Foreign imports remain excluded from export libraries.

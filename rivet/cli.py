@@ -435,7 +435,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_native.add_argument("--project-root", help="Explicit root allowed for native imports")
     p_native.add_argument("--link-c", action="append", default=[], metavar="FILE", help="Explicit trusted C adapter .c/.o/.obj (repeatable; foreign imports only)")
 
-    p_library = sub.add_parser("build-lib", help="Build a checked native scalar C ABI library")
+    p_library = sub.add_parser("build-lib", help="Build a checked native scalar/numeric-slice C ABI library")
     p_library.add_argument("file", help="Path to declarations-only .rvt source")
     p_library.add_argument("--export", action="append", required=True, help="Explicit concrete function name (repeatable)")
     p_library.add_argument("-o", "--out", help="New .dll, .so or .dylib path")
