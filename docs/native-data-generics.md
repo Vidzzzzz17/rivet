@@ -47,13 +47,9 @@ say set[i64](&mut original,10)
 say copied.value
 ```
 
-Output: `10`, then `7`. Copies of generic records/enums are independent
+Output: `10`, then `7`. Copies of copyable generic records/enums are independent
 value copies. Shared references cannot mutate, and exclusive references
-still cannot overlap an active shared loan. No new pointer or allocation
-semantics are introduced by this feature. Generic data arguments must be
-copyable named native types: scalar, immutable literal string, value
-record or enum (including specialized ones); owned `bytes` and reference
-arguments are rejected, not copied. A field may have a fixed scalar array
+still cannot overlap an active shared loan. Alpha 22 permits named owned types such as bytes as generic record arguments: a record containing ownership becomes move-only, with recursive cleanup. See [owned records](native-owned-records.md). Owned enum payloads and reference type arguments remain rejected. A field may have a fixed scalar array
 type such as `[T;3]` when T is a supported scalar.
 
 ## Modules and bounds
@@ -74,7 +70,7 @@ compiler does not infer them from constructor arguments yet.
   remain active.
 - Native-only feature; dynamic VM/interpreter do not gain generic data
   types or runtime dynamic type application.
-- No owned generic payloads, trait constraints, inference, generalized
+- No owned enum payloads, trait constraints, inference, generalized
   lifetimes or unsafe interop claim.
 
 ```sh

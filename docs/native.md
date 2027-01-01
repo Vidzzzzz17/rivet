@@ -24,6 +24,7 @@ compiler. Rivet never downloads or silently installs one.
 
 - Explicit native generic functions (1–4 named type parameters), specialized ahead of time and rechecked with concrete types. No runtime dispatch. See [native generics](native-generics.md).
 
+- [Move-only records with owned fields](native-owned-records.md), explicit transfers and recursive cleanup.
 - Named enums with optional single copyable payload and lexical pattern binding and exhaustive `match` with same-type equality, lexical branch ownership and imported enums. Recoverable `copy_file_new` returns a typed `FileStatus`, and `exit_status` returns a checked native exit code. See [native enums and Windows CLI](native-enums.md).
 
 - Scalars: `i64`, `i16`, `i32`, `u8`, `u16`, `u32`, `bool`. Explicit parameter, return and local type
@@ -53,7 +54,7 @@ compiler. Rivet never downloads or silently installs one.
   automatic scope cleanup on normal exits, return, break and continue.
   Whole-buffer shared/exclusive loans and explicit `move(owner)` transfers
   are supported, including owned parameters and returns. Implicit copies,
-  reassignment, buffer fields and reference escape are rejected. See
+  reassignment and reference escape are rejected. Owned buffer fields are supported by move-only records. See
   [heap buffer rules](native-heap.md).
 - Statically typed functions (records first, then functions, then statements).
   Each function returns a value on all syntactic paths or diverges; concrete

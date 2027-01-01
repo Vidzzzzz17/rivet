@@ -71,8 +71,7 @@ drop the entire tree. Copyable vectors keep their original fast paths.
 Indexed reads/writes, slices and bulk copies/fills of owned elements
 are intentionally rejected until projection-aware borrowing is implemented.
 To edit a child, pop it, mutate it locally, then move it back.
-No owned record fields or enum payloads, escaping borrows, raw
-pointers, shared ownership, or recursive nominal layouts yet. The runtime enforces a 16 MiB allocation limit per vector; logical
+Alpha 22 permits [owned record fields](native-owned-records.md), including vectors as fields. Vectors of owned records, owned enum payloads, escaping borrows, raw pointers, shared ownership, or recursive nominal layouts are not supported yet. The runtime enforces a 16 MiB allocation limit per vector; logical
 length and capacity count elements, not bytes. Growth doubles capacity up to
 the limit, avoiding a reallocation on every append. `clear` retains the
 allocation. Allocation failure and out-of-bounds accesses trap.

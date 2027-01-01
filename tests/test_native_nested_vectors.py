@@ -42,7 +42,6 @@ class NestedChecks(unittest.TestCase):
             "fn bad(v:&mut Vec[bytes]):i64\nrequires clear(&mut v)==0\nreturn 0\nend\n",
             "fn bad(v:&Slice[bytes]):i64=len(v)\n",
             "let v:Vec[&bytes]=vec()\n",
-            "struct Bad\nfield items:Vec[bytes]\nend\n",
             "enum Bad\nSome(Vec[bytes])\nend\n",
         ]:
             with self.subTest(code=code), self.assertRaises(RivetError):
