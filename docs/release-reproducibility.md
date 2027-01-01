@@ -38,3 +38,15 @@ compiler versions or independent builders. macOS native reproducibility,
 publisher signing and authenticated release provenance remain separate
 gates. Run the installed-package acceptance check as well:
 `python -m scripts.accept_preview dist`.
+
+The acceptance command also exercises the actual native artifacts, not only
+their version or usage output. It copies 2,097,408 binary bytes with each
+of the three file utilities, checks exclusive destination creation and
+missing-input failure, then compiles an independent C host against the
+shipped ABI header. The host tests the shipped shared library and another
+built by the freshly installed compiler, including contract and overflow
+traps, unchanged outputs after failures, and subsequent successful calls.
+Two TCP clients exchange exact data with an ephemeral IPv4 loopback
+listener, and the two shipped C import examples run to completion.
+No external endpoint is contacted. This is an artifact acceptance check
+for the existing ABI, not a claim of production networking or complete FFI.
