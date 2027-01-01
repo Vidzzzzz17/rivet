@@ -198,3 +198,7 @@ binary/empty buffers, exact and exceeded limits, malformed addresses,
 bind collisions, timeout/rebind and recoverable responses; Linux tests
 also run generated C with UBSan and tracked heap balance. IPv6-disabled
 test hosts explicitly skip loopback execution; a skip is not a pass.
+
+## Persistent streams (Alpha 36)
+
+The [FileHandle resource API](native-file-handles.md) adds checked, recoverable successive reads and writes without reopening a file. Existing one-shot I/O and TCP contracts remain unchanged.

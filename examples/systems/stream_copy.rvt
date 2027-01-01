@@ -1,0 +1,49 @@
+# Copy through persistent unique file resources; never overwrite a destination.
+if arg_count()!=2
+    say "Usage: stream_copy INPUT OUTPUT"
+    exit_status(2)
+end
+
+let source_path=arg_bytes(0)
+let target_path=arg_bytes(1)
+let input=file_handle()
+let output=file_handle()
+if file_open_read(&source_path,&mut input)!=HandleStatus.Ok
+    say "Cannot open input."
+    exit_status(1)
+end
+if file_open_write_new(&target_path,&mut output)!=HandleStatus.Ok
+    say "Cannot create new output."
+    exit_status(1)
+end
+
+let chunk=buffer(0)
+let total=0
+while true
+    let status=file_read(&mut input,&mut chunk,65536)
+    if status==HandleStatus.Eof
+        break
+    end
+    if status!=HandleStatus.Ok
+        say "Read failed."
+        exit_status(1)
+    end
+    if file_write(&mut output,&chunk)!=HandleStatus.Ok
+        say "Write failed."
+        exit_status(1)
+    end
+    total+=len(chunk)
+end
+if file_flush(&mut output)!=HandleStatus.Ok
+    say "Flush failed."
+    exit_status(1)
+end
+if file_close(&mut output)!=HandleStatus.Ok
+    say "Close failed."
+    exit_status(1)
+end
+if file_close(&mut input)!=HandleStatus.Ok
+    say "Close failed."
+    exit_status(1)
+end
+say total
