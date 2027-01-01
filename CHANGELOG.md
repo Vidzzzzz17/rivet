@@ -4,6 +4,8 @@ Rivet is an experimental development preview. This is a condensed record of veri
 
 ## 1.2.0a35 (development preview)
 
+- Real managed bytecode debugger for source and RVTC, with source and opcode stepping, line breakpoints, bounded read-only locals and explicit abort. Native debugger remains future work.
+- Seeded 424-case native differential/property corpus independently checks exact successful outputs, expected traps, and compile-time safety rejections across O0 and O3.
 - Native input-derived shared and mutable reference returns with explicit source relationship and inferred lexical alias bindings. Checked projections, nested/generic/imported returns, precise retained loan identity; local/unrelated escapes, unsafe mutable escalation and stored reference values rejected.
 
 ## 1.2.0a34

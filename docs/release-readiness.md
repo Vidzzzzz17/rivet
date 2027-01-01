@@ -11,8 +11,8 @@ from release gates that are not yet satisfied.
 | Ownership | Explicit moves, borrowed slices, nested vectors, owned records, owned enum variants, typed cleanup on scope exits, checked statically disjoint projected loans, explicit single-source borrowed slice and lexical reference returns | Dynamic slice-range splitting, partial moves, general lifetime relationships and arbitrary escaping references, richer move joins and proof of alias safety |
 | System ABI | Scalar C ABI exports, actual dynamic libraries and trusted standalone scalar C imports | Pointer/structured ABI layouts, dynamic loading, package-integrated foreign objects, resource/handle lifetime guarantees |
 | OS | Bounded recoverable file I/O and real numeric IPv4/IPv6 clients and scoped listening servers, isolated thread pairs | Persistent socket handles, DNS, scoped IPv6, TLS, async, atomics, cancellation and process APIs |
-| Compiler | Real native code through C11 and host optimizer, bounded bulk operations and benchmark harness | Optimizing language IR, expanded differential and fuzz testing, equivalent workload coverage with regression limits |
-| Tools | CLI, formatter, source lock + offline project build, basic stdio LSP and local VS Code preview diagnostics and symbols | Project-aware completion, debugger, broader IDE integrations, registry/resolution and supply-chain workflow |
+| Compiler | Real native code through C11 and host optimizer, bounded bulk operations and benchmark harness | Optimizing language IR, broader coverage-guided fuzz testing, equivalent workload coverage with regression limits |
+| Tools | CLI, formatter, locked project build, managed bytecode debugger and local VS Code preview | Project-aware completion, native debugger, broader IDE integrations, registry/resolution and supply-chain workflow |
 | Verification | Runtime guards, advisory checker and independent affine integer proof certificates | Independently verified source lowering and ownership/loop reasoning; no unchecked removal of guards |
 | Distribution | Unsigned versioned previews, cross-platform CI artifacts and reproducible wheel checks | Signed releases, verified installation on clean physical systems, reproducible native binaries and rollback |
 
@@ -24,8 +24,7 @@ scientific notation, typed containers and scalar C ABI exports to host code
 remain unimplemented. Alpha 23 added owned nominal vectors and owned enum payloads. The CLI lists native build, scalar library
 build, ABI header, type check, formatter, VM and interpreter support. The
 project CLI supports init, check, status, lock, verify and build, not a package
-registry. The language server advertises synchronization and document symbols,
-not full IDE/debugger support. The local VS Code preview includes a packaged extension with syntax highlighting, diagnostics and document symbols; actual desktop-host acceptance and full IDE/debugger support remain open.
+registry. The language server advertises synchronization and document symbols. The managed VM has a local terminal debugger; native machine-code debugging is still unfinished. The 424-case seeded native corpus checks successful output, runtime traps and static safety rejections against an independent reference. The local VS Code preview includes a packaged extension with syntax highlighting, diagnostics and document symbols; actual desktop-host acceptance and full IDE/debugger support remain open.
 
 ## Performance checks
 
