@@ -42,8 +42,7 @@ Before running Rivet or dereferencing span data, the entry wrapper checks:
   before running the function (after all pointer/range checks).
 
 The ordinary compiler enforces lexical borrow rules inside the function.
-Pure helpers may reborrow, create checked subviews and split mutable
-slices. Non-finite f64 computations trap; mutable f64 results are also
+Pure helpers may reborrow, create checked subviews, split mutable slices and create checked disjoint range pairs. Non-finite f64 computations trap; mutable f64 results are also
 checked before returning success. All library functions remain free of
 owned heap allocation, foreign calls, I/O, detached or parallel worker
 effects, general references and escaping borrowed results.

@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a47 (development preview)
+## 1.2.0a48 (development preview)
+
+- Checked independently positioned two-range mutable borrows: `let first,second=borrow_ranges(&mut root,a,b,c,d)`. Each endpoint evaluates exactly once; both half-open ranges are checked against initialized length and nonempty overlap traps before either sibling is created. Reversed/gapped/empty intervals, nested disjoint reborrows, scope cleanup, generic projected storage, native shared-library trap and independent set-based exhaustive oracle tests.
+
+## 1.2.0a47
 
 - Checked native shared-library exports accept shared/exclusive numerical slices as host pointer/element count. Validate count, alignment, NULL, address overflow, exclusive-range and scalar-result overlap, and finite f64 input before reading or writing. Library retains scalar status/out ABI and thread-local trap containment; mutable span writes before a trap are not rolled back. Allocation/OS effects, arbitrary references and escaping/owned results remain excluded. Real dynamic host, concurrent calls, generated C header/UBSan and packaged shared library.
 

@@ -1772,7 +1772,7 @@ _SOCKET_INTRINSICS = {"socket_handle", "socket_connect", "socket_send", "socket_
 _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
                       "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "take_field", "replace_owned"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "Vec", "Slice"}
 
 
@@ -2781,7 +2781,7 @@ class _Emitter:
         if allow_atomic:
             pure.update(("atomic_read","atomic_exchange","atomic_add","atomic_compare_exchange"))
         if allow_spans:
-            pure.update(("view","split_at"))
+            pure.update(("view","split_at","borrow_ranges"))
         def visit(value):
             if isinstance(value, (list, tuple)):
                 for item in value:
@@ -2847,8 +2847,8 @@ class _Emitter:
     def intrinsic(self, e, name):
         if name == "view":
             self.err(e, "view() must be bound to a lexical let or passed to a Slice parameter; views cannot escape")
-        if name == "split_at":
-            self.err(e, "split_at() requires a two-name lexical let binding")
+        if name in ("split_at","borrow_ranges"):
+            self.err(e, f"{name}() requires a two-name lexical let binding")
         if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","replace_owned","file_handle","socket_handle","listener_handle","parallel_map"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
         if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
@@ -3562,21 +3562,22 @@ class _Emitter:
         return typ, f"({self.ctype(typ)}){{{count} ? {pointer} : NULL, {count}}}"
 
     def bind_split(self, statement):
-        """One checked split creates two sibling, nonoverlapping lexical views.
+        """Create two checked nonoverlapping sibling lexical views.
 
         A single exclusive loan of the backing place is held for the entire
         block. The two new descriptors are independent local loan roots,
         never stored or returned. Nested splits borrow one sibling while the
-        other remains usable. The midpoint is evaluated and checked once.
+        other remains usable. Midpoint or range endpoints are evaluated once.
         """
         call = statement.value
         if (not isinstance(call, a.CallExpr) or not isinstance(call.callee, a.IdentExpr)
-                or call.callee.name != "split_at" or len(call.args) != 2
+                or call.callee.name not in ("split_at","borrow_ranges")
+                or len(call.args) != (2 if call.callee.name=="split_at" else 5)
                 or not isinstance(call.args[0], a.BorrowExpr) or not call.args[0].mutable):
-            self.err(statement, "Two-name let requires split_at(&mut root, midpoint)")
+            self.err(statement, "Two-name let requires split_at(&mut root, midpoint) or borrow_ranges(&mut root, a, b, c, d)")
         if statement.left == statement.right:
             self.err(statement, "Split bindings require distinct names")
-        arg, midpoint = call.args
+        arg = call.args[0]
         root_type = self.borrow_target_type(arg)
         if isinstance(root_type, (_VectorType, _SliceType)):
             element = root_type.element
@@ -3585,7 +3586,7 @@ class _Emitter:
         elif isinstance(root_type, tuple):
             element = root_type[0]
         else:
-            self.err(statement, "split_at requires a mutable array, bytes, Vec[T] or slice")
+            self.err(statement, "Split views require a mutable array, bytes, Vec[T] or slice")
         if _owned(element):
             self.err(statement, "Split views require copyable elements")
         if isinstance(root_type, _SliceType) and not root_type.mutable:
@@ -3595,17 +3596,33 @@ class _Emitter:
         length = self.fresh()
         self.emit(f"int64_t {length} = " +
                   (str(root_type[1]) if isinstance(root_type, tuple) else f"{root}.len") + ";")
-        mid = self.need(midpoint, self.expr(midpoint), "int")
-        checked = self.fresh()
-        self.emit(f"int64_t {checked} = rv_range(0, {mid}, {length}, {call.span.line});")
-        rest = self.fresh()
-        self.emit(f"int64_t {rest} = {length} - {checked};")
         typ = _SliceType(element, True)
         data = f"(({self.ctype(element)} *){root}.data)"
-        self.define(statement, statement.left, typ,
-                    f"(rv_mut_slice){{{checked} ? {data} : NULL, {checked}}}")
-        self.define(statement, statement.right, typ,
-                    f"(rv_mut_slice){{{rest} ? {data} + {checked} : NULL, {rest}}}")
+        if call.callee.name=="split_at":
+            midpoint=call.args[1]
+            mid = self.need(midpoint, self.expr(midpoint), "int")
+            checked = self.fresh()
+            self.emit(f"int64_t {checked} = rv_range(0, {mid}, {length}, {call.span.line});")
+            rest = self.fresh()
+            self.emit(f"int64_t {rest} = {length} - {checked};")
+            self.define(statement, statement.left, typ,
+                        f"(rv_mut_slice){{{checked} ? {data} : NULL, {checked}}}")
+            self.define(statement, statement.right, typ,
+                        f"(rv_mut_slice){{{rest} ? {data} + {checked} : NULL, {rest}}}")
+        else:
+            # Each endpoint is evaluated exactly once, left to right, while
+            # the original exclusive root loan is active. Check both ranges
+            # before materializing either sibling pointer. Empty intervals
+            # contain no elements and use NULL regardless of their position.
+            a0,b0,a1,b1=[self.need(bound,self.expr(bound),"int") for bound in call.args[1:]]
+            count0,count1=self.fresh(),self.fresh()
+            self.emit(f"int64_t {count0}=rv_range({a0}, {b0}, {length}, {call.span.line});")
+            self.emit(f"int64_t {count1}=rv_range({a1}, {b1}, {length}, {call.span.line});")
+            self.emit(f'if ({count0} && {count1} && {a0} < {b1} && {a1} < {b0}) rv_fail("overlapping mutable slice ranges", {call.span.line});')
+            self.define(statement,statement.left,typ,
+                        f"(rv_mut_slice){{{count0} ? {data} + {a0} : NULL, {count0}}}")
+            self.define(statement,statement.right,typ,
+                        f"(rv_mut_slice){{{count1} ? {data} + {a1} : NULL, {count1}}}")
         # Deliberately no return-origin propagation: neither half nor its
         # descendants may escape this lexical split, even for input storage.
 

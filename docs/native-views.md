@@ -382,3 +382,7 @@ module-linked generic functions, projected bytes, branch/loop exit
 cleanup and compile-time rejection of conflicts and escapes. A deterministic
 independent oracle checks all 325 partitions for lengths 0 through 24 at O3
 and in the Linux UBSan/tracked heap configuration.
+
+## Alpha 48: independently positioned mutable range pairs
+
+[Checked range borrows](native-range-borrows.md) extend split_at to two independently chosen half-open intervals, checking both bounds and disjointness before creating the sibling views.
