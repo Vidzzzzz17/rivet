@@ -45,6 +45,13 @@ def main():
     foreign=subprocess.run([str(foreign_exe)],capture_output=True,check=True,timeout=20)
     if foreign.stdout.splitlines()!=[b"42",b"5",b"true",b"7"]:
         raise RuntimeError("Packaged foreign scalar demo output mismatch")
+    byte_adapter=root/"examples"/"systems"/"foreign_bytes.c"
+    byte_source=root/"examples"/"systems"/"foreign_bytes.rvt"
+    byte_exe=build_native(byte_source.read_text(encoding="utf-8"),output/("rivet-foreign-bytes"+extension),
+                          filename=str(byte_source),link_c=[byte_adapter])
+    byte_demo=subprocess.run([str(byte_exe)],capture_output=True,check=True,timeout=20)
+    if byte_demo.stdout.splitlines()!=[b"2",b"42",b"0",b"21",b"21",b"0"]:
+        raise RuntimeError("Packaged foreign bytes demo output mismatch")
     trait_project=root/"examples"/"systems"/"trait_project"/"main.rvt"
     trait_demo=build_native(trait_project.read_text(encoding="utf-8"),
         output/("rivet-module-traits"+extension),filename=str(trait_project),module_root=trait_project.parent)

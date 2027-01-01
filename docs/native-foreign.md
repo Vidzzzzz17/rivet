@@ -1,4 +1,4 @@
-# Trusted native scalar C imports (Alpha 30)
+# Trusted native C imports (Alpha 30 / 39)
 
 Rivet's native compiler can call explicitly selected C adapter functions using
 the platform C ABI. This is the complementary direction to
@@ -42,14 +42,14 @@ The checked repository example prints 42, 5, true and 7 on separate lines.
   symbol of the form `rivet_ffi_` followed by an ASCII identifier starting
   with an ASCII letter. This deliberately avoids unqualified standard C
   symbols and generated runtime collisions. Other C libraries can be wrapped
-  by a user-supplied adapter. Up to 64 symbols and 16 scalar arguments per
+  by a user-supplied adapter. Up to 64 symbols and 16 Rivet arguments per
   function; duplicate C symbols are rejected.
 - Types by value: `i64/int64_t`, `i16/int16_t`, `i32/int32_t`,
   `u8/uint8_t`, `u16/uint16_t`, `u32/uint32_t`, `f64/double` and
   `bool/uint8_t`. Boolean arguments are 0 or 1. Boolean results other than
   0/1 and non-finite f64 results trap with a Rivet source line before use.
   Other integer boundary values use the declared fixed-width ABI; no
-  implicit conversions or raw pointers cross this boundary.
+  implicit conversions. Alpha 39 adds tightly scoped byte-span arguments below; no raw pointer values exist in Rivet.
 - Normal native functions, modules and concrete generic specializations
   may call imports. Contracts, structured parallel workers, scoped TCP
   handlers and checked scalar C export libraries reject foreign effects,
@@ -76,6 +76,10 @@ and preserve Rivet's expected floating-point environment. Checked return
 values cannot make arbitrary C code safe. The executable inherits OS
 permissions, not a sandbox. No formal proof about foreign implementation
 behavior is claimed.
+
+## Borrowed byte spans (Alpha 39)
+
+[Byte-span imports](native-foreign-bytes.md) accept explicit read-only or exclusive byte-buffer and u8-slice borrows without copying. The adapter receives a pointer and exact length; it must honor the trusted memory contract.
 
 The native tests compile actual C source and object adapters, call them at
 all optimization levels, check multiple inputs, module calls and scalar
