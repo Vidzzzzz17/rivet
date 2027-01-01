@@ -81,6 +81,12 @@ jobs:
         run: python -m scripts.package_preview --output dist
       - name: Accept packaged compiler in clean offline environment
         run: python -m scripts.accept_preview dist
+      - name: Install pinned offline package build tooling
+        if: matrix.os == 'ubuntu-latest'
+        run: python -m pip install --no-deps setuptools==84.2.1 wheel==0.48.0
+      - name: Verify repeatable full preview build on Linux
+        if: matrix.os == 'ubuntu-latest'
+        run: python -m scripts.check_reproducible_preview
       - uses: actions/upload-artifact@v4
         with:
           name: rivet-native-preview-${{ matrix.os }}-py${{ matrix.python }}
