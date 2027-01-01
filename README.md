@@ -184,6 +184,19 @@ borrowed arguments remain loaned throughout the call but are released on
 return unless they are its declared source. The example prints 42 without
 copying elements. See [explicit lifetime rules](docs/native-views.md#alpha-29-explicit-returned-slice-origin).
 
+### Native generic type families (Alpha 31)
+
+```rivet
+fn double[T: Number](x: T): T = x + x
+say double[i64](21) # 42
+say double[f64](2.5) # 5
+```
+
+Explicit compile-time bounds work on generic functions, records and enums.
+`Signed`, `Unsigned`, `Integer`, `Number` and `Scalar` reject incompatible
+type arguments before specialization without runtime dispatch. See the
+[native generics guide](docs/native-generics.md).
+
 ### Native C adapters (Alpha 30)
 
 ```rivet

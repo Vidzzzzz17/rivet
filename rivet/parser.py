@@ -266,7 +266,7 @@ class Parser:
     def _parse_native_enum(self):
         kw = self._advance()
         name = self._expect(TokenType.IDENT, "Expected enum name")
-        type_params = self._parse_native_type_params()
+        type_params, type_bounds = self._parse_native_type_params()
         self._consume_stmt_end()
         variants = []
         payloads = []
@@ -280,7 +280,7 @@ class Parser:
             self._consume_stmt_end()
         self._expect(TokenType.END, "Expected end after enum")
         self._consume_stmt_end()
-        return EnumStmt(name.lexeme, variants, kw.span, payloads, type_params)
+        return EnumStmt(name.lexeme, variants, kw.span, payloads, type_params, type_bounds)
 
     def _parse_native_match(self):
         kw = self._advance()
@@ -300,17 +300,22 @@ class Parser:
         self._consume_stmt_end()
         return MatchStmt(value, arms, kw.span)
 
-    def _parse_native_type_params(self) -> List[str]:
+    def _parse_native_type_params(self) -> Tuple[List[str], List[Tuple[str, str]]]:
         params = []
+        bounds = []
         if self.native_types and self._match(TokenType.LBRACKET):
             while True:
-                params.append(self._expect(TokenType.IDENT, "Expected generic type parameter").lexeme)
+                name = self._expect(TokenType.IDENT, "Expected generic type parameter").lexeme
+                params.append(name)
+                if self._match(TokenType.COLON):
+                    bound = self._expect(TokenType.IDENT, "Expected native type bound")
+                    bounds.append((name, bound.lexeme))
                 if len(params)>4:
                     raise ParseError("Native generics require at most four type parameters", span=self._prev().span, source=self.source)
                 if not self._match(TokenType.COMMA):
                     break
             self._expect(TokenType.RBRACKET, "Expected ']' after generic parameters")
-        return params
+        return params, bounds
 
     def _parse_native_type(self, depth=0) -> str:
         """Read an explicit native-only value or call-scoped reference type."""
@@ -550,7 +555,7 @@ class Parser:
     def _parse_struct(self) -> StructStmt:
         kw = self._advance()  # 'struct'
         name_tok = self._expect(TokenType.IDENT, "Expected struct name after `struct`")
-        type_params = self._parse_native_type_params()
+        type_params, type_bounds = self._parse_native_type_params()
         self._skip_separators()
 
         invariants: List[ContractClause] = []
@@ -603,6 +608,7 @@ class Parser:
             span=kw.span,
             native_fields=native_fields,
             type_params=type_params,
+            type_bounds=type_bounds,
         )
 
     def _parse_native_extern(self) -> FnStmt:
@@ -640,7 +646,7 @@ class Parser:
     def _parse_fn_stmt(self) -> FnStmt:
         kw = self._advance()  # 'fn'
         name_tok = self._expect(TokenType.IDENT, "Expected function name after `fn`")
-        type_params = self._parse_native_type_params()
+        type_params, type_bounds = self._parse_native_type_params()
         params, contracts, body, return_type, return_from = self._parse_fn_tail(kw.span, allow_expression_body=True)
         self._consume_stmt_end()
         return FnStmt(
@@ -651,6 +657,7 @@ class Parser:
             span=kw.span,
             return_type=return_type,
             type_params=type_params,
+            type_bounds=type_bounds,
             return_from=return_from,
         )
 

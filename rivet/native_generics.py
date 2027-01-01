@@ -12,6 +12,19 @@ from .errors import RivetError
 from .native_type_syntax import split_application
 
 
+_SIGNED = frozenset({"i16", "i32", "i64"})
+_UNSIGNED = frozenset({"u8", "u16", "u32"})
+_INTEGER = _SIGNED | _UNSIGNED
+_NUMBER = _INTEGER | {"f64"}
+TYPE_BOUNDS = {
+    "Signed": _SIGNED,
+    "Unsigned": _UNSIGNED,
+    "Integer": _INTEGER,
+    "Number": _NUMBER,
+    "Scalar": _NUMBER | {"bool"},
+}
+
+
 class NativeGenericError(RivetError):
     kind = "NativeGenericError"
 
@@ -46,6 +59,18 @@ class _Specializer:
                                  source=self.sources.get(node.span.filename),
                                  hint="See docs/native-generics.md.")
 
+    def validate_bounds(self, template):
+        for param, bound in template.type_bounds:
+            if param not in template.type_params or bound not in TYPE_BOUNDS:
+                self.fail(template, f"Unknown native generic bound {bound!r}; expected Signed, Unsigned, Integer, Number or Scalar")
+
+    def check_bounds(self, node, template, args):
+        substitutions = dict(zip(template.type_params, args))
+        for param, bound in template.type_bounds:
+            actual = substitutions[param]
+            if actual not in TYPE_BOUNDS[bound]:
+                self.fail(node, f"Type {actual!r} does not satisfy bound {param}: {bound} in {template.name}")
+
     def validate_type(self, node, typ, params, *, allow_ref=False):
         if typ.startswith("&"):
             if not allow_ref:
@@ -76,6 +101,10 @@ class _Specializer:
                 self.fail(node, f"Unknown or recursive generic data type {name!r}")
             if len(args)!=len(template.type_params):
                 self.fail(node,f"{name} expects {len(template.type_params)} type arguments")
+            for param, bound in template.type_bounds:
+                actual = args[template.type_params.index(param)]
+                if actual not in params and actual not in TYPE_BOUNDS[bound]:
+                    self.fail(node, f"Type {actual!r} does not satisfy bound {param}: {bound} in {template.name}")
             for arg in args:
                 self.validate_type(node,arg,params)
                 if arg.startswith(("[","&")):
@@ -131,6 +160,7 @@ class _Specializer:
             self.fail(node,f"Unknown or forward generic data type {name!r}")
         if len(args)!=len(template.type_params):
             self.fail(node,f"{name} expects {len(template.type_params)} type arguments")
+        self.check_bounds(node, template, args)
         if any(arg not in self.types for arg in args):
             self.fail(node,"Generic data type arguments require named types")
         key=(name,tuple(args))
@@ -149,10 +179,10 @@ class _Specializer:
         try:
             if isinstance(template,a.StructStmt):
                 fields=[replace(field,type_annotation=self.annotation(field,field.type_annotation,substitutions)) for field in template.native_fields]
-                clone=replace(template,name=symbol,type_params=[],native_fields=fields)
+                clone=replace(template,name=symbol,type_params=[],type_bounds=[],native_fields=fields)
             else:
                 payloads=[self.annotation(template,payload,substitutions) for payload in template.payload_annotations]
-                clone=replace(template,name=symbol,type_params=[],payload_annotations=payloads)
+                clone=replace(template,name=symbol,type_params=[],type_bounds=[],payload_annotations=payloads)
             self.data_instances[key]=symbol
             self.types.add(symbol)
             self.type_output.append(clone)
@@ -162,6 +192,7 @@ class _Specializer:
 
     def validate_data_template(self,node):
         params=node.type_params
+        self.validate_bounds(node)
         if not 1<=len(params)<=4 or len(set(params))!=len(params):
             self.fail(node,"Native generic data types require 1..4 distinct type parameters")
         if any(p in self.reserved or p in self.user_names for p in params):
@@ -187,6 +218,7 @@ class _Specializer:
         template, visibility, functions = self.templates[name]
         if len(args) != len(template.type_params):
             self.fail(node, f"{name} expects {len(template.type_params)} type arguments")
+        self.check_bounds(node, template, args)
         key = (name, tuple(args))
         if key in self.instantiating:
             self.fail(node, "Recursive generic specialization is not supported")
@@ -199,7 +231,7 @@ class _Specializer:
         self.instances[key] = symbol
         substitutions = dict(zip(template.type_params, args))
         try:
-            clone = replace(template, name=symbol, type_params=[])
+            clone = replace(template, name=symbol, type_params=[], type_bounds=[])
             clone = self.rewrite(clone, substitutions, visibility, functions)
             self.output.append(clone)
         finally:
@@ -270,6 +302,7 @@ class _Specializer:
 
     def validate_template(self, node):
         params = node.type_params
+        self.validate_bounds(node)
         if not 1 <= len(params) <= 4 or len(set(params)) != len(params):
             self.fail(node, "Native generic functions require 1..4 distinct type parameters")
         if any(p in self.reserved or p in self.user_names for p in params):

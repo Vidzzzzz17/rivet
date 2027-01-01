@@ -252,6 +252,7 @@ class FnStmt(Stmt):
     type_params: List[str] = field(default_factory=list)
     return_from: Optional[str] = None  # explicit native borrowed-result origin
     foreign_symbol: Optional[str] = None  # native-only trusted C adapter declaration
+    type_bounds: List[Tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -261,6 +262,7 @@ class EnumStmt(Stmt):
     span: SourceSpan
     payload_annotations: List[Optional[str]] = field(default_factory=list)
     type_params: List[str] = field(default_factory=list)
+    type_bounds: List[Tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -285,6 +287,7 @@ class StructStmt(Stmt):
     span: SourceSpan
     native_fields: List[NativeField] = field(default_factory=list)
     type_params: List[str] = field(default_factory=list)
+    type_bounds: List[Tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass

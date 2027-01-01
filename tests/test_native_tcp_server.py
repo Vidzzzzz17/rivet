@@ -1,4 +1,5 @@
 """Native listening sockets, programmable responses, limits and cleanup."""
+import errno
 import os
 from pathlib import Path
 import shutil
@@ -40,7 +41,7 @@ def connect_to(port, proc, timeout=4):
             time.sleep(0.015)
     raise AssertionError("native server failed to listen")
 
-def exchange(port, proc, data, *, fragments=False):
+def exchange(port, proc, data, *, fragments=False, oversized=False):
     with connect_to(port,proc) as sock:
         sock.settimeout(5)
         if fragments:
@@ -48,7 +49,15 @@ def exchange(port, proc, data, *, fragments=False):
                 sock.sendall(data[offset:offset+19])
         else:
             sock.sendall(data)
-        sock.shutdown(socket.SHUT_WR)
+        try:
+            sock.shutdown(socket.SHUT_WR)
+        except OSError as exc:
+            # A server rejecting an oversized request can close before the
+            # client half-closes. Do not tolerate this on successful exchanges.
+            if not oversized or (exc.errno != errno.ENOTCONN and
+                                  getattr(exc, "winerror", None) != 10057):
+                raise
+            return b""
         reply=bytearray()
         while True:
             block=sock.recv(8192)
@@ -167,7 +176,7 @@ say_utf8(&reply)
                 exe=self.compile(handler+HOST+f"say tcp_serve(&host,{port},reverse_bytes,1,{rq},{rp},5000)==ServerStatus.{status}\n",Path(tmp))
                 def interact(proc):
                     try:
-                        return exchange(port,proc,data)
+                        return exchange(port,proc,data,oversized=status=="TooLarge")
                     except (ConnectionResetError,BrokenPipeError):
                         self.assertNotEqual(status,"Ok")
                         return b""

@@ -1,8 +1,7 @@
-# Native generic functions (alpha 8)
+# Native generics and compile-time type families
 
 Rivet's native compiler supports compile-time specialization of generic
-functions. An explicit list of 1–4 named type parameters follows the function
-name. Every parameter and the return value require an annotation.
+functions, records and enums. An explicit list of 1–4 named type parameters follows the declaration name. Every parameter and the return value require an annotation.
 
 ```rivet
 fn identity[T](value:T):T
@@ -36,13 +35,55 @@ say select[i64,bool](true,true,7,9)
 say sum_pair[i64]([5,6])
 ```
 
-The explicit type arguments can name i64, i16, i32, u8, u16, u32, bool, bytes, str, a declared enum,
+The explicit type arguments can name i64, i16, i32, u8, u16, u32, f64, bool, bytes, str, a declared enum,
 or a declared record, including one imported from a native module. A fixed
 array annotation such as `[T;2]` is valid when T specializes to a supported
 scalar. Generic calls can pass type parameters to earlier generic functions.
 The same function may work for multiple types, but an unsupported operation
 is rejected when the concrete instance is checked. For example, arithmetic
 on bool or copying an owned bytes value is rejected.
+
+## Type-family bounds (Alpha 31)
+
+A declaration can require a concrete type family, for example:
+
+```rivet
+fn double[T: Number](x: T): T = x + x
+
+struct Reading[T: Number]
+    field value: T
+end
+
+enum Maybe[T: Scalar]
+    Some(T)
+    Absent
+end
+
+say double[i64](21)
+say double[f64](2.5)
+# double[bool](true) is a compile-time error.
+```
+
+| Bound | Permitted types |
+| --- | --- |
+| `Signed` | `i16`, `i32`, `i64` |
+| `Unsigned` | `u8`, `u16`, `u32` |
+| `Integer` | All six integer types |
+| `Number` | All integer types plus `f64` |
+| `Scalar` | Numbers plus `bool` |
+
+Bounds are contextual names, not runtime types, and can be mixed with
+unbounded parameters: `fn choose[A: Integer, B](a:A,b:B):B = b`.
+All actual type arguments are checked before specialization, including
+indirect calls, nested generic types and imported declarations. Unknown
+bounds fail even if a template is unused. Bound checks add no generated
+runtime dispatch or type tags. They do not waive ordinary ownership,
+borrow, arithmetic or contract checks: a concrete scalar specialization may
+still be invalid (for example, arithmetic on `bool`).
+
+The built-in families are not user-defined traits/interfaces; no implicit
+conversion or type inference is introduced. Generic bodies are still checked
+at concrete instantiation rather than proven sound for every possible member.
 
 ## Ownership and borrowing
 
@@ -80,8 +121,7 @@ AST expansion budget. Names must not shadow existing declared types or
 symbols. The ordinary native compiler performs all concrete type checks and
 emits ordinary checked C11.
 
-This release supports generic functions only, not generic structs/enums,
-trait bounds, inferred type arguments, lifetime parameters, type-level
+User-defined traits/interfaces, inferred type arguments, lifetime parameters, type-level
 arithmetic, or arbitrary type expressions as type arguments. Signature
 annotations are validated at declaration; unused template bodies are not
 fully type checked until instantiated. The legacy VM/interpreter syntax

@@ -1,0 +1,26 @@
+# Compile-time scalar family bounds. No dynamic dispatch or runtime type tags.
+struct Reading[T: Number]
+    field value: T
+end
+
+enum Maybe[T: Scalar]
+    Some(T)
+    Absent
+end
+
+fn double[T: Number](x: T): T = x + x
+
+fn choose[A: Integer, B: Scalar](a: A, b: B): B = b
+
+say double[i64](21)
+say double[f64](2.5)
+say choose[u8, bool](u8(2), true)
+let sample = Reading[i64](7)
+say sample.value
+let item = Maybe[i64].Some(9)
+match item
+    case Maybe[i64].Some(n)
+        say n
+    case Maybe[i64].Absent
+        say 0
+end
