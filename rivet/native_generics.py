@@ -67,8 +67,8 @@ class _Specializer:
         if applied:
             name,args=applied
             if name == "Vec":
-                if len(args) != 1 or args[0].startswith(("[", "&", "Vec[")) or args[0] == "bytes":
-                    self.fail(node, "Vec requires one copyable named type")
+                if len(args) != 1 or args[0].startswith(("[", "&")):
+                    self.fail(node, "Vec requires one named or owned vector element type")
                 self.validate_type(node,args[0],params)
                 return
             template=self.data_templates.get(name)
