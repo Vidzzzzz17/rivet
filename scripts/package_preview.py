@@ -55,6 +55,13 @@ def main():
     byte_demo=subprocess.run([str(byte_exe)],capture_output=True,check=True,timeout=20)
     if byte_demo.stdout.splitlines()!=[b"2",b"42",b"0",b"21",b"21",b"0"]:
         raise RuntimeError("Packaged foreign bytes demo output mismatch")
+    span_adapter=root/"examples"/"systems"/"foreign_spans.c"
+    span_source=root/"examples"/"systems"/"foreign_spans.rvt"
+    span_exe=build_native(span_source.read_text(encoding="utf-8"),output/("rivet-foreign-spans"+extension),
+                          filename=str(span_source),link_c=[span_adapter])
+    span_demo=subprocess.run([str(span_exe)],capture_output=True,check=True,timeout=20)
+    if span_demo.stdout.splitlines()!=[b"42",b"true",b"3",b"7"]:
+        raise RuntimeError("Packaged foreign numeric spans demo output mismatch")
     with tempfile.TemporaryDirectory(prefix="rivet-package-foreign-") as tmp:
         project=Path(tmp)/"foreign"
         shutil.copytree(root/"examples"/"systems"/"foreign_project",project,ignore=shutil.ignore_patterns("build","rivet.lock"))

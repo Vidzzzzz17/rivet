@@ -47,7 +47,7 @@ For prebuilt packages, follow the [release guide](docs/RELEASE-ALPHA30.md) and v
 | **Types** — checked numerics, records, enums, generics and module-linked static traits | [Types](docs/native-types.md) · [Traits](docs/native-traits.md) |
 | **Ownership** — moves, zero-copy slices and explicit borrowed return origins | [Borrows](docs/native-borrows.md) · [Views](docs/native-views.md) |
 | **Contracts** — runtime pre/postconditions and scoped proof checking | [Proof certificates](docs/proof-certificates.md) |
-| **Systems** — native files, scoped TCP, checked math, bounded parallel mapping, explicit host resolution and trusted C adapters | [I/O](docs/native-io.md) · [C ABI](docs/native-abi.md) · [C imports](docs/native-foreign.md) · [Parallel map](docs/native-parallel-map.md) · [DNS](docs/native-resolver.md) |
+| **Systems** — native files, scoped TCP, checked math, bounded parallel mapping, explicit host resolution and trusted C adapters | [I/O](docs/native-io.md) · [C ABI](docs/native-abi.md) · [C imports](docs/native-foreign.md) · [Numeric spans](docs/native-foreign-spans.md) · [Parallel map](docs/native-parallel-map.md) · [DNS](docs/native-resolver.md) |
 | **Toolchain** — interpreter, VM, native compiler, formatter and locked projects | [Native compiler](docs/native.md) · [Projects](docs/native-projects.md) |
 
 The managed and native subsets are distinct. Proof certificates cover a narrow explicit-IR model, not the entire compiler or binary. Rivet is not a sandbox.

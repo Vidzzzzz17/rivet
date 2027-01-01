@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a45 (development preview)
+## 1.2.0a46 (development preview)
+
+- Trusted C adapters accept shared/exclusive numeric vectors and lexical numeric slices as zero-copy typed pointer/element-count pairs. Supports u8, i16/u16, i32/u32, i64 and f64; initialized lengths, 16 MiB byte limit, empty NULL spans and live loans. Every mutable foreign f64 element is validated for finiteness immediately after the single invocation, before observing the result. Real signed/unsigned limits, disjoint slices, module/generic wrappers, all optimization modes and UBSan tests.
+
+## 1.2.0a45
 
 - Explicit synchronous native hostname resolution using the OS resolver. Validate ASCII DNS host labels and requested IPv4/IPv6 family before lookup, return one compatible numeric address with recoverable status and preserve output on failure. Bounded candidate scan, scoped/mapped IPv6 filtering, real localhost resolution and linked TCP connection, static effect/loan restrictions. Resolution itself has no deadline guarantee.
 

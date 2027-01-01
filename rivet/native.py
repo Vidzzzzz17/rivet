@@ -2277,6 +2277,7 @@ class _Emitter:
             self.err(e, f"{name} expects {len(param_types)} arguments")
         args = []
         loans = []
+        postchecks = []
         try:
             source_index = self.borrowed_source_index(name)
             retained = (0, 0)
@@ -2285,13 +2286,13 @@ class _Emitter:
                 if isinstance(typ, _SliceType):
                     view = self.borrow_view_arg(arg, typ, loans)
                     if name in self.foreign_functions:
-                        args.extend(self.foreign_byte_arguments(view, typ, arg.span.line))
+                        args.extend(self.foreign_span_arguments(view, typ, arg.span.line, postchecks))
                     else:
                         args.append(view)
                 elif isinstance(typ, _RefType):
                     ptr = self.borrow_arg(arg, typ, loans)
                     if name in self.foreign_functions:
-                        args.extend(self.foreign_byte_arguments(f"(*({ptr}))", typ, arg.span.line))
+                        args.extend(self.foreign_span_arguments(f"(*({ptr}))", typ, arg.span.line, postchecks))
                     else:
                         args.append(ptr)
                 elif _owned(typ):
@@ -2319,31 +2320,61 @@ class _Emitter:
                 self.emit(f"{self.ctype(result_type)} {c_result} = {invocation};")
                 return result_type, c_result
             if name in self.foreign_functions:
+                # Materialize the single call before inspecting any mutable
+                # floating-point spans. Loans stay active through validation.
+                raw = self.fresh()
+                abi_type = "uint8_t" if result_type == "bool" else self.ctype(result_type)
+                self.emit(f"{abi_type} {raw} = {invocation};")
+                for pointer, length, line in postchecks:
+                    index = self.fresh()
+                    self.emit(f"for (int64_t {index}=0; {index}<{length}; ++{index}) {{")
+                    self.emit(f'    if (!isfinite({pointer}[{index}])) rv_fail("non-finite foreign f64 span element", {line});')
+                    self.emit("}")
                 if result_type == "bool":
-                    raw = self.fresh()
-                    self.emit(f"uint8_t {raw} = {invocation};")
                     self.emit(f'if ({raw} > 1) rv_fail("invalid foreign boolean result", {e.span.line});')
                     return self.temp("bool", f"{raw} != 0")
                 if result_type == "f64":
-                    return self.temp("f64", f"rv_finite({invocation}, {e.span.line})")
+                    return self.temp("f64", f"rv_finite({raw}, {e.span.line})")
+                return result_type, raw
             return self.temp(result_type, invocation)
         finally:
             for loan in reversed(loans):
                 self.release_loan(loan)
 
-    def foreign_byte_arguments(self, descriptor, typ, line):
-        """Flatten a checked byte borrow to the trusted C pointer/length ABI.
+    def foreign_span_element(self, typ):
+        """Only fixed-width numerical storage has a stable span ABI.
 
-        Evaluate its descriptor once at the call boundary; loan protection
-        remains active while later arguments evaluate and the adapter runs.
-        No allocation descriptor, capacity or raw pointer becomes a Rivet value.
+        Boolean C objects, nominal values, resource handles and nested owners
+        are intentionally excluded; their representations are not simple
+        arbitrary numeric elements.
         """
+        if isinstance(typ, _SliceType):
+            element = typ.element
+        elif isinstance(typ, _RefType) and typ.target == "buffer":
+            element = "byte"
+        elif isinstance(typ, _RefType) and isinstance(typ.target, _VectorType):
+            element = typ.target.element
+        else:
+            return None
+        return element if element in (_NUMBERS | {"f64"}) else None
+
+    def foreign_span_arguments(self, descriptor, typ, line, postchecks):
+        """Flatten a checked initialized numeric borrow to C pointer/length.
+
+        Evaluate descriptor fields before later arguments, retain loans during
+        invocation and enforce the byte-size bound using the element width.
+        No raw pointer or capacity becomes a Rivet value.
+        """
+        element = self.foreign_span_element(typ)
+        ctype = self.ctype(element)
         length = self.fresh()
         pointer = self.fresh()
         qualifier = "" if typ.mutable else "const "
         self.emit(f"int64_t {length} = ({descriptor}).len;")
-        self.emit(f'if ({length} < 0 || {length} > INT64_C(16777216)) rv_fail("invalid foreign byte span", {line});')
-        self.emit(f"{qualifier}uint8_t *{pointer} = {length} ? ({qualifier}uint8_t *)({descriptor}).data : NULL;")
+        self.emit(f'if ({length} < 0 || {length} > (int64_t)(INT64_C(16777216)/sizeof({ctype}))) rv_fail("invalid foreign span length", {line});')
+        self.emit(f"{qualifier}{ctype} *{pointer} = {length} ? ({qualifier}{ctype} *)({descriptor}).data : NULL;")
+        if element == "f64" and typ.mutable:
+            postchecks.append((pointer,length,line))
         return [pointer, length]
 
     def take(self, e):
@@ -3893,10 +3924,13 @@ class _Emitter:
             annotation = p.type_annotation
             if annotation in _ANNOTATIONS and _ANNOTATIONS[annotation] in _SCALARS:
                 params.append(_ANNOTATIONS[annotation])
-            elif annotation in ("&bytes", "&mut bytes", "&Slice[u8]", "&mut Slice[u8]"):
-                params.append(self.parameter_type(p, annotation))
+            elif annotation.startswith("&"):
+                typ = self.parameter_type(p, annotation)
+                if self.foreign_span_element(typ) is None:
+                    self.err(p, "Foreign span requires borrowed bytes, numeric vector or numeric slice")
+                params.append(typ)
             else:
-                self.err(p, "Foreign parameters require native scalars or borrowed bytes/u8 slices")
+                self.err(p, "Foreign parameters require native scalars or borrowed numeric spans")
         result = _ANNOTATIONS[s.return_type]
         # Use the same external bool representation as scalar C exports.
         abi = lambda t: "uint8_t" if t == "bool" else self.ctype(t)
@@ -3907,7 +3941,8 @@ class _Emitter:
         expanded = []
         for typ in params:
             if isinstance(typ, (_RefType, _SliceType)):
-                expanded.extend(["uint8_t *" if typ.mutable else "const uint8_t *", "int64_t"])
+                element = self.ctype(self.foreign_span_element(typ))
+                expanded.extend([f"{'' if typ.mutable else 'const '}{element} *", "int64_t"])
             else:
                 expanded.append(abi(typ))
         self.prototypes.append(f"extern {abi(result)} {symbol}({', '.join(expanded) or 'void'});")
