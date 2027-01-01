@@ -85,3 +85,78 @@ showcaseTabs.forEach((tab,index)=>{
   selectShowcase(showcaseTabs[(index+offsets[event.key]+showcaseTabs.length)%showcaseTabs.length],true);
  });
 });
+
+// References from the Arc Profiles layout are adapted into original language
+// demonstrations; no example runs or sends user code to a server.
+document.querySelectorAll(".arc-feature").forEach(card=>{
+ const controls=[...card.querySelectorAll("[data-profile]")];
+ const panels=[...card.querySelectorAll("[data-profile-panel]")];
+ function choose(button){
+  controls.forEach(b=>b.setAttribute("aria-pressed",String(b===button)));
+  panels.forEach(p=>p.hidden=p.dataset.profilePanel!==button.dataset.profile);
+ }
+ controls.forEach((button,index)=>{
+  button.addEventListener("click",()=>choose(button));
+  button.addEventListener("keydown",event=>{
+   if(!["ArrowLeft","ArrowRight"].includes(event.key))return;
+   event.preventDefault();
+   const next=controls[(index+(event.key==="ArrowRight"?1:-1)+controls.length)%controls.length];
+   choose(next);next.focus();
+  });
+ });
+});
+const themeVisual=document.querySelector(".theme-themes");
+if(themeVisual){
+ const colors=[...themeVisual.querySelectorAll("[data-hue]")],strength=themeVisual.querySelector("input[type=range]"),output=themeVisual.querySelector("output");
+ colors.forEach(button=>button.addEventListener("click",()=>{
+  colors.forEach(b=>b.setAttribute("aria-pressed",String(b===button)));
+  themeVisual.style.setProperty("--theme-hue",button.dataset.hue);
+ }));
+ strength.addEventListener("input",()=>{
+  themeVisual.style.setProperty("--theme-strength",String(Number(strength.value)/100));
+  themeVisual.style.setProperty("--dial-turn",String(Number(strength.value)*2.6-130)+"deg");
+  output.value=strength.value+"%";
+ });
+}
+document.querySelectorAll("[data-side-toggle]").forEach(button=>button.addEventListener("click",()=>{
+ const frame=button.closest(".arc-window");
+ const collapsed=frame.classList.toggle("side-collapsed");
+ button.setAttribute("aria-expanded",String(!collapsed));
+}));
+document.querySelectorAll("[data-pin]").forEach(button=>button.addEventListener("click",()=>{
+ const pin=button.getAttribute("aria-pressed")!=="true";
+ button.setAttribute("aria-pressed",String(pin));
+ button.textContent=pin?"◆":"◇";
+ button.closest(".arc-window").querySelector("[data-pin-row]").hidden=!pin;
+}));
+const peek=document.getElementById("arc-peek-dialog");
+document.querySelectorAll("[data-peek]").forEach(button=>button.addEventListener("click",()=>{if(!peek.open)peek.showModal()}));
+peek?.addEventListener("click",e=>{if(e.target===peek)peek.close()});
+const chapterLinks=[...document.querySelectorAll(".arc-pill-nav a")];
+if(chapterLinks.length){
+ const chapters=chapterLinks.map(a=>document.querySelector(a.getAttribute("href")));
+ let selected=0,manualUntil=0;
+ function mark(index,move=false){
+  selected=index;
+  chapterLinks.forEach((link,i)=>{if(i===index)link.setAttribute("aria-current","location");else link.removeAttribute("aria-current")});
+  if(move){
+   const a=chapterLinks[index],nav=a.parentElement;
+   if(nav.scrollWidth>nav.clientWidth){nav.scrollLeft=Math.max(0,a.offsetLeft-nav.clientWidth/2+a.clientWidth/2)}
+  }
+ }
+ chapterLinks.forEach((link,i)=>link.addEventListener("click",()=>{manualUntil=Date.now()+1000;mark(i,true)}));
+ function fromHash(){const found=chapterLinks.findIndex(a=>a.getAttribute("href")===location.hash);if(found>=0){manualUntil=Date.now()+1000;mark(found,true)}}
+ window.addEventListener("hashchange",fromHash);fromHash();
+ let ticking=false;
+ window.addEventListener("scroll",()=>{
+  if(ticking)return;ticking=true;
+  requestAnimationFrame(()=>{
+   ticking=false;if(Date.now()<manualUntil)return;
+   const positions=chapters.map(x=>x.getBoundingClientRect().top);
+   if(positions[0]>180)return;
+   const row=positions.reduce((best,y,i)=>y<=170&&y>=positions[best]?i:best,0);
+   if(Math.abs(positions[row]-positions[selected])<10)return;
+   mark(positions.findIndex(y=>Math.abs(y-positions[row])<10),true);
+  });
+ },{passive:true});
+}
