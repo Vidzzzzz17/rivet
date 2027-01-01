@@ -607,7 +607,7 @@ class Parser:
         kw = self._advance()  # 'fn'
         name_tok = self._expect(TokenType.IDENT, "Expected function name after `fn`")
         type_params = self._parse_native_type_params()
-        params, contracts, body, return_type = self._parse_fn_tail(kw.span, allow_expression_body=True)
+        params, contracts, body, return_type, return_from = self._parse_fn_tail(kw.span, allow_expression_body=True)
         self._consume_stmt_end()
         return FnStmt(
             name=name_tok.lexeme,
@@ -617,11 +617,12 @@ class Parser:
             span=kw.span,
             return_type=return_type,
             type_params=type_params,
+            return_from=return_from,
         )
 
     def _parse_fn_tail(
         self, start_span: SourceSpan, *, allow_expression_body: bool = False
-    ) -> Tuple[List[Param], List[ContractClause], List[Stmt], Optional[str]]:
+    ) -> Tuple[List[Param], List[ContractClause], List[Stmt], Optional[str], Optional[str]]:
         self._expect(TokenType.LPAREN, "Expected `(` after function name/header")
         params: List[Param] = []
         seen_names: set = set()
@@ -677,9 +678,12 @@ class Parser:
 
         self._expect(TokenType.RPAREN, "Expected `)` after parameter list")
         return_type = self._parse_native_type() if self.native_types and self._match(TokenType.COLON) else None
+        return_from = None
+        if return_type is not None and self._match(TokenType.FROM):
+            return_from = self._expect(TokenType.IDENT, "Expected borrowed input name after return 'from'").lexeme
         if allow_expression_body and self._match(TokenType.EQUAL):
             value = self._parse_expr()
-            return params, [], [ReturnStmt(value=value, span=value.span)], return_type
+            return params, [], [ReturnStmt(value=value, span=value.span)], return_type, return_from
         self._skip_separators()
 
         contracts: List[ContractClause] = []
@@ -693,7 +697,7 @@ class Parser:
             "Expected `end` to close `fn` block",
             hint=f"Close the function started at line {start_span.line} with `end`.",
         )
-        return params, contracts, body, return_type
+        return params, contracts, body, return_type, return_from
 
     def _parse_contract(self) -> ContractClause:
         kw = self._advance()  # 'requires', 'ensures', or 'invariant'
@@ -960,8 +964,8 @@ class Parser:
 
         if tok.type == TokenType.FN:
             self._advance()
-            params, contracts, body, return_type = self._parse_fn_tail(tok.span)
-            if return_type is not None or any(p.type_annotation for p in params):
+            params, contracts, body, return_type, return_from = self._parse_fn_tail(tok.span)
+            if return_type is not None or return_from is not None or any(p.type_annotation for p in params):
                 raise ParseError('Native typed anonymous functions are not supported', span=tok.span, source=self.source)
             return FnExpr(params=params, contracts=contracts, body=body, span=tok.span)
 

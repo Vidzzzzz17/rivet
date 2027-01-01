@@ -8,7 +8,7 @@ from release gates that are not yet satisfied.
 | Area | Working evidence | Remaining gate |
 | --- | --- | --- |
 | Core native language | Real C11-to-native executables, static scalar types including checked finite f64 and 22 math operations, strings, arrays, functions, records, generic data, exhaustive matches, modules | f32, complex/decimal and broader numerics, trait/interface constraints, broader inference, specification consistency, wider standard library |
-| Ownership | Explicit moves, borrowed slices, nested vectors, owned records, owned enum variants, typed cleanup on scope exits, checked whole-root projected loans, input-derived slice returns | Disjoint projection splitting, partial moves, general lifetime relationships and arbitrary reference returns, richer move joins and proof of alias safety |
+| Ownership | Explicit moves, borrowed slices, nested vectors, owned records, owned enum variants, typed cleanup on scope exits, checked whole-root projected loans, explicit multi-input single-source borrowed slice returns | Disjoint projection splitting, partial moves, general lifetime relationships and arbitrary reference returns, richer move joins and proof of alias safety |
 | System ABI | Scalar C ABI export tests and actual dynamic libraries | Foreign-function imports, structured ABI layouts, resource/handle lifetime guarantees |
 | OS | Bounded recoverable file I/O and real IPv4 loopback client and scoped listening server, isolated thread pairs | Persistent socket handles, DNS, IPv6, TLS, async, atomics, cancellation and process APIs |
 | Compiler | Real native code through C11 and host optimizer, bounded bulk operations and benchmark harness | Optimizing language IR, expanded differential and fuzz testing, equivalent workload coverage with regression limits |
@@ -20,7 +20,7 @@ from release gates that are not yet satisfied.
 
 Alpha 25 implements checked finite binary64 arithmetic, explicit conversions,
 scientific notation, typed containers and scalar C ABI exports to host code
-(see [numerics](native-numerics.md)). Alpha 26 adds checked single-input slice returns, and Alpha 27 adds 22 checked native mathematical operations. Alpha 28 adds sequential bounded IPv4 listeners with checked native callbacks. General reference lifetimes, traits, foreign
+(see [numerics](native-numerics.md)). Alpha 26 adds checked single-input slice returns, and Alpha 27 adds 22 checked native mathematical operations. Alpha 28 adds sequential bounded IPv4 listeners with checked native callbacks. Alpha 29 adds explicit single-input-origin slices for functions with multiple borrowed inputs, including directly borrowed containers and record projections. General reference lifetimes, traits, foreign
 function imports into Rivet, async syntax, HTTP requests and persistent socket handles
 remain unimplemented. Alpha 23 added owned nominal vectors and owned enum payloads. The CLI lists native build, scalar library
 build, ABI header, type check, formatter, VM and interpreter support. The

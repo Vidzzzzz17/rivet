@@ -22,6 +22,7 @@ def main():
             return subprocess.run([str(executable), *args], input=data, cwd=cwd, capture_output=True, timeout=10)
 
         cases = [
+            ("explicit_lifetimes", b"", b"20\n42\n42\n2\n"),
             ("borrowed_returns", b"", b"3\n20\n42\n42\n30\n"),
             ("math", b"", b"5\n9\n-3\n-3\n10\n-8\n10\n0\ntrue\n"),
             ("numerics", b"", b"3\n4.5\n20.25\n-4\n0.125\ntrue\n"),
