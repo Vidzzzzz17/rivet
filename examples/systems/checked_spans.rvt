@@ -1,0 +1,14 @@
+fn total(values:&Slice[i64]):i64
+    let sum=0
+    for i in 0..len(values)
+        sum+=values[i]
+    end
+    return sum
+end
+
+fn scale(values:&mut Slice[f64],factor:f64):i64
+    for i in 0..len(values)
+        values[i]*=factor
+    end
+    return len(values)
+end

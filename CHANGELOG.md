@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a46 (development preview)
+## 1.2.0a47 (development preview)
+
+- Checked native shared-library exports accept shared/exclusive numerical slices as host pointer/element count. Validate count, alignment, NULL, address overflow, exclusive-range and scalar-result overlap, and finite f64 input before reading or writing. Library retains scalar status/out ABI and thread-local trap containment; mutable span writes before a trap are not rolled back. Allocation/OS effects, arbitrary references and escaping/owned results remain excluded. Real dynamic host, concurrent calls, generated C header/UBSan and packaged shared library.
+
+## 1.2.0a46
 
 - Trusted C adapters accept shared/exclusive numeric vectors and lexical numeric slices as zero-copy typed pointer/element-count pairs. Supports u8, i16/u16, i32/u32, i64 and f64; initialized lengths, 16 MiB byte limit, empty NULL spans and live loans. Every mutable foreign f64 element is validated for finiteness immediately after the single invocation, before observing the result. Real signed/unsigned limits, disjoint slices, module/generic wrappers, all optimization modes and UBSan tests.
 

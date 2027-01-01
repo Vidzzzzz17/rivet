@@ -1,9 +1,7 @@
 # Checked native libraries and optimization modes (alpha 13)
 
 Rivet can build a platform-native shared library, usable from C-compatible
-hosts without the Python interpreter or Rivet runtime. This first ABI is
-restricted to a pure scalar subset; arbitrary unsafe foreign calls and raw
-pointer operations are not yet implemented.
+hosts without the Python interpreter or Rivet runtime. The original ABI covers the pure scalar subset; [Alpha 47 adds checked numerical slice exports](native-abi-spans.md). Arbitrary raw pointer operations remain unsupported.
 
 ## Short syntax
 
@@ -40,11 +38,7 @@ python -m rivet abi-header examples/systems/checked_library.rvt --export square 
 ```
 
 For Windows select `.dll`; for macOS use `.dylib`. Repeat `--export` for
-each function to expose. The program must contain declarations only. Every
-compiled library function is checked for pure static calls without borrowed or
-owned heap parameters/results, allocations, I/O, worker effects or arbitrary
-system calls. Up to 64 distinct named exports and 16 scalar arguments per
-export. C API output types are fixed-width integers and (Alpha 25) binary64 C `double`, with bool represented as
+each function to expose. The program must contain declarations only. Every compiled library function is checked for pure static calls without owned heap parameters/results, allocations, I/O, worker effects or arbitrary system calls. Numerical lexical slice parameters are supported by Alpha 47; general references and borrowed results remain excluded. Up to 64 distinct named exports and 16 scalar or slice arguments per export. C API output types are fixed-width integers and (Alpha 25) binary64 C `double`, with bool represented as
 `uint8_t` (0 or 1). Non-finite f64 arguments return status 1; see [numerics](native-numerics.md). The emitted header is the source of truth.
 
 ```c
