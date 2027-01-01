@@ -8,7 +8,7 @@ from release gates that are not yet satisfied.
 | Area | Working evidence | Remaining gate |
 | --- | --- | --- |
 | Core native language | Real C11-to-native executables, static scalar types, strings, arrays, functions, records, generic data, exhaustive matches, modules | Native floating point, trait/interface constraints, broader inference, specification consistency, wider standard library |
-| Ownership | Explicit moves, borrowed slices, nested vectors, owned records, owned enum variants, typed cleanup on scope exits | General projected loans, partial moves, escaping reference lifetimes, richer move joins and proof of alias safety |
+| Ownership | Explicit moves, borrowed slices, nested vectors, owned records, owned enum variants, typed cleanup on scope exits, checked whole-root projected loans | Disjoint projection splitting, partial moves, escaping reference lifetimes, richer move joins and proof of alias safety |
 | System ABI | Scalar C ABI export tests and actual dynamic libraries | Foreign-function imports, structured ABI layouts, resource/handle lifetime guarantees |
 | OS | Bounded recoverable file I/O and real IPv4 loopback exchange, isolated thread pairs | Server sockets, DNS, IPv6, TLS, async, atomics, cancellation and process APIs |
 | Compiler | Real native code through C11 and host optimizer, bounded bulk operations and benchmark harness | Optimizing language IR, expanded differential and fuzz testing, equivalent workload coverage with regression limits |
@@ -48,6 +48,5 @@ and compiler workloads with equivalent semantics and environment metadata.
 
 No stable production-release claim until the [completion gates](completion-plan.md)
 pass. A working native compiler and independently tested alpha are valuable,
-but they are not proof of full systems-language parity. Prioritize complete
-ownership and borrow checking, native numerics, ABI/OS features, tooling,
+but they are not proof of full systems-language parity. Prioritize remaining general lifetime/ownership checking, native numerics, ABI/OS features, tooling,
 and reproducible signed distribution. Preserve all existing passing tests.

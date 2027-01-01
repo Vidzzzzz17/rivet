@@ -849,8 +849,20 @@ class Parser:
             mutable = self._check(TokenType.IDENT) and self._peek().lexeme == "mut"
             if mutable:
                 self._advance()
-            name = self._expect(TokenType.IDENT, "Native borrow requires a whole local variable")
-            return BorrowExpr(name=name.lexeme, mutable=mutable, span=tok.span)
+            name = self._expect(TokenType.IDENT, "Native borrow requires a local variable")
+            projections = []
+            while self._check(TokenType.DOT) or self._check(TokenType.LBRACKET):
+                if len(projections) >= 24:
+                    raise ParseError("Native borrow projection limit exceeded", span=tok.span, source=self.source)
+                if self._match(TokenType.DOT):
+                    projections.append(self._expect(TokenType.IDENT, "Expected borrowed field name").lexeme)
+                else:
+                    self._advance()
+                    self._skip_newlines()
+                    projections.append(self._parse_expr())
+                    self._skip_newlines()
+                    self._expect(TokenType.RBRACKET, "Expected ']' after borrowed index")
+            return BorrowExpr(name=name.lexeme, mutable=mutable, span=tok.span, projections=tuple(projections))
         if self._peek().type in (TokenType.MINUS, TokenType.PLUS):
             op_tok = self._advance()
             operand = self._parse_unary()

@@ -45,8 +45,7 @@ compiler. Rivet never downloads or silently installs one.
   `if` / `elif` / `else`, `while`, `for i in start..end` (exclusive),
   `break`, `continue`, scalar `say`.
 - Checked call-scoped borrowing: `&T` shared and `&mut T` exclusive
-  parameters; direct arguments `&value` and `&mut value`. No reference
-  storage, return, field borrow or overlapping mutable loans. A mutable
+  parameters; direct or projected arguments such as `&value`, `&mut value.field` and `&mut vector[i]`. No reference storage, return or overlapping mutable loans. A mutable
   parameter may reborrow; shared parameters are read-only. Borrows expire
   on return from the call. See [borrowing rules](native-borrows.md).
 - Scoped owned heap byte buffers: `let data: bytes = buffer(n)`; checked

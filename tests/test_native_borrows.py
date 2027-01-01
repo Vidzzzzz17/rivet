@@ -70,7 +70,6 @@ class NativeBorrowTypeTests(unittest.TestCase):
             MUT + "let a=1\nsay mutate(&a)\n",
             MUT + "let a=u8(1)\nsay mutate(&mut a)\n",
             MUT + "let mut=1\nsay mutate(&mut mut)\n",
-            MUT + "let a=[1,2]\nsay mutate(&mut a[0])\n",
             "struct R\n field x: &i64\nend\n",
             "fn f(x: &i64): i64\n requires x == 1\n return x\nend\nsay f(&missing)\n",
         ]

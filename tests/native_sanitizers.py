@@ -37,6 +37,7 @@ def main():
             ("vectors", b"", b"100\n42\n43\n4951\n7\n0\n4\n"),
             ("bulk_vectors", b"", b"10\n3\n31\n4\n27\n5\n27\n"),
             ("views", b"", b"2\n20\n10\n27\n27\n42\n4\naZc\n8\n"),
+            ("projected_borrows", b"", b"hello world\n42\n11\nHello world\n42\n"),
             ("owned_nominal_vectors", b"", b"0\n4096\n0\ntrue\n"),
             ("owned_enums", b"", b"42\nhello\n0\n"),
             ("owned_records", b"", b"5\n8\nHello\n"),
