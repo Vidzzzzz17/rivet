@@ -7,7 +7,7 @@ from release gates that are not yet satisfied.
 
 | Area | Working evidence | Remaining gate |
 | --- | --- | --- |
-| Core native language | Real C11-to-native executables, static scalar types, strings, arrays, functions, records, generic data, exhaustive matches, modules | Native floating point, trait/interface constraints, broader inference, specification consistency, wider standard library |
+| Core native language | Real C11-to-native executables, static scalar types including checked finite f64, strings, arrays, functions, records, generic data, exhaustive matches, modules | f32 and broader math library, trait/interface constraints, broader inference, specification consistency, wider standard library |
 | Ownership | Explicit moves, borrowed slices, nested vectors, owned records, owned enum variants, typed cleanup on scope exits, checked whole-root projected loans | Disjoint projection splitting, partial moves, escaping reference lifetimes, richer move joins and proof of alias safety |
 | System ABI | Scalar C ABI export tests and actual dynamic libraries | Foreign-function imports, structured ABI layouts, resource/handle lifetime guarantees |
 | OS | Bounded recoverable file I/O and real IPv4 loopback exchange, isolated thread pairs | Server sockets, DNS, IPv6, TLS, async, atomics, cancellation and process APIs |
@@ -18,11 +18,11 @@ from release gates that are not yet satisfied.
 
 ## Direct checks
 
-The Alpha 23 candidate before the typed-vector change rejected sample native floating-point,
-escaping-reference return, trait declaration, foreign import, async syntax,
-HTTP request and listening-socket examples. Those are not implemented
-capabilities. Alpha 23 adds owned nominal vectors and owned enum payloads;
-other rejected areas remain open. The CLI lists native build, scalar library
+Alpha 25 implements checked finite binary64 arithmetic, explicit conversions,
+scientific notation, typed containers and scalar C ABI exports to host code
+(see [numerics](native-numerics.md)). Escaping-reference returns, traits, foreign
+function imports into Rivet, async syntax, HTTP requests and listening sockets
+remain unimplemented. Alpha 23 added owned nominal vectors and owned enum payloads. The CLI lists native build, scalar library
 build, ABI header, type check, formatter, VM and interpreter support. The
 project CLI supports init, check, status, lock, verify and build, not a package
 registry. The language server advertises synchronization and document symbols,
@@ -48,5 +48,5 @@ and compiler workloads with equivalent semantics and environment metadata.
 
 No stable production-release claim until the [completion gates](completion-plan.md)
 pass. A working native compiler and independently tested alpha are valuable,
-but they are not proof of full systems-language parity. Prioritize remaining general lifetime/ownership checking, native numerics, ABI/OS features, tooling,
+but they are not proof of full systems-language parity. Prioritize remaining general lifetime/ownership checking, broader native numerics, ABI/OS features, tooling,
 and reproducible signed distribution. Preserve all existing passing tests.

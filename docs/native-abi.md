@@ -44,8 +44,8 @@ each function to expose. The program must contain declarations only. Every
 compiled library function is checked for pure static calls without borrowed or
 owned heap parameters/results, allocations, I/O, worker effects or arbitrary
 system calls. Up to 64 distinct named exports and 16 scalar arguments per
-export. C API output types are fixed-width integers, with bool represented as
-`uint8_t` (0 or 1). The emitted header is the source of truth.
+export. C API output types are fixed-width integers and (Alpha 25) binary64 C `double`, with bool represented as
+`uint8_t` (0 or 1). Non-finite f64 arguments return status 1; see [numerics](native-numerics.md). The emitted header is the source of truth.
 
 ```c
 int32_t rivet_square(int64_t a0, int64_t *out);

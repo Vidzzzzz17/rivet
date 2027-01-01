@@ -16,12 +16,13 @@ def main():
             c = root / (name + ".c")
             executable = root / name
             c.write_text(emit_c(source, filename=filename, module_root=module_root), encoding="utf-8")
-            subprocess.run(["cc", "-std=c11", "-O1", "-pthread", "-fsanitize=undefined",
+            subprocess.run(["cc", "-std=c11", "-O1", "-pthread", "-fsanitize=undefined,float-cast-overflow", "-ffp-contract=off",
                             "-fno-sanitize-recover=all", "-DRIVET_TRACK_HEAP", str(c), "-o", str(executable)],
                            check=True, timeout=120)
             return subprocess.run([str(executable), *args], input=data, cwd=cwd, capture_output=True, timeout=10)
 
         cases = [
+            ("numerics", b"", b"3\n4.5\n20.25\n-4\n0.125\ntrue\n"),
             ("packet", b"", b"100\n189\n10\n99\n"),
             ("record", b"", b"1\n2\n0\n255\n"),
             ("byte_filter", bytes(range(256)) * 256, bytes(range(255, -1, -1)) * 256),
@@ -50,6 +51,18 @@ def main():
             if result.returncode or result.stdout != expected or result.stderr:
                 raise RuntimeError(f"{name}: wrong output or sanitizer error: {result.stderr!r}")
             print(f"{name}: UBSan passed ({len(result.stdout)} output bytes)")
+
+        for name, source, diagnostic in (
+            ("f64_cast_upper", "say i64(9223372036854775808.0)\n", b"floating-point conversion out of i64 range"),
+            ("f64_cast_lower", "say i64(-1e30)\n", b"floating-point conversion out of i64 range"),
+            ("f64_div_zero", "say 1.0/-0.0\n", b"floating-point division by zero"),
+            ("f64_overflow", "say 1e308*2.0\n", b"non-finite floating-point result"),
+        ):
+            result=run(name,source)
+            if (result.returncode!=1 or result.stdout or diagnostic not in result.stderr
+                    or b"runtime error:" in result.stderr):
+                raise RuntimeError(f"{name}: sanitizer or numeric trap mismatch: {result.stderr!r}")
+        print("f64 overflow, division, signed conversion bounds: checked traps precede UB")
 
         entry = Path("examples/systems/project/main.rvt").resolve()
         result = run("project", entry.read_text(encoding="utf-8"),

@@ -232,6 +232,17 @@ class Lexer:
             while self.pos < self.length and self.source[self.pos].isdigit():
                 self._advance()
 
+        # Consume an exponent only when it is complete. Keep the existing
+        # identifier/range token boundaries for inputs without an exponent.
+        if self._peek(0) in ("e", "E"):
+            offset = 2 if self._peek(1) in ("+", "-") else 1
+            if self._peek(offset).isdigit():
+                is_float = True
+                for _ in range(offset):
+                    self._advance()
+                while self.pos < self.length and self.source[self.pos].isdigit():
+                    self._advance()
+
         lexeme = self.source[start_pos : self.pos]
         span = SourceSpan(self.filename, start_line, start_col, start_col + len(lexeme))
         if is_float:
