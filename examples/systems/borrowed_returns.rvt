@@ -1,0 +1,24 @@
+fn tail[T](items: &Slice[T], start: i64): &Slice[T]
+    let n = len(items)
+    return view(&items, start, n)
+end
+fn head(items: &mut Slice[i64], count: i64): &mut Slice[i64]
+    let part = view(&mut items, 0, count)
+    return part
+end
+fn first(items: &Slice[i64]): i64
+    return items[0]
+end
+let data = [10,20,30,40]
+if true
+    let rest = tail[i64](view(&data,0,4),1)
+    say len(rest)
+    say rest[0]
+end
+if true
+    let selected = head(view(&mut data,0,4),2)
+    selected[1] += 22
+    say selected[1]
+end
+say data[1]
+say first(tail[i64](view(&data,0,4),2))

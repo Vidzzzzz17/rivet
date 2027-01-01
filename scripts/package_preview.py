@@ -35,7 +35,7 @@ def main():
     if len(wheels)!=1:
         raise RuntimeError("Expected exactly one compiler wheel")
     extension=".exe" if os.name=="nt" else ""
-    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics"):
+    for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
     parallel=subprocess.run([str(output/("rivet-parallel"+extension))],capture_output=True,check=True,timeout=20)
@@ -53,6 +53,9 @@ def main():
     numerics=subprocess.run([str(output/("rivet-numerics"+extension))],capture_output=True,check=True,timeout=20)
     if numerics.stdout.splitlines()!=[b"3",b"4.5",b"20.25",b"-4",b"0.125",b"true"]:
         raise RuntimeError("Packaged native numerics demo output mismatch")
+    returns=subprocess.run([str(output/("rivet-borrowed-returns"+extension))],capture_output=True,check=True,timeout=20)
+    if returns.stdout.splitlines()!=[b"3",b"20",b"42",b"42",b"30"]:
+        raise RuntimeError("Packaged borrowed returns demo output mismatch")
     for name in ("recoverable-file","tcp-client"):
         usage=subprocess.run([str(output/("rivet-"+name+extension))],capture_output=True,timeout=20)
         if usage.returncode!=2 or not usage.stdout.startswith(b"Usage:"):

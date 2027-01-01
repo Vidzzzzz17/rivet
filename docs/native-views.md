@@ -1,4 +1,4 @@
-# Native borrowed views (Alpha 19–20)
+# Native borrowed views (Alpha 19–26)
 
 Native Rivet now supports **non-owning, zero-copy slices** of local fixed arrays,
 owned bytes and vectors. A view is tied to the lexical block that creates it.
@@ -35,7 +35,7 @@ indexed assignment and compound assignment without resizing the root.
   access the exclusively borrowed root before creating the view.
 - Views may be created from a call-scoped shared or exclusive reference,
   subject to the existing mutability and alias rules.
-- A view cannot be copied, reassigned, returned, stored in a record/vector, or
+- A view cannot be implicitly copied, reassigned, stored in a record/vector, or
   passed by ordinary value. Alpha 20 allows explicit reborrows into slice
   parameters and nested subviews, as described below. Local view types are
   inferred; do not annotate local values with Slice[T].
@@ -44,7 +44,7 @@ indexed assignment and compound assignment without resizing the root.
   returns do not extend a view beyond its lifetime.
 
 This is lexical and call-scoped lifetime checking, not generalized lifetime
-inference, returning references, or field-splitting analysis. Loans
+inference or field-splitting analysis. Alpha 26 adds input-derived slice returns below. Loans
 conservatively cover the whole immediate source, even disjoint slices.
 The compiler still rejects unsupported escaping aliases. The native C11
 backend emits const or mutable data/length descriptors. Empty views have no
@@ -90,7 +90,7 @@ active. A named lexical view passed using `&part` or `&mut part` retains its
 original block lifetime. A mutable parent may be reborrowed as shared; a
 shared view cannot be reborrowed as mutable. The compiler rejects mismatched
 element types, implicit descriptor copies, conflicting argument aliases,
-root resizing/moves and escaping references.
+root resizing/moves and unsupported escaping references.
 
 Subview syntax `view(&part, start, end)` or `view(&mut part, start, end)`
 selects an initialized subrange of an existing view. The subview holds a
@@ -101,7 +101,7 @@ source before borrowing it.
 
 Slice parameters can be read in native contracts, but whole-slice
 `old(slice)` snapshots are not available. Slice values cannot escape through
-return types, fields, enum payloads, owned collections, arbitrary C ABI
+fields, enum payloads, owned collections, arbitrary C ABI
 exports or isolated parallel workers. Copying individual elements remains
 valid.
 
@@ -109,3 +109,66 @@ Run `python -m rivet build examples/systems/view_params.rvt -o view_params.exe`
 on Windows. The dedicated regression suite exercises generic functions,
 module linking, nested reborrowing, left-to-right argument evaluation,
 runtime bounds, and compile-time rejection of aliasing or escaping slices.
+
+
+## Alpha 26: return borrowed subranges
+
+A function may now return `&Slice[T]` or `&mut Slice[T]` when its
+signature has exactly one borrowed slice parameter and no other borrowed
+parameters. The result carries the lifetime of that input. This enables
+zero-copy windowing functions that work with arrays, owned bytes, vectors
+and projected containers.
+
+```rivet
+fn tail[T](items: &Slice[T], start: i64): &Slice[T]
+    let count = len(items)
+    return view(&items, start, count)
+end
+
+let data = [10,20,30]
+let rest = tail[i64](view(&data,0,3),1)
+say rest[0]
+```
+
+Output: 20. A returned slice may be the input itself, a subview,
+a local view transitively derived from that input, or a call to another
+slice-returning function with an input-derived argument. Each return path
+is checked. A local array, owned buffer/vector or view rooted in local
+storage cannot be returned, even through nested functions or branches.
+The element type cannot change; mutability cannot increase.
+
+At the call site a returned slice must be used immediately in a lexical
+`let`, as an explicit slice argument to another function, or as an
+input-derived return. The source loan is transferred to the binding's
+block or the enclosing call rather than ended at the inner function return.
+The entire root stays borrowed, including projected containers; an
+exclusive input remains exclusive even if the result is shared. Parent
+views retain their original loans and cannot be moved or reassigned.
+There is no general reference return for arbitrary `&T`, multiple
+input lifetime relationships, disjoint mutable loan splitting, persistent
+stored aliases, lifetime annotations or lifetime inference.
+
+```rivet
+fn prefix(items: &mut Slice[i64], count: i64): &mut Slice[i64]
+    return view(&mut items,0,count)
+end
+let data=[10,20,30]
+if true
+    let head=prefix(view(&mut data,0,3),2)
+    head[1]+=22
+end
+say data[1]
+```
+
+Output: 42. The data becomes accessible only when the returned exclusive
+view leaves its caller block. C11 lowering returns a checked data/length
+descriptor by value, not a pointer to a local descriptor or a copy of the
+elements. Empty slices have a null data pointer and checked zero length.
+No external C ABI slice exports or generalized borrow-checker proof are
+claimed.
+
+Run the checked example with `python -m rivet build examples/systems/borrowed_returns.rvt -o borrowed`.
+Compare returned slices, direct lexical views and owned byte copies with
+`python -m benchmarks.slice_returns --passes 5000 --runs 5`. All variants,
+including installed C/Rust, must produce the same checksum; actual
+performance depends on compiler and workload, even without a copy.

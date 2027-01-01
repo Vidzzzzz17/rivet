@@ -56,7 +56,7 @@ class SliceParameterChecks(unittest.TestCase):
 
     def test_non_escaping_slice_types(self):
         self.reject([
-            "fn leak(s:&Slice[i64]):&Slice[i64]\n return s\nend\n",
+            "fn leak(s:&Slice[i64]):&Slice[i64]\n let local=[1]\n return view(&local,0,1)\nend\n",
             "fn leak(s:&Slice[i64]):Slice[i64]\n return s\nend\n",
             "fn leak(s:&Slice[i64]):i64\n let x=s\n return len(x)\nend\n",
             "fn leak(s:&mut Slice[i64]):i64\n s=s\n return 1\nend\n",
