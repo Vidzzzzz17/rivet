@@ -689,7 +689,7 @@ class Parser:
                 if param.lexeme in seen:
                     raise ParseError("Duplicate foreign parameter", span=param.span, source=self.source)
                 seen.add(param.lexeme)
-                self._expect(TokenType.COLON, "Foreign parameters require explicit scalar types")
+                self._expect(TokenType.COLON, "Foreign parameters require explicit types")
                 annotation = self._parse_native_type()
                 params.append(Param(name=param.lexeme, span=param.span, type_annotation=annotation))
                 self._skip_newlines()

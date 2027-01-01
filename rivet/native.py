@@ -1976,9 +1976,17 @@ class _Emitter:
             for index, (arg, typ) in enumerate(zip(e.args, param_types)):
                 first_loan = len(loans)
                 if isinstance(typ, _SliceType):
-                    args.append(self.borrow_view_arg(arg, typ, loans))
+                    view = self.borrow_view_arg(arg, typ, loans)
+                    if name in self.foreign_functions:
+                        args.extend(self.foreign_byte_arguments(view, typ, arg.span.line))
+                    else:
+                        args.append(view)
                 elif isinstance(typ, _RefType):
-                    args.append(self.borrow_arg(arg, typ, loans))
+                    ptr = self.borrow_arg(arg, typ, loans)
+                    if name in self.foreign_functions:
+                        args.extend(self.foreign_byte_arguments(f"(*({ptr}))", typ, arg.span.line))
+                    else:
+                        args.append(ptr)
                 elif _owned(typ):
                     # Require an explicit transfer of a named owner at the call
                     # boundary; no implicit copies of allocation descriptors.
@@ -2015,6 +2023,21 @@ class _Emitter:
         finally:
             for loan in reversed(loans):
                 self.release_loan(loan)
+
+    def foreign_byte_arguments(self, descriptor, typ, line):
+        """Flatten a checked byte borrow to the trusted C pointer/length ABI.
+
+        Evaluate its descriptor once at the call boundary; loan protection
+        remains active while later arguments evaluate and the adapter runs.
+        No allocation descriptor, capacity or raw pointer becomes a Rivet value.
+        """
+        length = self.fresh()
+        pointer = self.fresh()
+        qualifier = "" if typ.mutable else "const "
+        self.emit(f"int64_t {length} = ({descriptor}).len;")
+        self.emit(f'if ({length} < 0 || {length} > INT64_C(16777216)) rv_fail("invalid foreign byte span", {line});')
+        self.emit(f"{qualifier}uint8_t *{pointer} = {length} ? ({qualifier}uint8_t *)({descriptor}).data : NULL;")
+        return [pointer, length]
 
     def take(self, e):
         if (not isinstance(e, a.CallExpr) or not isinstance(e.callee, a.IdentExpr)
@@ -3364,16 +3387,22 @@ class _Emitter:
         if symbol in self.foreign_symbols:
             self.err(s, "Duplicate foreign C symbol declaration")
         if len(self.foreign_symbols) >= 64 or len(s.params) > 16:
-            self.err(s, "Foreign imports support at most 64 functions and 16 scalar parameters")
+            self.err(s, "Foreign imports support at most 64 functions and 16 parameters")
         if s.return_from or s.contracts or s.body:
             self.err(s, "Foreign declaration cannot have a body, contracts or borrowed return")
         if s.return_type not in _ANNOTATIONS or _ANNOTATIONS[s.return_type] not in _SCALARS:
             self.err(s, "Foreign return must be an explicit native scalar")
         params = []
         for p in s.params:
-            if p.default is not None or p.is_rest or p.type_annotation not in _ANNOTATIONS or _ANNOTATIONS[p.type_annotation] not in _SCALARS:
-                self.err(p, "Foreign parameters must be explicit native scalars by value")
-            params.append(_ANNOTATIONS[p.type_annotation])
+            if p.default is not None or p.is_rest or not p.type_annotation:
+                self.err(p, "Foreign parameters require explicit types without defaults or variadics")
+            annotation = p.type_annotation
+            if annotation in _ANNOTATIONS and _ANNOTATIONS[annotation] in _SCALARS:
+                params.append(_ANNOTATIONS[annotation])
+            elif annotation in ("&bytes", "&mut bytes", "&Slice[u8]", "&mut Slice[u8]"):
+                params.append(self.parameter_type(p, annotation))
+            else:
+                self.err(p, "Foreign parameters require native scalars or borrowed bytes/u8 slices")
         result = _ANNOTATIONS[s.return_type]
         # Use the same external bool representation as scalar C exports.
         abi = lambda t: "uint8_t" if t == "bool" else self.ctype(t)
@@ -3381,7 +3410,13 @@ class _Emitter:
         self.foreign_functions.add(s.name)
         self.functions[s.name] = (symbol, params, result)
         self.function_nodes[s.name] = s
-        self.prototypes.append(f"extern {abi(result)} {symbol}({', '.join(abi(t) for t in params) or 'void'});")
+        expanded = []
+        for typ in params:
+            if isinstance(typ, (_RefType, _SliceType)):
+                expanded.extend(["uint8_t *" if typ.mutable else "const uint8_t *", "int64_t"])
+            else:
+                expanded.append(abi(typ))
+        self.prototypes.append(f"extern {abi(result)} {symbol}({', '.join(expanded) or 'void'});")
 
     def function(self, s):
         c, param_types, result = self.functions[s.name]

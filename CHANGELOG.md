@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a38 (development preview)
+## 1.2.0a39 (development preview)
+
+- Explicit trusted C imports accept shared/exclusive byte-buffer and u8-slice borrows. Each flattens to a bounded pointer plus exact initialized length, with empty spans represented as NULL and zero. Existing static loan/effect and return guards retained. Actual C source integration, module/generic/projected/named-view tests, sanitizer checks and a packaged example.
+
+## 1.2.0a38
 
 - Native move-only persistent ListenerHandle, strict numeric IPv4/IPv6 bind/listen, optional OS-assigned port, bounded accept into independently owned SocketHandle, bind collision rejection, recoverable statuses and automatic cleanup. Live two-connection loopback with close-independent accepted ownership and scoped cleanup checks.
 

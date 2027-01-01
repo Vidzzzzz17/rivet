@@ -1,0 +1,10 @@
+# Explicit trusted C adapter with borrowed bytes and u8 slices.
+extern fn total(data:&bytes):i64 as rivet_ffi_byte_total
+extern fn fill(data:&mut Slice[u8],value:u8):i64 as rivet_ffi_byte_fill
+let data=buffer(4)
+say fill(view(&mut data,1,3),u8(21))
+say total(&data)
+say data[0]
+say data[1]
+say data[2]
+say data[3]
