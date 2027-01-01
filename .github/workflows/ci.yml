@@ -79,6 +79,8 @@ jobs:
         run: python -c "import subprocess, pathlib; p=subprocess.run([str(pathlib.Path('native-example.exe').resolve())],check=True,capture_output=True,text=True); assert p.stdout.splitlines()==['45000','true'], p.stdout; print(p.stdout)"
       - name: Package checksummed preview
         run: python -m scripts.package_preview --output dist
+      - name: Accept packaged compiler in clean offline environment
+        run: python -m scripts.accept_preview dist
       - uses: actions/upload-artifact@v4
         with:
           name: rivet-native-preview-${{ matrix.os }}-py${{ matrix.python }}
