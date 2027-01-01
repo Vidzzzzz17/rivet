@@ -1,6 +1,8 @@
 """Publish precisely one verified, unsigned Rivet alpha from trusted main CI."""
 from __future__ import annotations
 
+from email import policy
+from email.parser import BytesParser
 import hashlib
 import io
 import json
@@ -10,13 +12,15 @@ import re
 import stat
 import subprocess
 import sys
-import tomllib
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 VERSION = "1.2.0a30"
 TAG = "v" + VERSION
 REPO = "Vidzzzzz17/rivet"
 BASE = "034b68bddce8f1c8fd306024e4a2cef529068699"
+SOURCE = "e85a75a8b1bb28caad6aa008f7d510d25ae8e6a6"
+SOURCE_RUN = "53130129550"
+RECOVERY_FILES = {".github/workflows/publish-alpha30.yml", "scripts/release_alpha30.py", "tests/test_release_alpha30.py"}
 WHEEL = f"rivet_lang-{VERSION}-py3-none-any.whl"
 MATRIX = {
     "ubuntu-latest-py3.12": ("Linux", "3.12", "ubuntu-latest, 3.12", ".so"),
@@ -93,20 +97,37 @@ def read_archive(path, key):
         meta = f"rivet_lang-{VERSION}.dist-info/METADATA"
         require(meta in wheel.namelist() and wheel.getinfo(meta).file_size < 1024 * 1024,
                 "Missing/oversized wheel metadata")
-        metadata = wheel.read(meta).decode("utf-8")
-        require(f"\nName: rivet-lang\n" in metadata and f"\nVersion: {VERSION}\n" in metadata,
-                "Wheel metadata version mismatch")
+        validate_metadata(wheel.read(meta))
         require(all(any(n.endswith("/" + name) for n in wheel.namelist())
                     for name in ("LICENSE", "NOTICE")), "Wheel omits LICENSE or NOTICE")
     return files, executable_names, manifest
+
+
+def validate_metadata(data):
+    # Wheel metadata is an RFC-style header block; Windows emits CRLF.
+    # Check exact field cardinality and value, not platform-specific newlines.
+    metadata = BytesParser(policy=policy.default).parsebytes(data, headersonly=True)
+    require(not metadata.defects and metadata.get_all("Name") == ["rivet-lang"]
+            and metadata.get_all("Version") == [VERSION]
+            and metadata.get_all("License-Expression") == ["Apache-2.0"],
+            "Wheel metadata identity, version or license mismatch")
 
 
 def current_commit():
     head = os.environ["HEAD_SHA"]
     require(os.environ.get("GH_REPO") == REPO and re.fullmatch("[0-9a-f]{40}", head),
             "Invalid release repository or commit")
-    require(run("git", "rev-parse", "HEAD") == head, "Checkout differs from CI commit")
-    require(api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"] == head,
+    recovery = os.environ.get("RECOVERY_COMMIT", "")
+    actual = run("git", "rev-parse", "HEAD")
+    require(head == SOURCE and os.environ.get("RUN_ID") == SOURCE_RUN,
+            "Recovery must still publish precisely the verified Alpha 30 source and CI run")
+    require(re.fullmatch("[0-9a-f]{40}", recovery) and actual == recovery,
+            "Checkout differs from recovery workflow commit")
+    require(run("git", "rev-parse", "HEAD^") == SOURCE,
+            "Recovery must immediately follow the verified source commit")
+    changed = set(run("git", "diff", "--name-only", SOURCE, recovery).splitlines())
+    require(changed == RECOVERY_FILES, "Recovery modified files outside the release validator")
+    require(api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"] == recovery,
             "Main advanced; refusing stale release")
     return head
 
@@ -125,11 +146,12 @@ def check_no_conflict():
 
 
 def check_run():
+    import tomllib  # Release runner uses Python 3.11+; metadata tests also run on 3.9.
     head = current_commit()
     marker = json.loads(Path(".github/releases/alpha30.json").read_text())
     require(marker == {"version": VERSION, "tag": TAG, "kind": "unsigned-alpha-prerelease",
                        "base": BASE}, "Release intent mismatch")
-    require(run("git", "rev-parse", "HEAD^") == BASE,
+    require(run("git", "rev-parse", head + "^") == BASE,
             "Not the single release-intent introduction commit")
     require(tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"] == VERSION,
             "Package version differs from release intent")
