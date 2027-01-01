@@ -38,6 +38,13 @@ def main():
     for name in ("parallel","copy_cli","recoverable_file","tcp_client","data_generics","vectors","bulk_vectors","numerics","borrowed_returns","math","tcp_server","explicit_lifetimes"):
         src=root/"examples"/"systems"/(name+".rvt")
         build_native(src.read_text(encoding="utf-8"),output/("rivet-"+name.replace("_","-")+extension),filename=str(src))
+    adapter=root/"examples"/"systems"/"foreign_scalar.c"
+    foreign_source=root/"examples"/"systems"/"foreign_scalar.rvt"
+    foreign_exe=build_native(foreign_source.read_text(encoding="utf-8"),output/("rivet-foreign-scalar"+extension),
+                             filename=str(foreign_source),link_c=[adapter])
+    foreign=subprocess.run([str(foreign_exe)],capture_output=True,check=True,timeout=20)
+    if foreign.stdout.splitlines()!=[b"42",b"5",b"true",b"7"]:
+        raise RuntimeError("Packaged foreign scalar demo output mismatch")
     parallel=subprocess.run([str(output/("rivet-parallel"+extension))],capture_output=True,check=True,timeout=20)
     if parallel.stdout.splitlines()!=[b"55",b"210",b"1",b"0",b"-32768",b"4294967294",b"-3"]:
         raise RuntimeError("Packaged parallel fixture output mismatch")

@@ -194,6 +194,8 @@ class Parser:
         tok = self._peek()
 
         if self.native_types and tok.type == TokenType.IDENT:
+            if tok.lexeme == "extern" and self._peek(1).type == TokenType.FN:
+                return self._parse_native_extern()
             if tok.lexeme == "enum":
                 return self._parse_native_enum()
             if tok.lexeme == "match":
@@ -602,6 +604,38 @@ class Parser:
             native_fields=native_fields,
             type_params=type_params,
         )
+
+    def _parse_native_extern(self) -> FnStmt:
+        start = self._advance()  # extern
+        self._expect(TokenType.FN, "Expected fn after extern")
+        name = self._expect(TokenType.IDENT, "Expected foreign function name")
+        self._expect(TokenType.LPAREN, "Expected foreign parameter list")
+        params = []
+        seen = set()
+        self._skip_newlines()
+        if not self._check(TokenType.RPAREN):
+            while True:
+                param = self._expect(TokenType.IDENT, "Expected foreign parameter name")
+                if param.lexeme in seen:
+                    raise ParseError("Duplicate foreign parameter", span=param.span, source=self.source)
+                seen.add(param.lexeme)
+                self._expect(TokenType.COLON, "Foreign parameters require explicit scalar types")
+                annotation = self._parse_native_type()
+                params.append(Param(name=param.lexeme, span=param.span, type_annotation=annotation))
+                self._skip_newlines()
+                if not self._match(TokenType.COMMA):
+                    break
+                self._skip_newlines()
+                if self._check(TokenType.RPAREN):
+                    break
+        self._expect(TokenType.RPAREN, "Expected ')' after foreign parameters")
+        self._expect(TokenType.COLON, "Foreign functions require an explicit scalar return")
+        result = self._parse_native_type()
+        self._expect(TokenType.AS, "Expected 'as' before the C adapter symbol")
+        symbol = self._expect(TokenType.IDENT, "Expected a C adapter identifier")
+        self._consume_stmt_end()
+        return FnStmt(name=name.lexeme, params=params, contracts=[], body=[],
+                      span=start.span, return_type=result, foreign_symbol=symbol.lexeme)
 
     def _parse_fn_stmt(self) -> FnStmt:
         kw = self._advance()  # 'fn'

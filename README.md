@@ -19,8 +19,8 @@ Rivet (`.rvt`) explores readable, Python-inspired syntax alongside compile-time 
 **Status: experimental development preview (1.2 alpha).** Rivet is not yet a production-ready replacement for Rust or other established systems languages. The native and managed subsets differ; not every feature works in both. The [release-readiness audit](docs/release-readiness.md) and [completion plan](docs/completion-plan.md) distinguish working features from open gaps.
 
 - Current package version: [`pyproject.toml`](pyproject.toml)
-- Verified build evidence and temporary unsigned preview artifacts: [GitHub Actions](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml)
-- Alpha 28 cross-platform verification: [324 tests per platform, including native TCP tests](https://github.com/Vidzzzzz17/rivet/actions/runs/53124288956). This is a pinned historical verification, not a claim about later builds.
+- Verified build evidence and temporary unsigned preview artifacts: [GitHub Actions](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml). Durable alpha packages (when published): [GitHub Releases](https://github.com/Vidzzzzz17/rivet/releases). See the [Alpha 30 release guide](docs/RELEASE-ALPHA30.md).
+- Alpha 29 cross-platform verification: [339 tests per platform, including explicit lifetimes](https://github.com/Vidzzzzz17/rivet/actions/runs/53128041533). This is a pinned historical verification, not a claim about later builds.
 
 ## Get started
 
@@ -96,7 +96,7 @@ say square(12)
 | Types and computation | Checked integer widths, finite binary64 arithmetic, 22 checked math operations, fixed arrays, structs, enums with payloads and explicit generic specialization. |
 | Ownership and memory | Owned heap buffers and vectors, nested owned records and variants, explicit moves, lexical borrows, projected field/index loans, zero-copy slice views and explicit `from input` relationships for multi-input borrowed slice returns. |
 | Systems runtime | Scoped native thread pairs, recoverable file I/O, binary streams, UTF-8 validation, bounded IPv4 TCP client and scoped sequential server. |
-| Interoperability | Checked scalar C ABI exports and generated C headers; general FFI imports are still open. |
+| Interoperability | Checked scalar C ABI exports and generated C headers; explicitly linked trusted scalar C adapter imports. |
 | Toolchain | Native compiler, offline project locks, basic stdio language server, editor grammar, portable C11 emission and explicit optimization levels. |
 
 ```rivet
@@ -183,6 +183,16 @@ A returned slice borrows its named input, not local storage. Additional
 borrowed arguments remain loaned throughout the call but are released on
 return unless they are its declared source. The example prints 42 without
 copying elements. See [explicit lifetime rules](docs/native-views.md#alpha-29-explicit-returned-slice-origin).
+
+### Native C adapters (Alpha 30)
+
+```rivet
+extern fn add(a:i64,b:i64):i64 as rivet_ffi_checked_sum
+say add(19,23)
+```
+
+Build the complete example with `rivet build examples/systems/foreign_scalar.rvt --link-c examples/systems/foreign_scalar.c -o foreign-demo`.
+Foreign code must be explicitly selected and trusted. See [native C imports](docs/native-foreign.md).
 
 ## Performance and verification
 

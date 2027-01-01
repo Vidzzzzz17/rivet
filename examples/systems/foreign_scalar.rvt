@@ -1,0 +1,9 @@
+# Build with: rivet build examples/systems/foreign_scalar.rvt --link-c examples/systems/foreign_scalar.c -o foreign-demo
+extern fn add(a:i64,b:i64):i64 as rivet_ffi_checked_sum
+extern fn scale(x:f64):f64 as rivet_ffi_scale
+extern fn is_even(x:i64):bool as rivet_ffi_is_even
+extern fn greet_number():u8 as rivet_ffi_greet_number
+say add(19,23)
+say scale(2.5)
+say is_even(42)
+say greet_number()

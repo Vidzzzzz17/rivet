@@ -90,3 +90,5 @@ requires installed Rust for the compute comparison. This run shows ~1.18x
 O3 versus O2 on that recurrence, within-system measurement only. Timing
 varied across prior runs, and intrinsic checks did not consistently beat the
 portable mode. Keep measuring.
+
+Alpha 30 adds the reverse direction: [explicit trusted scalar C imports](native-foreign.md) for standalone native programs. Export libraries remain free of foreign imports.

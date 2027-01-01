@@ -17,7 +17,7 @@ This is the canonical codebase's reference index. Rivet is an experimental compi
 - [Runtime and packaging](native-runtime.md), [OS operations](native-os.md), [TCP and file I/O](native-io.md)
 
 ## Compiler, project and editor tooling
-- [Native ABI and optimizer levels](native-abi.md)
+- [Native ABI and optimizer levels](native-abi.md), [trusted C imports](native-foreign.md)
 - [Modules](native-modules.md), [locked projects](native-projects.md)
 - [Basic language server](language-server.md)
 - [Proof certificates and scope](proof-certificates.md)

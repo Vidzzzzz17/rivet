@@ -251,6 +251,7 @@ class FnStmt(Stmt):
     return_type: Optional[str] = None
     type_params: List[str] = field(default_factory=list)
     return_from: Optional[str] = None  # explicit native borrowed-result origin
+    foreign_symbol: Optional[str] = None  # native-only trusted C adapter declaration
 
 
 @dataclass

@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a29 (development preview)
+## 1.2.0a30 (development preview)
+
+- Native trusted scalar C adapter declarations and explicit `--link-c` local C/object linking. Strict scalar signatures, checked boolean and finite f64 results, foreign effect restrictions and real cross-language tests. This is not general pointer-based FFI or a sandbox.
+
+## 1.2.0a29
 
 - Explicit native `from input` relationships for multi-input borrowed slice returns, direct borrowed container/record origins, and release of unrelated loans after invocation. Zero-copy returned descriptors, checked provenance and conservative whole-root borrowing retained.
 - Repository documentation, Apache-2.0 license and attribution, contribution and security policy, issue/PR templates, package metadata and dependency/security analysis configuration.
