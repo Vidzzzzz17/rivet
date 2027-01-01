@@ -69,9 +69,7 @@ vim.api.nvim_create_autocmd("FileType", {
 
 Other LSP-capable clients can launch the same command and use the same
 initialization option. The existing TextMate grammar remains separate for
-syntax highlighting. A packaged VS Code extension, debugger, go-to-definition,
-completion, rename, project-wide semantics and live client UI testing are not
-yet included; the actual stdio protocol is covered by subprocess tests.
+syntax highlighting. An installable unsigned [VS Code extension preview](../editors/vscode/README.md) now integrates local native/legacy diagnostics and document symbols through the actual stdio server. Install the [manual VSIX](../editors/vscode/preview/rivet-language-0.1.0.vsix) after checking its [SHA-256](../editors/vscode/preview/SHA256SUMS). Debugger, go-to-definition, completion, rename, project-wide semantics and live desktop extension-host UI testing are not yet included; the protocol and editor adapter are covered by subprocess and mock API tests.
 
 ## Test
 

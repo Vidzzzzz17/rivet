@@ -1,0 +1,128 @@
+{
+  "name": "rivet-language",
+  "displayName": "Rivet Language",
+  "description": "Local Rivet syntax highlighting, diagnostics and document symbols.",
+  "version": "0.1.0",
+  "publisher": "substrate-rivet",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "rivet",
+    "systems programming",
+    "language server"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Vidzzzzz17/rivet.git",
+    "directory": "editors/vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/Vidzzzzz17/rivet/issues"
+  },
+  "main": "./extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onLanguage:rivet",
+    "onCommand:rivet.restartServer",
+    "onCommand:rivet.showServerOutput"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Rivet launches a locally configured Python language server only in trusted workspaces."
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "rivet",
+        "aliases": [
+          "Rivet",
+          "rivet"
+        ],
+        "extensions": [
+          ".rvt"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rivet",
+        "scopeName": "source.rivet",
+        "path": "./syntaxes/rivet.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "rivet.restartServer",
+        "title": "Rivet: Restart Language Server"
+      },
+      {
+        "command": "rivet.showServerOutput",
+        "title": "Rivet: Show Language Server Output"
+      }
+    ],
+    "configuration": {
+      "title": "Rivet",
+      "properties": {
+        "rivet.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Enable local language-server diagnostics and symbols."
+        },
+        "rivet.mode": {
+          "type": "string",
+          "enum": [
+            "native",
+            "legacy"
+          ],
+          "default": "native",
+          "scope": "window",
+          "enumDescriptions": [
+            "Native single-file checked compiler diagnostics (imports syntax-checked only).",
+            "Legacy syntax diagnostics only."
+          ],
+          "description": "Language-server analysis mode. Changing it restarts the local server."
+        },
+        "rivet.pythonPath": {
+          "type": "string",
+          "default": "python",
+          "scope": "machine",
+          "description": "Trusted Python executable (Python 3.9+). Set an absolute interpreter path if the command is not on PATH."
+        },
+        "rivet.sourceDirectory": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Optional trusted absolute Rivet source checkout containing rivet/lsp.py. Leave empty to use the installed compiler in the configured Python environment."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "python package.py"
+  },
+  "files": [
+    "client.js",
+    "extension.js",
+    "language-configuration.json",
+    "syntaxes/rivet.tmLanguage.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
+  ]
+}
