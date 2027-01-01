@@ -73,3 +73,5 @@ Expected output: 2, 42, then 0, 21, 21, 0 on separate lines. The native
 preview package contains the real linked example. Tests exercise actual C
 adapters at all five optimization levels, zero-length spans, multiple
 buffers, module and generic calls, static alias rejection and UBSan.
+
+Alpha 46 generalizes the pointer/element-count boundary to [typed numeric vectors and slices](native-foreign-spans.md). Existing byte adapters are unchanged.

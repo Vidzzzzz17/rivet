@@ -1,0 +1,12 @@
+extern fn sum(data:&Vec[i64]):i64 as rivet_ffi_sum
+extern fn scale(data:&mut Slice[f64],factor:f64):bool as rivet_ffi_scale
+let v:Vec[i64]=vec()
+push(&mut v,20)
+push(&mut v,22)
+say sum(&v)
+let values:Vec[f64]=vec()
+push(&mut values,1.5)
+push(&mut values,3.5)
+say scale(view(&mut values,0,2),2.0)
+say values[0]
+say values[1]

@@ -47,7 +47,7 @@ class ByteAdapterChecks(unittest.TestCase):
     def test_signature_and_static_rejections(self):
         self.assertIn("extern int64_t rivet_ffi_copy(const uint8_t *, int64_t, uint8_t *, int64_t);",emit_c(DECLS))
         self.assertIn("extern int64_t rivet_ffi_paint(uint8_t *, int64_t, uint8_t);",emit_c(DECLS))
-        for annotation in ("bytes","&i64","&mut bool","&Vec[u8]","&Slice[i64]","&mut Slice[f64]","&FileHandle","&SocketHandle","&ListenerHandle","str","&str","[u8;4]"):
+        for annotation in ("bytes","&i64","&mut bool","&Vec[bool]","&Slice[bool]","&mut Slice[bool]","&FileHandle","&SocketHandle","&ListenerHandle","str","&str","[u8;4]"):
             with self.subTest(annotation=annotation),self.assertRaises(RivetError):
                 emit_c(f"extern fn f(x:{annotation}):i64 as rivet_ffi_f\n")
         for result in ("bytes","&bytes","&mut Slice[u8]","str","FileHandle"):

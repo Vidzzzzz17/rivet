@@ -85,3 +85,7 @@ The native tests compile actual C source and object adapters, call them at
 all optimization levels, check multiple inputs, module calls and scalar
 boundary values, and reject invalid boolean/NaN/Infinity results. Linux
 sanitizer fixtures exercise the adapter and invalid-return guard.
+
+## Typed numeric spans (Alpha 46)
+
+[Typed numeric spans](native-foreign-spans.md) also accept borrowed numeric vectors and slices. Mutable f64 outputs undergo finite-value checks before returning control. The same trusted-C contract applies.
