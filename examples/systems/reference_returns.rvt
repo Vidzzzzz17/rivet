@@ -1,0 +1,23 @@
+struct Pair
+    field left:i64
+    field right:i64
+end
+fn left(p:&mut Pair):&mut i64 from p
+    return &mut p.left
+end
+fn get[T](x:&T):&T from x
+    return &x
+end
+fn bump(x:&mut i64):i64
+    x+=1
+    return x
+end
+let p=Pair(20,9)
+if true
+    let a=left(&mut p)
+    a+=21
+    say bump(&mut a)
+end
+say p.left
+let b=get[i64](&p.right)
+say b

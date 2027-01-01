@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a34 (development preview)
+## 1.2.0a35 (development preview)
+
+- Native input-derived shared and mutable reference returns with explicit source relationship and inferred lexical alias bindings. Checked projections, nested/generic/imported returns, precise retained loan identity; local/unrelated escapes, unsafe mutable escalation and stored reference values rejected.
+
+## 1.2.0a34
 
 - Installable local VS Code preview with syntax highlighting, real language-server diagnostics and document symbols; checked VSIX package and Node/Python integration tests.
 - Native TCP clients and listeners accept strict numeric IPv6 literals, with existing bounded transfer, timeout and recoverable status semantics. IPv6 listeners are explicitly v6-only; mapped IPv4, scope IDs, DNS and TLS are not included.

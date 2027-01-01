@@ -394,22 +394,25 @@ class _Specializer:
         if node.return_type is None or any(p.type_annotation is None for p in node.params):
             self.fail(node, "Generic functions require explicit parameter and return types")
         # Concrete specializations recheck the source and every return path.
-        borrow_return = node.return_type.startswith(("&Slice[", "&mut Slice["))
+        borrow_return = node.return_type.startswith("&")
+        slice_return = node.return_type.startswith(("&Slice[", "&mut Slice["))
         self.validate_type(node,node.return_type,params,allow_ref=borrow_return)
         if borrow_return:
             borrowed = [p for p in node.params if p.type_annotation.startswith("&")]
             if node.return_from is None:
+                if not slice_return:
+                    self.fail(node,"Borrowed reference return requires explicit 'from input'")
                 if len(borrowed) != 1 or not borrowed[0].type_annotation.startswith(("&Slice[", "&mut Slice[")):
                     self.fail(node, "Ambiguous borrowed slice return requires explicit 'from input'")
                 source = borrowed[0]
             else:
                 source = next((p for p in borrowed if p.name == node.return_from), None)
                 if source is None:
-                    self.fail(node, "Borrowed slice return 'from' must name a borrowed input parameter")
+                    self.fail(node, "Borrowed return 'from' must name a borrowed input parameter")
             if node.return_type.startswith("&mut ") and not source.type_annotation.startswith("&mut "):
-                self.fail(node, "Borrowed slice return cannot increase mutability")
+                self.fail(node, "Borrowed return cannot increase mutability")
         elif node.return_from is not None:
-            self.fail(node, "Only borrowed Slice[T] returns may specify 'from input'")
+            self.fail(node, "Only borrowed returns may specify 'from input'")
         for p in node.params:
             self.validate_type(p,p.type_annotation,params,allow_ref=True)
             if p.default is not None or p.is_rest:
