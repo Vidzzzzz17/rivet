@@ -123,6 +123,21 @@ def main():
         if (root / "new.bin").read_bytes() != sample or (root / "target.bin").read_bytes() != sample or (root / "unused.bin").exists():
             raise RuntimeError("recoverable copy changed an existing output or created an unexpected file")
         print("recoverable file statuses: UBSan and heap balance passed")
+        stream_data=(bytes(range(256))*1025)+b"tail"
+        (root/"stream-in.bin").write_bytes(stream_data)
+        stream_source=Path("examples/systems/stream_copy.rvt").read_text(encoding="utf-8")
+        stream_result=run("stream-copy",stream_source,args=("stream-in.bin","stream-out.bin"),cwd=root)
+        if (stream_result.returncode or stream_result.stderr
+                or stream_result.stdout!=str(len(stream_data)).encode()+b"\n"
+                or (root/"stream-out.bin").read_bytes()!=stream_data):
+            raise RuntimeError(f"persistent file resource sanitizer failure: {stream_result.stderr!r}")
+        # Existing target is not overwritten; input handle must be dropped
+        # even on the explicit early exit.
+        rejected=run("stream-reject",stream_source,args=("stream-in.bin","stream-out.bin"),cwd=root)
+        if rejected.returncode!=1 or rejected.stderr or (root/"stream-out.bin").read_bytes()!=stream_data:
+            raise RuntimeError("persistent file resource overwrite/cleanup failure")
+        print("Persistent file resources: byte-exact multi-chunk copy, cleanup and UBSan passed")
+
 
         recover = """let source=bytes_from("source.bin")
 let data=bytes_from("keep")

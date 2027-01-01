@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a35 (development preview)
+## 1.2.0a36 (development preview)
+
+- Native move-only persistent FileHandle resources with checked open/read/write/flush/close, bounded binary chunks, exclusive destination creation, recoverable statuses and automatic scope cleanup. Native stream-copy example and leak instrumentation.
+
+## 1.2.0a35
 
 - Real managed bytecode debugger for source and RVTC, with source and opcode stepping, line breakpoints, bounded read-only locals and explicit abort. Native debugger remains future work.
 - Seeded 424-case native differential/property corpus independently checks exact successful outputs, expected traps, and compile-time safety rejections across O0 and O3.

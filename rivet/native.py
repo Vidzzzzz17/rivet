@@ -243,6 +243,7 @@ typedef struct { const void *data; int64_t len; } rv_slice;
 typedef struct { void *data; int64_t len; } rv_mut_slice;
 #ifdef RIVET_TRACK_HEAP
 static size_t rv_heap_live = 0;
+static size_t rv_file_live = 0;
 #endif
 static rv_buffer rv_allocate(int64_t length, int l) {
     if (length < 0 || length > INT64_C(16777216)) rv_fail("buffer length out of range", l);
@@ -316,6 +317,7 @@ static int64_t rv_vector_clear(rv_buffer *v) { v->len = 0; return 0; }
 static void rv_heap_check(void) {
 #ifdef RIVET_TRACK_HEAP
     if (rv_heap_live != 0) rv_fail("unreleased heap buffer", 1);
+    if (rv_file_live != 0) rv_fail("unreleased native file handle", 1);
 #endif
 }
 /* String descriptors borrow only immutable static literal storage. No heap
@@ -546,6 +548,96 @@ static rv_file_status rv_try_write_file_new(const rv_buffer *path, const rv_buff
     size_t count = fwrite(data->data, 1, (size_t)data->len, file);
     int closed = fclose(file);
     return count != (size_t)data->len || closed == EOF ? RV_COPY_WRITE : RV_COPY_OK;
+}
+/* Unique persistent file resource. The native checker prevents copies and
+   escaping pointers; the alive marker also distinguishes closed from moved. */
+typedef struct { FILE *stream; int mode; bool alive; } rv_file_handle;
+typedef enum {
+    RV_HANDLE_OK, RV_HANDLE_CLOSED, RV_HANDLE_ALREADY_OPEN,
+    RV_HANDLE_INVALID_PATH, RV_HANDLE_OPEN_ERROR, RV_HANDLE_INVALID_LIMIT,
+    RV_HANDLE_WRONG_MODE, RV_HANDLE_READ_ERROR, RV_HANDLE_WRITE_ERROR,
+    RV_HANDLE_CLOSE_ERROR, RV_HANDLE_EOF
+} rv_handle_status;
+static rv_file_handle rv_file_new(void) { return (rv_file_handle){NULL,0,true}; }
+static void rv_file_require_live(const rv_file_handle *file, int line) {
+    if (!file->alive) rv_fail("use after file handle move", line);
+}
+static rv_file_handle rv_file_take(rv_file_handle *source, int line) {
+    rv_file_require_live(source,line);
+    rv_file_handle result=*source;
+    *source=(rv_file_handle){0};
+    return result;
+}
+static rv_handle_status rv_file_close(rv_file_handle *file, int line) {
+    rv_file_require_live(file,line);
+    if (!file->stream) return RV_HANDLE_CLOSED;
+    FILE *stream=file->stream;
+    file->stream=NULL;
+    file->mode=0;
+    /* fclose invalidates a stream even if flushing reports an error. */
+    int status=fclose(stream);
+#ifdef RIVET_TRACK_HEAP
+    if (!rv_file_live) rv_fail("unbalanced native file close",line);
+    --rv_file_live;
+#endif
+    return status == EOF ? RV_HANDLE_CLOSE_ERROR : RV_HANDLE_OK;
+}
+static void rv_file_drop(rv_file_handle *file) {
+    if (!file->alive) return;
+    if (file->stream) (void)rv_file_close(file,1);
+    file->alive=false;
+}
+static bool rv_file_is_open(const rv_file_handle *file, int line) {
+    rv_file_require_live(file,line);
+    return file->stream != NULL;
+}
+static rv_handle_status rv_file_open(const rv_buffer *path, rv_file_handle *file, bool write, int line) {
+    rv_file_require_live(file,line);
+    if (file->stream) return RV_HANDLE_ALREADY_OPEN;
+    char filename[4097];
+    if (!rv_try_path(path,filename)) return RV_HANDLE_INVALID_PATH;
+    /* Exclusive create, not truncation. Reading follows normal OS access. */
+    FILE *stream=fopen(filename,write ? "wbx" : "rb");
+    if (!stream) return RV_HANDLE_OPEN_ERROR;
+    file->stream=stream;
+    file->mode=write ? 2 : 1;
+#ifdef RIVET_TRACK_HEAP
+    ++rv_file_live;
+#endif
+    return RV_HANDLE_OK;
+}
+static rv_handle_status rv_file_read(rv_file_handle *file, rv_buffer *output, int64_t limit, int line) {
+    rv_file_require_live(file,line);
+    if (!file->stream) return RV_HANDLE_CLOSED;
+    if (file->mode!=1) return RV_HANDLE_WRONG_MODE;
+    if (limit<1 || limit>INT64_C(16777216)) return RV_HANDLE_INVALID_LIMIT;
+    if (ferror(file->stream)) return RV_HANDLE_READ_ERROR;
+    rv_buffer temp=rv_allocate(limit,line);
+    size_t count=fread(temp.data,1,(size_t)limit,file->stream);
+    if (ferror(file->stream) || (!count && !feof(file->stream))) {
+        rv_drop(&temp);
+        return RV_HANDLE_READ_ERROR;
+    }
+    temp.len=(int64_t)count;
+    rv_drop(output);
+    *output=rv_take(&temp,line);
+    rv_drop(&temp);
+    return count ? RV_HANDLE_OK : RV_HANDLE_EOF;
+}
+static rv_handle_status rv_file_write(rv_file_handle *file, const rv_buffer *data, int line) {
+    rv_file_require_live(file,line);
+    if (!file->stream) return RV_HANDLE_CLOSED;
+    if (file->mode!=2) return RV_HANDLE_WRONG_MODE;
+    if (data->len<0 || data->len>INT64_C(16777216)) return RV_HANDLE_INVALID_LIMIT;
+    if (ferror(file->stream)) return RV_HANDLE_WRITE_ERROR;
+    size_t count=data->len ? fwrite(data->data,1,(size_t)data->len,file->stream) : 0;
+    return (count==(size_t)data->len && !ferror(file->stream)) ? RV_HANDLE_OK : RV_HANDLE_WRITE_ERROR;
+}
+static rv_handle_status rv_file_flush(rv_file_handle *file,int line) {
+    rv_file_require_live(file,line);
+    if (!file->stream) return RV_HANDLE_CLOSED;
+    if (file->mode!=2) return RV_HANDLE_WRONG_MODE;
+    return fflush(file->stream)==EOF || ferror(file->stream) ? RV_HANDLE_WRITE_ERROR : RV_HANDLE_OK;
 }
 typedef enum {
     RV_NET_OK, RV_NET_INVALID_ADDRESS, RV_NET_INVALID_PORT,
@@ -1028,8 +1120,8 @@ static int64_t rv_mod(int64_t x, int64_t y, int l) {
 _WIDTHS = {"i16": "int16_t", "u16": "uint16_t", "i32": "int32_t", "u32": "uint32_t"}
 _NUMBERS = {"int", "byte", *_WIDTHS}
 _SCALARS = _NUMBERS | {"bool", "f64"}
-_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "string": "rv_str", "f64": "double", **_WIDTHS}
-_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "str": "string", "f64": "f64", **{name: name for name in _WIDTHS}}
+_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "file_handle": "rv_file_handle", "string": "rv_str", "f64": "double", **_WIDTHS}
+_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "FileHandle": "file_handle", "str": "string", "f64": "f64", **{name: name for name in _WIDTHS}}
 _FLOAT_MATH = {
     **{f"f64_{name}": 1 for name in ("sqrt", "abs", "floor", "ceil", "trunc", "round",
                                      "sin", "cos", "tan", "asin", "acos", "atan",
@@ -1037,9 +1129,11 @@ _FLOAT_MATH = {
     **{f"f64_{name}": 2 for name in ("pow", "hypot", "atan2", "min", "max")},
     "f64_clamp": 3, "f64_fma": 3,
 }
+_HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "file_read",
+                      "file_write", "file_flush", "file_close", "file_is_open"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "take_field"} | set(_WIDTHS) | set(_FLOAT_MATH)
-_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "NetStatus", "ServerStatus", "Vec", "Slice"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "tcp_serve", "vec", "push", "pop", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "take_field"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS
+_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FileHandle", "NetStatus", "ServerStatus", "Vec", "Slice"}
 
 
 @dataclass(frozen=True)
@@ -1084,7 +1178,7 @@ class _SliceType:
 
 
 def _owned(typ):
-    return typ == "buffer" or isinstance(typ, _VectorType) or (isinstance(typ, (_RecordType, _SumType)) and typ.owned)
+    return typ in ("buffer","file_handle") or isinstance(typ, _VectorType) or (isinstance(typ, (_RecordType, _SumType)) and typ.owned)
 
 
 def _typed_vector(typ):
@@ -1131,6 +1225,15 @@ _FILE_STATUS = _EnumType("FileStatus", "rv_file_status", (
     ("OutputCreate", "RV_COPY_OUTPUT_CREATE"), ("WriteError", "RV_COPY_WRITE"),
 ))
 
+_HANDLE_STATUS = _EnumType("HandleStatus", "rv_handle_status", (
+    ("Ok","RV_HANDLE_OK"), ("Closed","RV_HANDLE_CLOSED"),
+    ("AlreadyOpen","RV_HANDLE_ALREADY_OPEN"), ("InvalidPath","RV_HANDLE_INVALID_PATH"),
+    ("OpenError","RV_HANDLE_OPEN_ERROR"), ("InvalidLimit","RV_HANDLE_INVALID_LIMIT"),
+    ("WrongMode","RV_HANDLE_WRONG_MODE"), ("ReadError","RV_HANDLE_READ_ERROR"),
+    ("WriteError","RV_HANDLE_WRITE_ERROR"), ("CloseError","RV_HANDLE_CLOSE_ERROR"),
+    ("Eof","RV_HANDLE_EOF"),
+))
+
 _NET_STATUS = _EnumType("NetStatus", "rv_net_status", (
     ("Ok", "RV_NET_OK"), ("InvalidAddress", "RV_NET_INVALID_ADDRESS"),
     ("InvalidPort", "RV_NET_INVALID_PORT"), ("InvalidLimit", "RV_NET_INVALID_LIMIT"),
@@ -1162,7 +1265,7 @@ def _type_label(typ):
         return typ.name
     if isinstance(typ, tuple):
         return f"[{_type_label(typ[0])}; {typ[1]}]"
-    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes", "string": "str", "f64": "f64", **{name: name for name in _WIDTHS}}[typ]
+    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes", "file_handle": "FileHandle", "string": "str", "f64": "f64", **{name: name for name in _WIDTHS}}[typ]
 _ARITH = {"+": "rv_add", "-": "rv_sub", "*": "rv_mul", "%": "rv_mod"}
 
 
@@ -1193,7 +1296,7 @@ class _Emitter:
         self.old = {}
         self.array_types = set()
         self.records = {}
-        self.enums = {'FileStatus': _FILE_STATUS, 'NetStatus': _NET_STATUS, 'ServerStatus': _SERVER_STATUS}
+        self.enums = {'FileStatus': _FILE_STATUS, 'HandleStatus': _HANDLE_STATUS, 'NetStatus': _NET_STATUS, 'ServerStatus': _SERVER_STATUS}
         self.record_declarations = []
         self.typed_vector_helpers = {}
         self.return_type = None
@@ -1249,8 +1352,8 @@ class _Emitter:
             if len(args) != 1 or args[0].startswith(("&", "[")):
                 self.err(node, "Vec requires one named or owned vector element type")
             elem = self.annotation(node, args[0])
-            if isinstance(elem, (tuple, _RefType, _SliceType)):
-                self.err(node, "Vec elements cannot be arrays or borrowed values")
+            if isinstance(elem, (tuple, _RefType, _SliceType)) or elem == "file_handle":
+                self.err(node, "Vec elements cannot be arrays, borrowed values or file handles")
             return _VectorType(elem)
         if annotation in self.enums:
             return self.enums[annotation]
@@ -1277,7 +1380,8 @@ class _Emitter:
         return self.annotation(node, annotation) if annotation else "int"
 
     def transfer(self, typ, value, line):
-        helper = f"{typ.c_name}_take" if isinstance(typ, (_RecordType, _SumType)) else "rv_take"
+        helper = ("rv_file_take" if typ=="file_handle" else
+                  f"{typ.c_name}_take" if isinstance(typ, (_RecordType, _SumType)) else "rv_take")
         return f"{helper}(&({value}), {line})"
 
     def vector_helper(self, typ):
@@ -1299,6 +1403,8 @@ class _Emitter:
         return name
 
     def drop(self, typ, value):
+        if typ == "file_handle":
+            return f"rv_file_drop(&({value}));"
         if isinstance(typ, (_RecordType, _SumType)):
             return f"{typ.c_name}_drop(&({value}));"
         if _typed_vector(typ):
@@ -1563,12 +1669,12 @@ class _Emitter:
         name = e.args[0].name
         typ, cname = self.lookup(e, name, borrowing=True)
         if not _owned(typ) or name in self.ref_params:
-            self.err(e, "move() requires a uniquely owned local heap buffer")
+            self.err(e, "move() requires a uniquely owned local resource")
         if self.active_loans.get(name):
             self.err(e, f"Cannot move {name!r} during an active loan")
         owner_scope = next((i for i, owners in enumerate(self.owner_scopes) if cname in owners), -1)
         if owner_scope < 0:
-            self.err(e, "Not an owned local buffer")
+            self.err(e, "Not an owned local resource")
         if self.loop_scopes and owner_scope < self.loop_scopes[-1]:
             self.err(e, "Cannot move an outer owner in a repeating loop")
         self.moved.add(cname)
@@ -1592,7 +1698,7 @@ class _Emitter:
             if name == "pop" and len(e.args) == 1 and isinstance(e.args[0], a.BorrowExpr):
                 typ = self.borrow_target_type(e.args[0])
                 return isinstance(typ, _VectorType) and _owned(typ.element)
-            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field") or (
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "file_handle") or (
                 name in self.functions and _owned(self.functions[name][2])) or (
                 name in self.records and self.records[name][0].owned)
         return False
@@ -1627,6 +1733,12 @@ class _Emitter:
         name = e.callee.name
         if name == "move":
             return self.take(e)
+        if name == "file_handle":
+            if e.args or self.contract:
+                self.err(e,"file_handle() requires no arguments outside contracts")
+            value=self.fresh()
+            self.emit(f"rv_file_handle {value} = rv_file_new();")
+            return "file_handle",value
         if name == "pop":
             return self.vector_operation(e, name, want_owner=True)
         if name == "take_field":
@@ -1912,7 +2024,7 @@ class _Emitter:
         seen.add(name)
         effects = {"tcp_serve", "tcp_exchange", "try_read_file", "try_write_file_new",
                    "copy_file_new", "read_file", "write_file_new", "read_byte",
-                   "write_byte", "say_utf8", "parallel_pair", "exit_status"}
+                   "write_byte", "say_utf8", "parallel_pair", "exit_status"} | _HANDLE_INTRINSICS
         def visit(value):
             if isinstance(value, (tuple, list)):
                 for item in value:
@@ -1938,7 +2050,7 @@ class _Emitter:
     def intrinsic(self, e, name):
         if name == "view":
             self.err(e, "view() must be bound to a lexical let or passed to a Slice parameter; views cannot escape")
-        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field"):
+        if name in ("buffer", "move", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field","file_handle"):
             self.err(e, "Owned buffer expressions require a binding or owned return")
         if name in ("sum_range", "fill_range", "copy_range", "copy_within"):
             writes = name != "sum_range"
@@ -1980,9 +2092,41 @@ class _Emitter:
             finally:
                 for loan in reversed(loans):
                     self.release_loan(loan)
+        if name in _HANDLE_INTRINSICS:
+            return self.file_handle_operation(e,name)
         if name in ("push", "pop", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
+
+    def file_handle_operation(self,e,name):
+        if self.contract and name!="file_is_open":
+            self.err(e,"File handle I/O is not allowed in native contracts")
+        signatures={
+            "file_open_read": (_RefType("buffer",False),_RefType("file_handle",True)),
+            "file_open_write_new": (_RefType("buffer",False),_RefType("file_handle",True)),
+            "file_read": (_RefType("file_handle",True),_RefType("buffer",True),"int"),
+            "file_write": (_RefType("file_handle",True),_RefType("buffer",False)),
+            "file_flush": (_RefType("file_handle",True),),
+            "file_close": (_RefType("file_handle",True),),
+            "file_is_open": (_RefType("file_handle",False),),
+        }
+        types=signatures[name]
+        if len(e.args)!=len(types):
+            self.err(e,f"{name} expects {len(types)} arguments with explicit borrows")
+        loans=[]
+        try:
+            args=[self.borrow_arg(arg,typ,loans) if isinstance(typ,_RefType)
+                  else self.need(arg,self.expr(arg),typ) for arg,typ in zip(e.args,types)]
+            helper="rv_"+name
+            if name in ("file_open_read","file_open_write_new"):
+                helper="rv_file_open"
+                args.append("true" if name=="file_open_write_new" else "false")
+            args.append(str(e.span.line))
+            return self.temp("bool" if name=="file_is_open" else _HANDLE_STATUS,
+                             f"{helper}({', '.join(args)})")
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
 
     def vector_operation(self, e, name, *, want_owner=False):
         writes = name != "capacity"
@@ -2899,6 +3043,8 @@ class _Emitter:
             if field.name in fields:
                 self.err(field, f"Duplicate field {field.name!r}")
             field_type = self.annotation(field, field.type_annotation)
+            if field_type == "file_handle":
+                self.err(field,"FileHandle resources must be standalone owners, not record fields")
             size_bound += (field_type.size_bound if isinstance(field_type, (_RecordType, _SumType))
                            else 8 * field_type[1] if isinstance(field_type, tuple) else
                            32 if _owned(field_type) else 16 if field_type == "string" else 8)
@@ -2940,6 +3086,8 @@ class _Emitter:
             if annotation is None:
                 continue
             value_type = self.annotation(s, annotation)
+            if value_type == "file_handle":
+                self.err(s,"FileHandle resources must be standalone owners, not enum payloads")
             size = (value_type.size_bound if isinstance(value_type, (_RecordType, _SumType))
                     else 8 * value_type[1] if isinstance(value_type, tuple)
                     else 32 if _owned(value_type) else 16 if value_type == "string" else 8)
