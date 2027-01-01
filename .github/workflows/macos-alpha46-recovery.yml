@@ -1,26 +1,26 @@
-name: Rivet Alpha46 exact macOS recovery
+name: Rivet Alpha46 exact Intel macOS recovery
 on:
   push:
     branches: [codex/rivet-macos-recovery-alpha46]
 permissions:
   contents: read
 jobs:
-  exact-source-macos:
-    runs-on: macos-15
+  exact-source-macos-intel:
+    runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 199c7a2a32b4854f4fd84b61d6f91c5e386e6c33
           persist-credentials: false
-      - name: Verify exact Alpha46 source and Apple Silicon host
+      - name: Verify exact Alpha46 source and Intel Mac host
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "199c7a2a32b4854f4fd84b61d6f91c5e386e6c33"
           test "$(git rev-parse HEAD^{tree})" = "1313c9cf3bf4c58f1fb1b7b734e3d567c073f3b1"
           test "$(uname -s)" = Darwin
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           git log -1 --format='%H %T'
           sw_vers
           uname -m
@@ -52,7 +52,7 @@ jobs:
         run: python -m scripts.package_preview --output dist
       - uses: actions/upload-artifact@v4
         with:
-          name: rivet-alpha46-macos15-exact-preview
+          name: rivet-alpha46-macos15-intel-exact-preview
           path: dist/
           if-no-files-found: error
           retention-days: 14
