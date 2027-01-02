@@ -672,6 +672,57 @@ static uint64_t rv_binary_f64_bits(double value,int line) {
         rv_fail("non-finite binary64 field",line);
     return bits;
 }
+/* Checked byte sequence operations. Empty inputs may have null data.
+   Comparisons use unsigned byte ordering, not locale or text decoding. */
+static bool rv_bytes_equal(const uint8_t *a,int64_t an,const uint8_t *b,int64_t bn) {
+    return an==bn && (!an || memcmp(a,b,(size_t)an)==0);
+}
+static int64_t rv_bytes_compare(const uint8_t *a,int64_t an,const uint8_t *b,int64_t bn) {
+    int64_t n=an<bn ? an : bn;
+    int result=n ? memcmp(a,b,(size_t)n) : 0;
+    return result<0 ? -1 : result>0 ? 1 : an<bn ? -1 : an>bn ? 1 : 0;
+}
+static bool rv_bytes_starts_with(const uint8_t *a,int64_t an,const uint8_t *b,int64_t bn) {
+    return bn<=an && (!bn || memcmp(a,b,(size_t)bn)==0);
+}
+static bool rv_bytes_ends_with(const uint8_t *a,int64_t an,const uint8_t *b,int64_t bn) {
+    return bn<=an && (!bn || memcmp(a+(size_t)(an-bn),b,(size_t)bn)==0);
+}
+/* Knuth-Morris-Pratt: linear worst-case comparisons and no source copies.
+   Bound the prefix table to 256 KiB; empty and one-byte needles need none.
+   All checked errors precede allocation; all search exits drop the table. */
+static int64_t rv_bytes_find(const uint8_t *a,int64_t an,const uint8_t *b,int64_t bn,
+                             int64_t start,int line) {
+    if (start<0 || start>an) rv_fail("byte search offset out of bounds",line);
+    if (bn>65536) rv_fail("byte search needle exceeds 65536 bytes",line);
+    if (!bn) return start;
+    if (bn>an-start) return -1;
+    if (bn==1) {
+        const uint8_t *found=(const uint8_t *)memchr(a+(size_t)start,b[0],(size_t)(an-start));
+        return found ? (int64_t)(found-a) : -1;
+    }
+    rv_buffer table=rv_allocate(bn*(int64_t)sizeof(uint32_t),line);
+    uint32_t *prefix=(uint32_t *)table.data;
+    prefix[0]=0;
+    uint32_t matched=0;
+    for (uint32_t i=1;i<(uint32_t)bn;++i) {
+        while (matched && b[i]!=b[matched]) matched=prefix[matched-1];
+        if (b[i]==b[matched]) ++matched;
+        prefix[i]=matched;
+    }
+    matched=0;
+    int64_t result=-1;
+    for (int64_t i=start;i<an;++i) {
+        while (matched && a[i]!=b[matched]) matched=prefix[matched-1];
+        if (a[i]==b[matched]) ++matched;
+        if (matched==(uint32_t)bn) {
+            result=i-bn+1;
+            break;
+        }
+    }
+    rv_drop(&table);
+    return result;
+}
 /* Copy only within initialized element ranges. The emitter supplies the
    identical concrete element width, and no element references can escape. */
 static int64_t rv_vector_copy_range(rv_buffer *dst, int64_t at, const rv_buffer *src,
@@ -2392,10 +2443,11 @@ _RANDOM_INTRINSICS = {"random_bytes"}
 _BINARY_INTRINSICS = {f"{operation}_{typ}_{order}"
                       for operation in ("load", "store")
                       for typ in ("u16", "u32", "i64", "f64") for order in ("le", "be")}
+_BYTE_INTRINSICS = {"bytes_equal", "bytes_compare", "bytes_starts_with", "bytes_ends_with", "bytes_find"}
 _PATH_INTRINSICS = {"path_info", "dir_list"}
 _TIME_INTRINSICS = {"monotonic_ms", "unix_time_ms", "sleep_ms"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS | _TIME_INTRINSICS | _ENV_INTRINSICS | _RANDOM_INTRINSICS | _BINARY_INTRINSICS | _PATH_INTRINSICS
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS | _TIME_INTRINSICS | _ENV_INTRINSICS | _RANDOM_INTRINSICS | _BINARY_INTRINSICS | _BYTE_INTRINSICS | _PATH_INTRINSICS
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FilePositionStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "EnvStatus", "RandomStatus", "PathStatus", "DirStatus", "Vec", "Slice"}
 
 
@@ -3604,6 +3656,8 @@ class _Emitter:
         visit(target.contracts)
 
     def intrinsic(self, e, name):
+        if name in _BYTE_INTRINSICS:
+            return self.byte_sequence(e,name)
         if name in _BINARY_INTRINSICS:
             return self.binary_field(e,name)
         if name == "random_bytes":
@@ -3738,6 +3792,31 @@ class _Emitter:
         if name in ("push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
+
+    def byte_sequence(self,e,name):
+        searching=name=="bytes_find"
+        if self.contract or len(e.args)!=(3 if searching else 2):
+            self.err(e,f"{name} expects two shared byte buffers or views"
+                     + (", i64 start" if searching else "") + " outside contracts")
+        loans=[]
+        args=[]
+        try:
+            for target in e.args[:2]:
+                if self.is_slice_call(target) or (isinstance(target,a.BorrowExpr)
+                        and isinstance(self.borrow_target_type(target),_SliceType)):
+                    span=self.borrow_view_arg(target,_SliceType("byte",False),loans)
+                    data,length=f"{span}.data",f"{span}.len"
+                else:
+                    ptr=self.borrow_arg(target,_RefType("buffer",False),loans)
+                    data,length=f"({ptr})->data",f"({ptr})->len"
+                args.extend([f"(const uint8_t *)({data})",length])
+            if searching:
+                args.extend([self.need(e.args[2],self.expr(e.args[2]),"int"),str(e.span.line)])
+            typ="int" if searching or name=="bytes_compare" else "bool"
+            return self.temp(typ,f"rv_{name}({', '.join(args)})")
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
 
     def binary_field(self,e,name):
         operation,kind,order=name.split("_")

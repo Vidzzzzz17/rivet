@@ -393,7 +393,26 @@ say write_file_new(&output,&data)
             "wide fields changed input file")
     require((root/"wide-fields-output.bin").read_bytes()==bytes.fromhex("000000000000008080000000000000000100000000000000"),
             "installed native signed/finite 64-bit encoding differs from independent oracle")
+    # Binary search on an installed compiler, with NUL and high bytes.
+    fixture=root/"byte-search-input.bin"
+    fixture.write_bytes(bytes.fromhex("00ff0080ff0080ff"))
+    source=root/"byte-search.rvt"
+    source.write_text("""let input=bytes_from("byte-search-input.bin")
+let data=read_file(&input,8)
+let pattern=view(&data,2,5)
+say bytes_find(&data,&pattern,0)
+say bytes_find(&data,&pattern,3)
+say bytes_find(&data,&pattern,6)
+say bytes_equal(&pattern,view(&data,5,8))
+say bytes_compare(view(&data,0,1),view(&data,1,2))
+say bytes_starts_with(&data,&pattern)
+say bytes_ends_with(&data,&pattern)
+""",encoding="utf-8")
+    binary=root/("byte-search"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["2","5","-1","true","-1","false","true"])
+    require(fixture.read_bytes()==bytes.fromhex("00ff0080ff0080ff"),"byte search changed input file")
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search, two foreign adapters.")
