@@ -145,3 +145,39 @@ Unicode filename support, directory enumeration, or filesystem mutation
 is implied. Contracts, restricted C libraries, pure workers and scoped
 TCP handlers reject the effect. Metadata errors are recoverable, including
 unrepresentable sizes; no truncation or fallback to reading file contents.
+
+## Bounded directory listing (Alpha 58)
+
+`dir_list(&path,&mut output,limit)` reads only immediate child basenames,
+not file contents, and returns `DirStatus`. A successful output is a byte
+buffer of NUL-terminated names, in host enumeration order, excluding
+`.` and `..`. No sorting, recursion, filtering, or implicit traversal of
+listed child entries. Dotfiles and directories are included. Empty
+directories yield zero bytes. To decode, scan for zero bytes; a filename
+can contain a newline. POSIX preserves native bytes (which may not be
+UTF-8 on filesystems that allow arbitrary bytes; others reject such names
+at creation); Windows encodes each UTF-16 name as strict UTF-8.
+
+```rivet
+let path=bytes_from(".")
+let names=buffer(0)
+if dir_list(&path,&mut names,16384)==DirStatus.Ok
+    say len(names)
+end
+```
+
+Paths are 1–4096 printable ASCII bytes as in native file I/O. Windows
+rejects wildcards and bare drive-relative names like `C:`. Limit is
+0–16 MiB, including every name's NUL terminator. Scratch allocation is
+bounded by the limit; allocation failure traps. `Ok` commits the full
+listing; `InvalidPath`, `InvalidLimit`, `OpenError`, `ReadError`,
+`TooLarge`, `EncodingError`, and `CloseError` preserve the previous
+output, with handles closed on every normal return path. No partial
+results or silent truncation. Uses POSIX opendir/readdir/closedir and
+Windows FindFirstFileW/FindNextFileW/FindClose. Results can change while
+enumerating; this is not an atomic snapshot or a link-safe filesystem
+sandbox. Host path resolution may follow links, and the OS can block on
+slow filesystems. The API does not enforce a time deadline, identify entry
+types, or provide recursive walking. Callers must treat names as untrusted
+data. The native checker forbids this effect in contracts, pure workers,
+restricted C libraries and scoped TCP handlers.

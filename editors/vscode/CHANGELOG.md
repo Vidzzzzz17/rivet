@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Highlight the native DirStatus type introduced in Rivet Alpha 58.
+
 ## 0.1.3
 
 - Highlight the native PathStatus type introduced in Rivet Alpha 57.
