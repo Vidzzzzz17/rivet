@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a58 (development preview)
+## 1.2.0a59 (development preview)
+
+- Shared bounded native path handling for directory listing, metadata, trapping and recoverable reads, exclusive writes/copies, and persistent file handles. Windows strictly converts UTF-8 to UTF-16; POSIX preserves all non-NUL bytes. Actual list-to-read and copy fixtures cover Unicode, raw POSIX bytes where supported, malformed Windows input, embedded NUL, size bounds and preservation of existing files.
+
+## 1.2.0a58
 
 - Bounded native nonrecursive directory listing with `dir_list(&path,&mut output,limit)`, typed recoverable status, unambiguous NUL-terminated basenames, native POSIX bytes / strict Windows UTF-8 conversion, and transactionally preserved output on failure. Independent filesystem fixtures, checked loans and effect restrictions, repeated failure/heap checks and installed compiler acceptance.
 

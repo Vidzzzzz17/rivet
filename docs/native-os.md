@@ -22,9 +22,11 @@ path rather than overwriting it.
 | `write_file_new(&path, &data)` | exclusive new binary file creation; returns number written as i64 |
 
 All file paths use owned byte buffers (borrowed read-only at the call site),
-1..4096 bytes of printable ASCII. The runtime rejects embedded NUL, control
-bytes and non-ASCII file paths; Unicode paths are future work. Argument byte
-encoding follows the platform C runtime. File data may contain arbitrary
+1..4096 bytes without embedded NUL. Since Alpha 59, POSIX preserves opaque
+path bytes and Windows requires strict UTF-8 (no ASCII control bytes),
+converted to UTF-16 for filesystem calls. Argument byte encoding still
+follows the platform C runtime; Windows command-line argument decoding
+is not guaranteed UTF-8. File data may contain arbitrary
 byte values, including NUL and 0xff. Reads beyond the declared limit fail
 rather than truncating, and reads of empty files work at a zero limit.
 Allocation, I/O and open failures trap with a source line. A write failure
@@ -34,12 +36,12 @@ by this API. File I/O uses subprocess-independent C runtime library calls.
 OS operations cannot run within native contracts. They use the permissions of
 the running process and are not sandboxed. A program may open files chosen by
 its arguments; the caller is responsible for the paths. There is not yet
-directory traversal, arbitrary file handles, general networking, subprocesses,
-asynchronous I/O, foreign pointers or general OS system call access.
+recursive directory traversal, subprocesses, asynchronous I/O, foreign
+pointers or general OS system call access.
 
 Alpha 12 adds [recoverable file read/write and bounded IPv4 TCP exchange](native-io.md).
 Alpha 28 adds [scoped TCP listeners with native handlers](native-io.md#alpha-28-scoped-tcp-listeners).
-For recoverable copy errors and explicit process exit statuses, see [native enums](native-enums.md). The earlier trapping APIs above remain unchanged.
+For recoverable copy errors and explicit process exit statuses, see [native enums](native-enums.md). The earlier trapping APIs retain their error semantics.
 
 ## Shared atomic concurrency (Alpha 43)
 
@@ -120,8 +122,8 @@ and [WideCharToMultiByte](https://learn.microsoft.com/windows/win32/api/stringap
 
 ## Read-only path metadata (Alpha 57)
 
-`path_info(&path,&mut size)` accepts a borrowed bytes path (1–4096 printable
-ASCII bytes, matching native file I/O) and an exclusive i64 output borrow.
+`path_info(&path,&mut size)` accepts a borrowed bytes path (1–4096 non-NUL bytes,
+with platform encoding as above) and an exclusive i64 output borrow.
 It queries host metadata without opening or reading file contents.
 
 ```rivet
@@ -140,9 +142,8 @@ An explicitly named final symlink/reparse point is classified as Other
 where the OS reports it as such (including dangling POSIX links). Parent
 components, trailing separators and OS path normalization are resolved
 by the host. This is a snapshot, not a capability or authorization check:
-paths can change immediately afterwards. No sandbox, link-safe file open,
-Unicode filename support, directory enumeration, or filesystem mutation
-is implied. Contracts, restricted C libraries, pure workers and scoped
+paths can change immediately afterwards. No sandbox, link-safe file open, directory enumeration, or filesystem
+mutation is implied by metadata alone. Contracts, restricted C libraries, pure workers and scoped
 TCP handlers reject the effect. Metadata errors are recoverable, including
 unrepresentable sizes; no truncation or fallback to reading file contents.
 
@@ -166,8 +167,8 @@ if dir_list(&path,&mut names,16384)==DirStatus.Ok
 end
 ```
 
-Paths are 1–4096 printable ASCII bytes as in native file I/O. Windows
-rejects wildcards and bare drive-relative names like `C:`. Limit is
+Paths use the same 1–4096-byte platform encoding as native file I/O.
+Windows rejects wildcards and bare drive-relative names like `C:`. Limit is
 0–16 MiB, including every name's NUL terminator. Scratch allocation is
 bounded by the limit; allocation failure traps. `Ok` commits the full
 listing; `InvalidPath`, `InvalidLimit`, `OpenError`, `ReadError`,
@@ -181,3 +182,44 @@ slow filesystems. The API does not enforce a time deadline, identify entry
 types, or provide recursive walking. Callers must treat names as untrusted
 data. The native checker forbids this effect in contracts, pure workers,
 restricted C libraries and scoped TCP handlers.
+
+## Native path interoperability (Alpha 59)
+
+A filename returned by `dir_list` can be used without lossy re-encoding in
+`path_info`, `read_file`, `try_read_file`, `write_file_new`,
+`try_write_file_new`, `copy_file_new` and persistent file opens. Build the
+path from the parent, a separator and the exact NUL-delimited basename.
+
+```rivet
+let parent=bytes_from("資料")
+let names=buffer(0)
+if dir_list(&parent,&mut names,65536)==DirStatus.Ok
+    let start=0
+    for i in 0..len(names)
+        if names[i]==u8(0)
+            let path=slice_bytes(&parent,0,len(parent))
+            let slash=bytes_from("/")
+            let name=slice_bytes(&names,start,i)
+            append_bytes(&mut path,&slash)
+            append_bytes(&mut path,&name)
+            let size=0
+            if path_info(&path,&mut size)==PathStatus.RegularFile
+                say size
+            end
+            start=i+1
+        end
+    end
+end
+```
+
+POSIX copies raw non-NUL bytes into a bounded C path, including byte sequences
+that are not UTF-8 where the filesystem permits them. Windows uses
+MultiByteToWideChar with MB_ERR_INVALID_CHARS and wide path operations;
+invalid UTF-8 and ASCII control bytes are rejected. Exclusive output creation
+uses the wide CRT open with create/exclusive flags, never truncating existing
+paths. OS path-length limits, normalization, permissions, links and special
+files still apply. Not a filesystem sandbox, automatic long-path support,
+or universal filename encoding conversion. Windows narrow CRT argv decoding
+is unchanged; use explicit UTF-8 source strings or discovered native name
+buffers for Unicode paths. Read failures remain transactional; failed writes
+may leave partial newly created files.

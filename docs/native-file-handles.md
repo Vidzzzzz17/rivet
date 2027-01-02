@@ -36,8 +36,8 @@ All operations except the constructor and open-state predicate return
 `HandleStatus`: `Ok`, `Closed`, `AlreadyOpen`, `InvalidPath`,
 `OpenError`, `InvalidLimit`, `WrongMode`, `ReadError`, `WriteError`,
 `CloseError`, or `Eof`. An already open handle is not silently replaced.
-Path validation currently accepts the same nonempty printable ASCII paths
-(up to 4096 bytes) as existing native file APIs.
+Path validation accepts the same non-NUL native path bytes (1–4096,
+strict UTF-8 without ASCII controls on Windows) as other native file APIs.
 
 ## Ownership and lifetime
 
