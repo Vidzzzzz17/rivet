@@ -346,7 +346,30 @@ say len(a)
     binary=root/("entropy"+suffix)
     run(rivet,"build",source,"-o",binary)
     run(binary,expected=["true","prior","true","true","513","513","true","true","0"])
+    # Independent file-format fixture: decode a fixed header, transform it
+    # in borrowed byte views and verify exact native output bytes.
+    fixture=root/"binary-fields-input.bin"
+    fixture.write_bytes(bytes.fromhex("a51234785634125a"))
+    source=root/"binary-fields.rvt"
+    source.write_text("""let input=bytes_from("binary-fields-input.bin")
+let output=bytes_from("binary-fields-output.bin")
+let data=read_file(&input,8)
+say load_u16_be(&data,1)
+say load_u32_le(view(&data,3,7),0)
+if true
+    let fields=view(&mut data,1,7)
+    say store_u16_le(&mut fields,0,u16(4660))
+    say store_u32_be(&mut fields,2,u32(305419896))
+end
+say write_file_new(&output,&data)
+""",encoding="utf-8")
+    binary=root/("binary-fields"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["4660","305419896","2","4","8"])
+    require(fixture.read_bytes()==bytes.fromhex("a51234785634125a"),"binary fields changed input file")
+    require((root/"binary-fields-output.bin").read_bytes()==bytes.fromhex("a53412123456785a"),
+            "installed native binary encoding differs from independent oracle")
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields, two foreign adapters.")

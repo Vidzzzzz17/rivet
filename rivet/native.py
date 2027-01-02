@@ -601,6 +601,34 @@ static int64_t rv_range(int64_t start, int64_t end, int64_t length, int l) {
         rv_fail("slice range out of bounds", l);
     return end - start;
 }
+/* Decode/encode byte sequences without unaligned typed loads,
+   host byte-order assumptions or allocation. Check the whole width before
+   pointer arithmetic or mutation, even for an empty slice descriptor. */
+static size_t rv_binary_offset(int64_t offset,int64_t length,unsigned width,int line) {
+    if (offset<0 || offset>length || (int64_t)width>length-offset)
+        rv_fail("binary field out of bounds",line);
+    return (size_t)offset;
+}
+static uint32_t rv_binary_load(const uint8_t *data,int64_t length,int64_t offset,
+                               unsigned width,bool little,int line) {
+    const uint8_t *p=data+rv_binary_offset(offset,length,width,line);
+    uint32_t value=0;
+    for (unsigned i=0;i<width;++i) {
+        unsigned index=little ? width-1-i : i;
+        value=(value<<8) | (uint32_t)p[index];
+    }
+    return value;
+}
+static int64_t rv_binary_store(uint8_t *data,int64_t length,int64_t offset,
+                               unsigned width,bool little,uint32_t value,int line) {
+    uint8_t *p=data+rv_binary_offset(offset,length,width,line);
+    for (unsigned i=0;i<width;++i) {
+        unsigned index=little ? i : width-1-i;
+        p[index]=(uint8_t)(value & UINT32_C(255));
+        value>>=8;
+    }
+    return (int64_t)width;
+}
 /* Copy only within initialized element ranges. The emitter supplies the
    identical concrete element width, and no element references can escape. */
 static int64_t rv_vector_copy_range(rv_buffer *dst, int64_t at, const rv_buffer *src,
@@ -2318,10 +2346,13 @@ _HANDLE_INTRINSICS = {"file_handle", "file_open_read", "file_open_write_new", "f
                       "file_write", "file_flush", "file_close", "file_is_open", "file_seek", "file_tell"}
 _ENV_INTRINSICS = {"env_read"}
 _RANDOM_INTRINSICS = {"random_bytes"}
+_BINARY_INTRINSICS = {f"{operation}_{typ}_{order}"
+                      for operation in ("load", "store")
+                      for typ in ("u16", "u32") for order in ("le", "be")}
 _PATH_INTRINSICS = {"path_info", "dir_list"}
 _TIME_INTRINSICS = {"monotonic_ms", "unix_time_ms", "sleep_ms"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS | _TIME_INTRINSICS | _ENV_INTRINSICS | _RANDOM_INTRINSICS | _PATH_INTRINSICS
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS | _TIME_INTRINSICS | _ENV_INTRINSICS | _RANDOM_INTRINSICS | _BINARY_INTRINSICS | _PATH_INTRINSICS
 _RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FilePositionStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "EnvStatus", "RandomStatus", "PathStatus", "DirStatus", "Vec", "Slice"}
 
 
@@ -3530,6 +3561,8 @@ class _Emitter:
         visit(target.contracts)
 
     def intrinsic(self, e, name):
+        if name in _BINARY_INTRINSICS:
+            return self.binary_field(e,name)
         if name == "random_bytes":
             if self.contract or len(e.args) != 2:
                 self.err(e, "random_bytes requires &mut output, i64 count outside contracts")
@@ -3662,6 +3695,43 @@ class _Emitter:
         if name in ("push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
+
+    def binary_field(self,e,name):
+        operation,typ,order=name.split("_")
+        writes=operation=="store"
+        arity=3 if writes else 2
+        if self.contract or len(e.args)!=arity:
+            self.err(e,f"{name} expects {'&mut' if writes else '&'} byte buffer or view, i64 offset"
+                     + (f", {typ} value" if writes else "") + " outside contracts")
+        target=e.args[0]
+        loans=[]
+        try:
+            # Existing borrow-view machinery authenticates the exact byte
+            # element type, liveness, mutability and lifetime. Byte buffers
+            # use normal exclusive/shared projected borrow machinery.
+            if self.is_slice_call(target) or (isinstance(target,a.BorrowExpr)
+                    and isinstance(self.borrow_target_type(target),_SliceType)):
+                span=self.borrow_view_arg(target,_SliceType("byte",writes),loans)
+                data=f"{span}.data"
+                length=f"{span}.len"
+            else:
+                ptr=self.borrow_arg(target,_RefType("buffer",writes),loans)
+                data=f"({ptr})->data"
+                length=f"({ptr})->len"
+            # The borrow is held during offset and value evaluation.
+            offset=self.need(e.args[1],self.expr(e.args[1]),"int")
+            width=2 if typ=="u16" else 4
+            little="true" if order=="le" else "false"
+            line=e.span.line
+            qualifier="" if writes else "const "
+            args=f"({qualifier}uint8_t *)({data}), {length}, {offset}, {width}, {little}"
+            if writes:
+                value=self.need(e.args[2],self.expr(e.args[2]),typ)
+                return self.temp("int",f"rv_binary_store({args}, (uint32_t)({value}), {line})")
+            return self.temp(typ,f"({self.ctype(typ)})rv_binary_load({args}, {line})")
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
 
     def parallel_map(self, e):
         if self.contract or len(e.args) != 3:
