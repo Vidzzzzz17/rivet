@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a68 (development preview)
+## 1.2.0a69 (development preview)
+
+- Bounded native direct child process execution with explicit argument vector, timeout and recoverable outcomes; no implicit shell or unrelated handle inheritance.
+
+## 1.2.0a68
 
 - Checked native ASCII integer parsing and formatting across bases 2–36, with signed extrema, explicit parse statuses, and no partial writes on failure.
 

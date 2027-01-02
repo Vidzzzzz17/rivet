@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- Highlight ProcessStatus for bounded direct child process execution.
+
 ## 0.1.8
 
 - Highlight IntParseStatus for checked integer text conversion.
