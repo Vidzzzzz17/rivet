@@ -249,3 +249,36 @@ targeting MSVC pass `-Xlinker /entry:wmainCRTStartup`. Rivet's native build
 selects these flags from the compiler target. Programs not using argument
 intrinsics retain the ordinary entry point; libraries have no process entry.
 The OS and invoking shell still determine which arguments reach the process.
+
+## Bounded native operating-system entropy (Alpha 62)
+
+```rivet
+let token = buffer(0)
+let status = random_bytes(&mut token, 32)
+if status == RandomStatus.Ok
+    say len(token)
+end
+```
+
+`random_bytes(&mut output, count)` fills a new independent owned byte buffer
+of exactly the requested count (0–65,536 inclusive). Returns
+`RandomStatus.Ok`, `InvalidLimit` or `SourceError`. Invalid counts and
+OS entropy failures leave the previous output intact; success replaces it.
+Zero replaces the output with an empty buffer without requesting entropy.
+Allocation failure follows the existing native allocation trap behavior.
+
+Windows uses BCryptGenRandom with the system-preferred provider; Linux
+and macOS use getentropy in chunks of at most 256 bytes. A failed chunk
+discards the entire temporary result. No clock, process PRNG, or weaker
+fallback is used. Windows native builds link bcrypt only when required;
+when compiling raw emitted C with `RIVET_RANDOM` on Windows, add
+`-lbcrypt` to the GCC-compatible compiler command. Supported hosts are
+Windows, Linux and macOS; other native hosts do not compile this operation.
+
+Always inspect the returned status before treating the bytes as new random
+material. The OS provider controls its entropy and may block, particularly
+during early initialization. This operation does not provide a deadline,
+secret-memory zeroization, key custody, cryptographic protocol or independent
+cryptographic certification. It is an explicit OS effect, not allowed in
+contracts, isolated workers, TCP handlers or scalar C ABI exports. Active
+incompatible loans prevent output replacement.
