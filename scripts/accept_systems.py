@@ -455,7 +455,31 @@ say write_file_new(&output,&data)
     run(binary,expected=["4","1","1","3","4","true","9"])
     require((root/"utf8-encoded.bin").read_bytes()==bytes.fromhex("0041e0a4a8f09f8c8d"),
             "installed Unicode scalar encoding differs from independent oracle")
+    # Parse the signed minimum from a real file, format in decimal and
+    # binary, and verify exact file bytes from the installed compiler.
+    fixture=root/"integer-input.txt"
+    fixture.write_bytes(b"-8000000000000000")
+    source=root/"integer-text.rvt"
+    source.write_text("""let path=bytes_from("integer-input.txt")
+let data=read_file(&path,17)
+let value=0
+say parse_i64(&data,16,&mut value)==IntParseStatus.Ok
+say value
+let output=buffer(i64_text_width(value,2))
+say format_i64(&mut output,0,value,2)
+let dest=bytes_from("integer-output.txt")
+say write_file_new(&dest,&output)
+let dec=buffer(i64_text_width(value,10))
+say format_i64(&mut dec,0,value,10)
+say_utf8(&dec)
+""",encoding="utf-8")
+    binary=root/("integer-text"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["true","-9223372036854775808","65","65","20","-9223372036854775808"])
+    require((root/"integer-output.txt").read_bytes()==b"-1"+b"0"*63,
+            "installed integer text encoding differs from independent oracle")
+    require(fixture.read_bytes()==b"-8000000000000000","integer parsing changed input")
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding and checked integer text conversion, two foreign adapters.")

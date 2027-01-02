@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a67 (development preview)
+## 1.2.0a68 (development preview)
+
+- Checked native ASCII integer parsing and formatting across bases 2–36, with signed extrema, explicit parse statuses, and no partial writes on failure.
+
+## 1.2.0a67
 
 - Checked native Unicode scalar encoding directly into borrowed byte destinations, with width calculation and no partial writes on failure.
 

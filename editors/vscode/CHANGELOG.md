@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- Highlight IntParseStatus for checked integer text conversion.
+
 ## 0.1.7
 
 - Highlight Utf8Status for checked Unicode scalar decoding.
