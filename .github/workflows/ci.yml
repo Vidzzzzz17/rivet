@@ -33,7 +33,7 @@ jobs:
       - name: Test editor extension and packaged checksum
         run: >-
           python -c "import hashlib, os, pathlib, subprocess, sys, zipfile;
-          p=pathlib.Path('editors/vscode/preview/rivet-language-0.1.1.vsix');
+          import json; meta=json.loads(pathlib.Path('editors/vscode/package.json').read_text()); p=pathlib.Path('editors/vscode/preview')/(meta['name']+'-'+meta['version']+'.vsix');
           expected=dict((name, digest) for digest,name in (line.split() for line in (p.parent/'SHA256SUMS').read_text().splitlines()))[p.name];
           assert hashlib.sha256(p.read_bytes()).hexdigest()==expected;
           z=zipfile.ZipFile(p);

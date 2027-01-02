@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a55 (development preview)
+## 1.2.0a56 (development preview)
+
+- Bounded process environment lookup with `EnvStatus`, explicit name/output borrows, checked limits and commit-on-success semantics. Native POSIX bytes and Windows UTF-8 conversion, empty/missing distinction, effect guards, six focused tests and installed compiler fixture. No mutation or enumeration.
+
+## 1.2.0a55
 
 - Native monotonic and Unix wall-clock milliseconds with checked timestamp conversion; bounded synchronous `sleep_ms(duration)` uses the same monotonic clock as socket deadlines, rechecks on wake/interruption, and returns measured elapsed milliseconds. Windows and POSIX implementations, effect guards, independent host-clock checks, POSIX signal-interruption/overflow tests, native UBSan and clean installed compiler acceptance. No async or real-time scheduling claim.
 
