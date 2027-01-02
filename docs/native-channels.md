@@ -65,3 +65,44 @@ On a Linux host with a working ThreadSanitizer runtime, run
 `PYTHONPATH=. python tests/native_channel_tsan.py` for a 10,000-message
 FIFO contention fixture. This is a targeted race test, not a whole-language
 soundness proof.
+
+## Channel groups (Alpha 71)
+
+`channel_group(&queue, worker, &arguments)` runs 1–8 joined native
+workers sharing one channel. Arguments are a shared `Vec[i64]` or
+`Slice[i64]` and are copied as scalar values into independent task
+records before launch. The worker signature is
+`fn(&ChannelI64,i64):i64` as with `channel_pair`. The result is a uniquely
+owned `Vec[i64]` in input order, regardless of completion order.
+
+```rivet
+fn send_or_receive(c:&ChannelI64,role:i64):i64
+    if role>=0
+        if channel_send(&c,role,1000)==ChannelStatus.Ok
+            return 1
+        end
+        return -1
+    end
+    let value=-1
+    if channel_receive(&c,1000,&mut value)==ChannelStatus.Ok
+        return value
+    end
+    return -1
+end
+
+let c=channel_i64(1)
+let args=[10,20,-1,-1]
+let outputs=channel_group(&c,send_or_receive,view(&args,0,4))
+say outputs[0]
+say outputs[1]
+```
+
+The first worker runs on the caller; up to seven additional native
+threads run concurrently. Both shared borrows are retained until
+every worker joins. The static restrictions on channel workers
+remain, including no recursive group launch or arbitrary I/O.
+Size outside 1–8 traps. This provides scoped multi-producer,
+multi-consumer communication, not a general detached executor or
+fairness guarantee. Each successful send/receive obeys FIFO;
+producer and consumer scheduling is nondeterministic. Programs must
+arrange termination (for example known counts or an explicit close).

@@ -705,6 +705,47 @@ static rv_pair rv_channel_pair(const rv_channel_handle *channel,rv_channel_worke
 #endif
     return (rv_pair){task.result,other};
 }
+/* Copy scalar arguments into independent task records before launching.
+   The channel and argument loans remain live until every worker joins.
+   The caller runs slot zero; successful results preserve argument order. */
+static rv_buffer rv_channel_group(const rv_channel_handle *channel,rv_channel_worker fn,
+                                  const int64_t *input,int64_t count,int line) {
+    (void)rv_channel_get(channel,line);
+    if (count<1 || count>8) rv_fail("channel group size must be 1..8",line);
+    rv_buffer output=rv_allocate(0,line);
+    rv_vector_reserve(&output,count,sizeof(int64_t),line);
+    rv_channel_task tasks[8];
+#ifdef _WIN32
+    HANDLE threads[7];
+#else
+    pthread_t threads[7];
+#endif
+    for (int64_t i=0;i<count;++i)
+        tasks[i]=(rv_channel_task){fn,channel,input[i],0};
+    for (int64_t i=1;i<count;++i) {
+#ifdef _WIN32
+        uintptr_t raw=_beginthreadex(NULL,0,rv_channel_start,&tasks[i],0,NULL);
+        if (!raw) rv_fail("cannot start channel group worker",line);
+        threads[i-1]=(HANDLE)raw;
+#else
+        if (pthread_create(&threads[i-1],NULL,rv_channel_start,&tasks[i])!=0)
+            rv_fail("cannot start channel group worker",line);
+#endif
+    }
+    tasks[0].result=fn(channel,tasks[0].argument);
+    for (int64_t i=1;i<count;++i) {
+#ifdef _WIN32
+        DWORD joined=WaitForSingleObject(threads[i-1],INFINITE);
+        BOOL closed=CloseHandle(threads[i-1]);
+        if (joined!=WAIT_OBJECT_0 || !closed) rv_fail("cannot join channel group worker",line);
+#else
+        if (pthread_join(threads[i-1],NULL)!=0) rv_fail("cannot join channel group worker",line);
+#endif
+    }
+    for (int64_t i=0;i<count;++i) ((int64_t *)output.data)[i]=tasks[i].result;
+    output.len=count;
+    return output;
+}
 #endif
 typedef struct {
     rv_worker fn;
@@ -2930,7 +2971,7 @@ _FLOAT_MATH = {
     **{f"f64_{name}": 2 for name in ("pow", "hypot", "atan2", "min", "max")},
     "f64_clamp": 3, "f64_fma": 3,
 }
-_CHANNEL_INTRINSICS = {"channel_i64", "channel_send", "channel_receive", "channel_close", "channel_pair"}
+_CHANNEL_INTRINSICS = {"channel_i64", "channel_send", "channel_receive", "channel_close", "channel_pair", "channel_group"}
 _ATOMIC_INTRINSICS = {"atomic_i64", "atomic_read", "atomic_exchange", "atomic_add", "atomic_compare_exchange", "atomic_pair"}
 _LISTENER_INTRINSICS = {"listener_handle", "listener_open", "listener_accept", "listener_close",
                         "listener_port", "listener_is_open"}
@@ -3706,7 +3747,7 @@ class _Emitter:
             if name in ("pop", "remove_at", "swap_remove") and len(e.args) == (1 if name == "pop" else 2) and isinstance(e.args[0], a.BorrowExpr):
                 typ = self.borrow_target_type(e.args[0])
                 return isinstance(typ, _VectorType) and _owned(typ.element)
-            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "take_member", "file_handle", "socket_handle", "listener_handle", "atomic_i64", "channel_i64", "parallel_map") or (
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "take_member", "file_handle", "socket_handle", "listener_handle", "atomic_i64", "channel_i64", "parallel_map", "channel_group") or (
                 name in self.functions and _owned(self.functions[name][2])) or (
                 name in self.records and self.records[name][0].owned)
         return False
@@ -3743,6 +3784,8 @@ class _Emitter:
             return self.take(e)
         if name == "parallel_map":
             return self.parallel_map(e)
+        if name == "channel_group":
+            return self.channel_group(e)
         if name == "channel_i64":
             if self.contract or len(e.args)!=1:
                 self.err(e,"channel_i64() requires i64 capacity outside contracts")
@@ -4545,12 +4588,40 @@ class _Emitter:
             for loan in reversed(loans):
                 self.release_loan(loan)
 
+    def channel_group(self,e):
+        if self.contract or len(e.args)!=3:
+            self.err(e,"channel_group requires &ChannelI64, worker, shared i64 vector or view outside contracts")
+        source,fn,arguments=e.args
+        owner=_RefType("channel_i64",False)
+        if not isinstance(fn,a.IdentExpr) or fn.name not in self.functions:
+            self.err(fn,"Channel group worker must name a declared native function")
+        c,params,result=self.functions[fn.name]
+        if params!=[owner,"int"] or result!="int":
+            self.err(fn,"Channel group signature must be fn(&ChannelI64,i64):i64")
+        self.worker(fn,fn.name,set(),"Channel group worker",allow_lane=False,allow_channel=True)
+        loans=[]
+        try:
+            ptr=self.borrow_arg(source,owner,loans)
+            if isinstance(arguments,a.BorrowExpr) and self.borrow_target_type(arguments)==_VectorType("int"):
+                argptr=self.borrow_arg(arguments,_RefType(_VectorType("int"),False),loans)
+                data,length=f"({argptr})->data",f"({argptr})->len"
+            else:
+                span=self.borrow_view_arg(arguments,_SliceType("int",False),loans)
+                data,length=f"{span}.data",f"{span}.len"
+            self.uses_channel = self.uses_threads = self.uses_time = True
+            out=self.fresh()
+            self.emit(f"rv_buffer {out}=rv_channel_group({ptr}, {c}, (const int64_t *)({data}), {length}, {e.span.line});")
+            return _VectorType("int"),out
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
+
     def channel_operation(self,e,name):
         if self.contract:
             self.err(e,"Channel state operations are not allowed in native contracts")
         self.uses_channel = self.uses_threads = self.uses_time = True
-        if name=="channel_i64":
-            self.err(e,"Channel owner construction requires a let binding or owned return")
+        if name in ("channel_i64","channel_group"):
+            self.err(e,"Channel owner construction or group result requires a let binding or owned return")
         owner=_RefType("channel_i64",False)
         arity={"channel_pair":5,"channel_close":1,"channel_send":3,"channel_receive":3}[name]
         if len(e.args)!=arity:
