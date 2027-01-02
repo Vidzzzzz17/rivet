@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11
+
+- Highlight ProcessHandle and ProcessState for owned asynchronous child lifetimes.
+
 ## 0.1.10
 
 - Highlight ChannelI64 and ChannelStatus for scoped native FIFO messaging.

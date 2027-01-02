@@ -315,6 +315,7 @@ static size_t rv_heap_live = 0;
 static size_t rv_file_live = 0;
 static size_t rv_socket_live = 0;
 static size_t rv_listener_live = 0;
+static size_t rv_process_live = 0;
 #endif
 static rv_buffer rv_allocate(int64_t length, int l) {
     if (length < 0 || length > INT64_C(16777216)) rv_fail("buffer length out of range", l);
@@ -416,6 +417,7 @@ static void rv_heap_check(void) {
     if (rv_socket_live != 0) rv_fail("unreleased native socket", 1);
     if (rv_listener_live != 0) rv_fail("unreleased native listener", 1);
     if (rv_file_live != 0) rv_fail("unreleased native file handle", 1);
+    if (rv_process_live != 0) rv_fail("unreleased native process handle", 1);
 #endif
 }
 typedef enum { RV_CHANNEL_OK, RV_CHANNEL_TIMEOUT, RV_CHANNEL_CLOSED } rv_channel_status;
@@ -1849,7 +1851,38 @@ typedef enum { RV_PROCESS_OK, RV_PROCESS_INVALID_PATH, RV_PROCESS_INVALID_ARGS,
                RV_PROCESS_INVALID_TIMEOUT, RV_PROCESS_SPAWN_ERROR,
                RV_PROCESS_TIMEOUT, RV_PROCESS_SIGNALED, RV_PROCESS_CONTROL_ERROR,
                RV_PROCESS_UNSUPPORTED } rv_process_status;
+typedef enum { RV_CHILD_OK, RV_CHILD_RUNNING, RV_CHILD_CLOSED, RV_CHILD_ALREADY_OPEN,
+               RV_CHILD_INVALID_PATH, RV_CHILD_INVALID_ARGS, RV_CHILD_INVALID_TIMEOUT,
+               RV_CHILD_SPAWN_ERROR, RV_CHILD_TIMEOUT, RV_CHILD_SIGNALED,
+               RV_CHILD_CONTROL_ERROR, RV_CHILD_UNSUPPORTED } rv_process_state;
 #ifdef RIVET_PROCESS
+typedef struct {
+#ifdef _WIN32
+    HANDLE native;
+#else
+    pid_t native;
+#endif
+    bool open;
+} rv_process_handle;
+static rv_process_handle rv_process_take(rv_process_handle *h,int line) {
+    (void)line;
+    rv_process_handle out=*h; *h=(rv_process_handle){0}; return out;
+}
+static void rv_process_acquired(rv_process_handle *h) {
+    h->open=true;
+#ifdef RIVET_TRACK_HEAP
+    ++rv_process_live;
+#endif
+}
+static void rv_process_released(rv_process_handle *h) {
+    *h=(rv_process_handle){0};
+#ifdef RIVET_TRACK_HEAP
+    if (!rv_process_live) rv_fail("unbalanced process handle drop",1);
+    --rv_process_live;
+#endif
+}
+static rv_process_state rv_process_terminate(rv_process_handle *h);
+
 #ifdef _WIN32
 static bool rv_process_put(WCHAR *line,size_t *used,WCHAR c) {
     if (*used>=32766) return false;
@@ -1890,9 +1923,8 @@ static bool rv_process_stop(pid_t pid) {
     return result==pid;
 }
 #endif
-static rv_process_status rv_process_run(const rv_buffer *path,const rv_buffer *arguments,
-                                        int64_t timeout,int64_t *output) {
-    if (timeout<1 || timeout>60000) return RV_PROCESS_INVALID_TIMEOUT;
+static rv_process_status rv_process_launch(const rv_buffer *path,const rv_buffer *arguments,
+                                           rv_process_handle *h) {
     rv_path_char executable[4097];
     if (!rv_try_path(path,executable) || !rv_process_path(executable))
         return RV_PROCESS_INVALID_PATH;
@@ -1925,22 +1957,13 @@ static rv_process_status rv_process_run(const rv_buffer *path,const rv_buffer *a
     memset(&process,0,sizeof(process));
     if (!CreateProcessW(executable,command,NULL,NULL,FALSE,CREATE_NO_WINDOW,
                         NULL,NULL,&startup,&process)) return RV_PROCESS_SPAWN_ERROR;
-    bool thread_closed=CloseHandle(process.hThread)!=0;
-    DWORD result=WaitForSingleObject(process.hProcess,(DWORD)timeout), code=0;
-    rv_process_status status=RV_PROCESS_CONTROL_ERROR;
-    if (result==WAIT_OBJECT_0) {
-        if (GetExitCodeProcess(process.hProcess,&code)) status=RV_PROCESS_OK;
-    } else {
-        /* Best-effort cleanup on timeout and wait failure; do not report
-           timeout as successfully controlled unless the child is reaped. */
-        bool stopped=TerminateProcess(process.hProcess,1)!=0;
-        DWORD done=WaitForSingleObject(process.hProcess,stopped ? INFINITE : 0);
-        if (result==WAIT_TIMEOUT && done==WAIT_OBJECT_0) status=RV_PROCESS_TIMEOUT;
+    h->native=process.hProcess; rv_process_acquired(h);
+    if (!CloseHandle(process.hThread)) {
+        if (rv_process_terminate(h)!=RV_CHILD_OK)
+            rv_fail("failed to clean up child after launch",1);
+        return RV_PROCESS_CONTROL_ERROR;
     }
-    bool closed=CloseHandle(process.hProcess)!=0;
-    if (!thread_closed || !closed) status=RV_PROCESS_CONTROL_ERROR;
-    if (status==RV_PROCESS_OK) *output=(int64_t)code;
-    return status;
+    return RV_PROCESS_OK;
 #else
 #if defined(__APPLE__) || (defined(__linux__) && defined(__GLIBC__) && (__GLIBC__>2 || (__GLIBC__==2 && __GLIBC_MINOR__>=34)))
     char storage[32][513]; char *argv[34];
@@ -1969,35 +1992,119 @@ static rv_process_status rv_process_run(const rv_buffer *path,const rv_buffer *a
     if (!error) error=posix_spawn_file_actions_addclosefrom_np(&actions,3);
 #endif
     pid_t child=-1;
-    int64_t start=rv_now_ms();
-    if (start<0 && !error) error=EINVAL;
     extern char **environ;
     if (!error) error=posix_spawn(&child,executable,&actions,&attrs,argv,environ);
     posix_spawnattr_destroy(&attrs); posix_spawn_file_actions_destroy(&actions);
     if (error) return RV_PROCESS_SPAWN_ERROR;
-    for (;;) {
-        int status=0;
-        pid_t result=waitpid(child,&status,WNOHANG);
-        if (result==child) {
-            if (WIFEXITED(status)) { *output=(int64_t)WEXITSTATUS(status); return RV_PROCESS_OK; }
-            if (WIFSIGNALED(status)) return RV_PROCESS_SIGNALED;
-            /* A traced child may report a stop; its PID is still owned. */
-        } else if (result<0 && errno!=EINTR) return RV_PROCESS_CONTROL_ERROR;
-        int64_t now=rv_now_ms();
-        if (now<start || now-start>=timeout) {
-            bool stopped=rv_process_stop(child);
-            return stopped && now>=start ? RV_PROCESS_TIMEOUT : RV_PROCESS_CONTROL_ERROR;
-        }
-        struct timespec delay={0,5000000L};
-        if (nanosleep(&delay,NULL)!=0 && errno!=EINTR) {
-            (void)rv_process_stop(child); return RV_PROCESS_CONTROL_ERROR;
-        }
-    }
+    h->native=child; rv_process_acquired(h);
+    return RV_PROCESS_OK;
 #else
-    (void)output; return RV_PROCESS_UNSUPPORTED;
+    (void)h; return RV_PROCESS_UNSUPPORTED;
 #endif
 #endif
 }
+
+/* Every terminal successful wait reaps/closes the owned direct child.
+   A timeout on an owned handle never implicitly terminates it. */
+static rv_process_state rv_process_wait(rv_process_handle *h,int64_t timeout,int64_t *output) {
+    if (timeout<0 || timeout>60000) return RV_CHILD_INVALID_TIMEOUT;
+    if (!h->open) return RV_CHILD_CLOSED;
+#ifdef _WIN32
+    DWORD waited=WaitForSingleObject(h->native,(DWORD)timeout);
+    if (waited==WAIT_TIMEOUT) return timeout ? RV_CHILD_TIMEOUT : RV_CHILD_RUNNING;
+    if (waited!=WAIT_OBJECT_0) return RV_CHILD_CONTROL_ERROR;
+    DWORD code;
+    bool got=GetExitCodeProcess(h->native,&code)!=0;
+    if (!CloseHandle(h->native)) return RV_CHILD_CONTROL_ERROR;
+    rv_process_released(h);
+    if (!got) return RV_CHILD_CONTROL_ERROR;
+    *output=(int64_t)code; return RV_CHILD_OK;
+#else
+    int64_t start=rv_now_ms();
+    if (start<0) return RV_CHILD_CONTROL_ERROR;
+    for (;;) {
+        int status=0;
+        pid_t observed=waitpid(h->native,&status,WNOHANG);
+        if (observed==h->native) {
+            if (WIFEXITED(status)) {
+                int64_t code=(int64_t)WEXITSTATUS(status);
+                rv_process_released(h); *output=code; return RV_CHILD_OK;
+            }
+            if (WIFSIGNALED(status)) {
+                rv_process_released(h); return RV_CHILD_SIGNALED;
+            }
+        } else if (observed<0 && errno!=EINTR) {
+            /* If an outside reaper violated ownership, never signal a PID
+               that can now have been reused. */
+            if (errno==ECHILD) rv_process_released(h);
+            return RV_CHILD_CONTROL_ERROR;
+        }
+        if (!timeout) return RV_CHILD_RUNNING;
+        int64_t now=rv_now_ms();
+        if (now<start) return RV_CHILD_CONTROL_ERROR;
+        if (now-start>=timeout) return RV_CHILD_TIMEOUT;
+        int64_t remaining=timeout-(now-start);
+        struct timespec delay={0,(long)(remaining<5 ? remaining : 5)*1000000L};
+        if (nanosleep(&delay,NULL)!=0 && errno!=EINTR) return RV_CHILD_CONTROL_ERROR;
+    }
+#endif
+}
+static rv_process_state rv_process_terminate(rv_process_handle *h) {
+    if (!h->open) return RV_CHILD_CLOSED;
+    int64_t ignored=0;
+    rv_process_state polled=rv_process_wait(h,0,&ignored);
+    if (polled==RV_CHILD_OK || polled==RV_CHILD_SIGNALED) return RV_CHILD_OK;
+    if (polled!=RV_CHILD_RUNNING) return RV_CHILD_CONTROL_ERROR;
+#ifdef _WIN32
+    bool stopped=TerminateProcess(h->native,1)!=0;
+    if (WaitForSingleObject(h->native,stopped ? INFINITE : 0)!=WAIT_OBJECT_0)
+        return RV_CHILD_CONTROL_ERROR;
+    if (!CloseHandle(h->native)) return RV_CHILD_CONTROL_ERROR;
+#else
+    if (!rv_process_stop(h->native)) {
+        if (errno==ECHILD) rv_process_released(h);
+        return RV_CHILD_CONTROL_ERROR;
+    }
+#endif
+    rv_process_released(h);
+    return RV_CHILD_OK;
+}
+static void rv_process_drop(rv_process_handle *h) {
+    if (h->open && rv_process_terminate(h)!=RV_CHILD_OK)
+        rv_fail("cannot confirm owned child cleanup",1);
+}
+static rv_process_state rv_process_start(rv_process_handle *h,const rv_buffer *path,
+                                         const rv_buffer *arguments) {
+    if (h->open) return RV_CHILD_ALREADY_OPEN;
+    switch (rv_process_launch(path,arguments,h)) {
+        case RV_PROCESS_OK: return RV_CHILD_OK;
+        case RV_PROCESS_INVALID_PATH: return RV_CHILD_INVALID_PATH;
+        case RV_PROCESS_INVALID_ARGS: return RV_CHILD_INVALID_ARGS;
+        case RV_PROCESS_SPAWN_ERROR: return RV_CHILD_SPAWN_ERROR;
+        case RV_PROCESS_UNSUPPORTED: return RV_CHILD_UNSUPPORTED;
+        default: return RV_CHILD_CONTROL_ERROR;
+    }
+}
+/* Synchronous compatibility wrapper preserves old status variants and
+   terminates/reaps on timeout. It shares launch and ownership handling. */
+static rv_process_status rv_process_run(const rv_buffer *path,const rv_buffer *arguments,
+                                        int64_t timeout,int64_t *output) {
+    if (timeout<1 || timeout>60000) return RV_PROCESS_INVALID_TIMEOUT;
+    rv_process_handle h={0};
+    rv_process_status status=rv_process_launch(path,arguments,&h);
+    if (status!=RV_PROCESS_OK) return status;
+    rv_process_state waited=rv_process_wait(&h,timeout,output);
+    if (waited==RV_CHILD_OK) return RV_PROCESS_OK;
+    if (waited==RV_CHILD_SIGNALED) return RV_PROCESS_SIGNALED;
+    if (h.open) {
+        rv_process_state stopped=rv_process_terminate(&h);
+        if (stopped!=RV_CHILD_OK && h.open)
+            rv_fail("cannot confirm synchronous child cleanup",1);
+        if (stopped!=RV_CHILD_OK) return RV_PROCESS_CONTROL_ERROR;
+    }
+    return waited==RV_CHILD_TIMEOUT ? RV_PROCESS_TIMEOUT : RV_PROCESS_CONTROL_ERROR;
+}
+
 #endif
 #ifdef RIVET_NET
 #ifdef _WIN32
@@ -2962,8 +3069,8 @@ static int64_t rv_mod(int64_t x, int64_t y, int l) {
 _WIDTHS = {"i16": "int16_t", "u16": "uint16_t", "i32": "int32_t", "u32": "uint32_t"}
 _NUMBERS = {"int", "byte", *_WIDTHS}
 _SCALARS = _NUMBERS | {"bool", "f64"}
-_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "file_handle": "rv_file_handle", "socket_handle": "rv_socket_handle", "listener_handle": "rv_listener_handle", "atomic_i64": "rv_atomic_handle", "channel_i64": "rv_channel_handle", "string": "rv_str", "f64": "double", **_WIDTHS}
-_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "FileHandle": "file_handle", "SocketHandle": "socket_handle", "ListenerHandle": "listener_handle", "AtomicI64": "atomic_i64", "ChannelI64": "channel_i64", "str": "string", "f64": "f64", **{name: name for name in _WIDTHS}}
+_TYPES = {"int": "int64_t", "bool": "bool", "byte": "uint8_t", "buffer": "rv_buffer", "file_handle": "rv_file_handle", "socket_handle": "rv_socket_handle", "listener_handle": "rv_listener_handle", "atomic_i64": "rv_atomic_handle", "channel_i64": "rv_channel_handle", "process_handle": "rv_process_handle", "string": "rv_str", "f64": "double", **_WIDTHS}
+_ANNOTATIONS = {"i64": "int", "bool": "bool", "u8": "byte", "bytes": "buffer", "FileHandle": "file_handle", "SocketHandle": "socket_handle", "ListenerHandle": "listener_handle", "AtomicI64": "atomic_i64", "ChannelI64": "channel_i64", "ProcessHandle": "process_handle", "str": "string", "f64": "f64", **{name: name for name in _WIDTHS}}
 _FLOAT_MATH = {
     **{f"f64_{name}": 1 for name in ("sqrt", "abs", "floor", "ceil", "trunc", "round",
                                      "sin", "cos", "tan", "asin", "acos", "atan",
@@ -2984,7 +3091,7 @@ _RANDOM_INTRINSICS = {"random_bytes"}
 _BINARY_INTRINSICS = {f"{operation}_{typ}_{order}"
                       for operation in ("load", "store")
                       for typ in ("u16", "u32", "i64", "f64") for order in ("le", "be")}
-_PROCESS_INTRINSICS = {"process_run"}
+_PROCESS_INTRINSICS = {"process_run", "process_handle", "process_start", "process_poll", "process_wait", "process_terminate", "process_is_open"}
 _INT_TEXT_INTRINSICS = {"parse_i64", "i64_text_width", "format_i64"}
 _UTF8_INTRINSICS = {"utf8_validate", "utf8_count", "utf8_decode", "utf8_width", "utf8_store"}
 _BYTE_INTRINSICS = {"bytes_equal", "bytes_compare", "bytes_starts_with", "bytes_ends_with", "bytes_find"}
@@ -2992,7 +3099,7 @@ _PATH_INTRINSICS = {"path_info", "dir_list"}
 _TIME_INTRINSICS = {"monotonic_ms", "unix_time_ms", "sleep_ms"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
                "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS | _CHANNEL_INTRINSICS | _TIME_INTRINSICS | _ENV_INTRINSICS | _RANDOM_INTRINSICS | _BINARY_INTRINSICS | _BYTE_INTRINSICS | _UTF8_INTRINSICS | _INT_TEXT_INTRINSICS | _PROCESS_INTRINSICS | _PATH_INTRINSICS
-_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FilePositionStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "ChannelI64", "ChannelStatus", "NetStatus", "ResolveStatus", "ServerStatus", "EnvStatus", "RandomStatus", "Utf8Status", "IntParseStatus", "ProcessStatus", "PathStatus", "DirStatus", "Vec", "Slice"}
+_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FilePositionStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "ChannelI64", "ChannelStatus", "NetStatus", "ResolveStatus", "ServerStatus", "EnvStatus", "RandomStatus", "Utf8Status", "IntParseStatus", "ProcessStatus", "ProcessHandle", "ProcessState", "PathStatus", "DirStatus", "Vec", "Slice"}
 
 
 @dataclass(frozen=True)
@@ -3037,7 +3144,7 @@ class _SliceType:
 
 
 def _owned(typ):
-    return typ in ("buffer","file_handle","socket_handle","listener_handle","atomic_i64","channel_i64") or isinstance(typ, _VectorType) or (isinstance(typ, (_RecordType, _SumType)) and typ.owned)
+    return typ in ("buffer","file_handle","socket_handle","listener_handle","atomic_i64","channel_i64","process_handle") or isinstance(typ, _VectorType) or (isinstance(typ, (_RecordType, _SumType)) and typ.owned)
 
 
 def _typed_vector(typ):
@@ -3099,6 +3206,15 @@ _ENV_STATUS = _EnumType("EnvStatus", "rv_env_status", (
 
 _CHANNEL_STATUS = _EnumType("ChannelStatus", "rv_channel_status", (
     ("Ok","RV_CHANNEL_OK"), ("Timeout","RV_CHANNEL_TIMEOUT"), ("Closed","RV_CHANNEL_CLOSED"),
+))
+
+_PROCESS_STATE = _EnumType("ProcessState", "rv_process_state", (
+    ("Ok","RV_CHILD_OK"), ("Running","RV_CHILD_RUNNING"), ("Closed","RV_CHILD_CLOSED"),
+    ("AlreadyOpen","RV_CHILD_ALREADY_OPEN"), ("InvalidPath","RV_CHILD_INVALID_PATH"),
+    ("InvalidArgs","RV_CHILD_INVALID_ARGS"), ("InvalidTimeout","RV_CHILD_INVALID_TIMEOUT"),
+    ("SpawnError","RV_CHILD_SPAWN_ERROR"), ("Timeout","RV_CHILD_TIMEOUT"),
+    ("Signaled","RV_CHILD_SIGNALED"), ("ControlError","RV_CHILD_CONTROL_ERROR"),
+    ("Unsupported","RV_CHILD_UNSUPPORTED"),
 ))
 
 _PROCESS_STATUS = _EnumType("ProcessStatus", "rv_process_status", (
@@ -3203,7 +3319,7 @@ def _type_label(typ):
         return typ.name
     if isinstance(typ, tuple):
         return f"[{_type_label(typ[0])}; {typ[1]}]"
-    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes", "file_handle": "FileHandle", "socket_handle": "SocketHandle", "listener_handle": "ListenerHandle", "atomic_i64": "AtomicI64", "channel_i64": "ChannelI64", "string": "str", "f64": "f64", **{name: name for name in _WIDTHS}}[typ]
+    return {"int": "i64", "byte": "u8", "bool": "bool", "buffer": "bytes", "file_handle": "FileHandle", "socket_handle": "SocketHandle", "listener_handle": "ListenerHandle", "atomic_i64": "AtomicI64", "channel_i64": "ChannelI64", "process_handle": "ProcessHandle", "string": "str", "f64": "f64", **{name: name for name in _WIDTHS}}[typ]
 _ARITH = {"+": "rv_add", "-": "rv_sub", "*": "rv_mul", "%": "rv_mod"}
 
 
@@ -3243,7 +3359,7 @@ class _Emitter:
         self.old = {}
         self.array_types = set()
         self.records = {}
-        self.enums = {'DirStatus': _DIR_STATUS, 'PathStatus': _PATH_STATUS, 'EnvStatus': _ENV_STATUS, 'RandomStatus': _RANDOM_STATUS, 'Utf8Status': _UTF8_STATUS, 'IntParseStatus': _INT_PARSE_STATUS, 'ProcessStatus': _PROCESS_STATUS, 'ChannelStatus': _CHANNEL_STATUS, 'FileStatus': _FILE_STATUS, 'HandleStatus': _HANDLE_STATUS, 'FilePositionStatus': _POSITION_STATUS, 'SocketStatus': _SOCKET_STATUS, 'ListenerStatus': _LISTENER_STATUS, 'NetStatus': _NET_STATUS, 'ResolveStatus': _RESOLVE_STATUS, 'ServerStatus': _SERVER_STATUS}
+        self.enums = {'DirStatus': _DIR_STATUS, 'PathStatus': _PATH_STATUS, 'EnvStatus': _ENV_STATUS, 'RandomStatus': _RANDOM_STATUS, 'Utf8Status': _UTF8_STATUS, 'IntParseStatus': _INT_PARSE_STATUS, 'ProcessStatus': _PROCESS_STATUS, 'ProcessState': _PROCESS_STATE, 'ChannelStatus': _CHANNEL_STATUS, 'FileStatus': _FILE_STATUS, 'HandleStatus': _HANDLE_STATUS, 'FilePositionStatus': _POSITION_STATUS, 'SocketStatus': _SOCKET_STATUS, 'ListenerStatus': _LISTENER_STATUS, 'NetStatus': _NET_STATUS, 'ResolveStatus': _RESOLVE_STATUS, 'ServerStatus': _SERVER_STATUS}
         self.record_declarations = []
         self.typed_vector_helpers = {}
         self.return_type = None
@@ -3274,6 +3390,8 @@ class _Emitter:
             self.uses_threads = True
         if typ == "channel_i64":
             self.uses_channel = self.uses_threads = self.uses_time = True
+        if typ == "process_handle":
+            self.uses_process = self.uses_time = True
         if typ in ("socket_handle","listener_handle"):
             self.uses_net = True
         if isinstance(typ, _RefType):
@@ -3306,7 +3424,7 @@ class _Emitter:
             if len(args) != 1 or args[0].startswith(("&", "[")):
                 self.err(node, "Vec requires one named or owned vector element type")
             elem = self.annotation(node, args[0])
-            if isinstance(elem, (tuple, _RefType, _SliceType)) or elem in ("file_handle","socket_handle","listener_handle","atomic_i64","channel_i64"):
+            if isinstance(elem, (tuple, _RefType, _SliceType)) or elem in ("file_handle","socket_handle","listener_handle","atomic_i64","channel_i64","process_handle"):
                 self.err(node, "Vec elements cannot be arrays, borrowed values or standalone resource handles")
             return _VectorType(elem)
         if annotation in self.enums:
@@ -3334,7 +3452,7 @@ class _Emitter:
         return self.annotation(node, annotation) if annotation else "int"
 
     def transfer(self, typ, value, line):
-        helper = ("rv_channel_take" if typ=="channel_i64" else "rv_atomic_take" if typ=="atomic_i64" else
+        helper = ("rv_process_take" if typ=="process_handle" else "rv_channel_take" if typ=="channel_i64" else "rv_atomic_take" if typ=="atomic_i64" else
                   "rv_listener_take" if typ=="listener_handle" else
                   "rv_socket_take" if typ=="socket_handle" else
                   "rv_file_take" if typ=="file_handle" else
@@ -3360,6 +3478,8 @@ class _Emitter:
         return name
 
     def drop(self, typ, value):
+        if typ == "process_handle":
+            return f"rv_process_drop(&({value}));"
         if typ == "channel_i64":
             return f"rv_channel_drop(&({value}));"
         if typ == "atomic_i64":
@@ -3747,7 +3867,7 @@ class _Emitter:
             if name in ("pop", "remove_at", "swap_remove") and len(e.args) == (1 if name == "pop" else 2) and isinstance(e.args[0], a.BorrowExpr):
                 typ = self.borrow_target_type(e.args[0])
                 return isinstance(typ, _VectorType) and _owned(typ.element)
-            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "take_member", "file_handle", "socket_handle", "listener_handle", "atomic_i64", "channel_i64", "parallel_map", "channel_group") or (
+            return name in ("move", "buffer", "arg_bytes", "read_file", "bytes_from", "slice_bytes", "vec", "take_field", "replace_owned", "take_member", "file_handle", "socket_handle", "listener_handle", "atomic_i64", "channel_i64", "process_handle", "parallel_map", "channel_group") or (
                 name in self.functions and _owned(self.functions[name][2])) or (
                 name in self.records and self.records[name][0].owned)
         return False
@@ -3786,6 +3906,13 @@ class _Emitter:
             return self.parallel_map(e)
         if name == "channel_group":
             return self.channel_group(e)
+        if name == "process_handle":
+            if self.contract or e.args:
+                self.err(e,"process_handle() takes no arguments outside contracts")
+            self.uses_process = self.uses_time = True
+            value=self.fresh()
+            self.emit(f"rv_process_handle {value}={{0}};")
+            return "process_handle",value
         if name == "channel_i64":
             if self.contract or len(e.args)!=1:
                 self.err(e,"channel_i64() requires i64 capacity outside contracts")
@@ -4257,6 +4384,8 @@ class _Emitter:
             finally:
                 for loan in reversed(loans):
                     self.release_loan(loan)
+        if name in _PROCESS_INTRINSICS:
+            return self.process_handle_operation(e,name)
         if name in _INT_TEXT_INTRINSICS:
             return self.integer_text(e,name)
         if name in ("utf8_width","utf8_store"):
@@ -4401,6 +4530,34 @@ class _Emitter:
         if name in ("push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
+
+    def process_handle_operation(self,e,name):
+        if self.contract:
+            self.err(e,"Process handle operations are forbidden in native contracts")
+        if name=="process_handle":
+            self.err(e,"Process owner construction requires a let binding or owned return")
+        arity={"process_start":3,"process_poll":2,"process_wait":3,
+               "process_terminate":1,"process_is_open":1}[name]
+        if len(e.args)!=arity:
+            self.err(e,f"{name} expects {arity} arguments including explicit process handle borrow")
+        loans=[]
+        self.uses_process=self.uses_time=True
+        try:
+            h=self.borrow_arg(e.args[0],_RefType("process_handle",name!="process_is_open"),loans)
+            if name=="process_is_open":
+                return self.temp("bool",f"({h})->open")
+            if name=="process_terminate":
+                return self.temp(_PROCESS_STATE,f"rv_process_terminate({h})")
+            if name=="process_start":
+                path=self.borrow_arg(e.args[1],_RefType("buffer",False),loans)
+                args=self.borrow_arg(e.args[2],_RefType(_VectorType("buffer"),False),loans)
+                return self.temp(_PROCESS_STATE,f"rv_process_start({h},{path},{args})")
+            timeout="0" if name=="process_poll" else self.need(e.args[1],self.expr(e.args[1]),"int")
+            out=self.borrow_arg(e.args[-1],_RefType("int",True),loans)
+            return self.temp(_PROCESS_STATE,f"rv_process_wait({h},{timeout},{out})")
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
 
     def integer_text(self,e,name):
         writing=name=="format_i64"
@@ -5851,7 +6008,7 @@ class _Emitter:
             if field.name in fields:
                 self.err(field, f"Duplicate field {field.name!r}")
             field_type = self.annotation(field, field.type_annotation)
-            if field_type in ("file_handle","socket_handle","listener_handle","atomic_i64","channel_i64"):
+            if field_type in ("file_handle","socket_handle","listener_handle","atomic_i64","channel_i64","process_handle"):
                 self.err(field,"Native resources must be standalone owners, not record fields")
             size_bound += (field_type.size_bound if isinstance(field_type, (_RecordType, _SumType))
                            else 8 * field_type[1] if isinstance(field_type, tuple) else
@@ -5894,7 +6051,7 @@ class _Emitter:
             if annotation is None:
                 continue
             value_type = self.annotation(s, annotation)
-            if value_type in ("file_handle","socket_handle","listener_handle","atomic_i64","channel_i64"):
+            if value_type in ("file_handle","socket_handle","listener_handle","atomic_i64","channel_i64","process_handle"):
                 self.err(s,"Native resources must be standalone owners, not enum payloads")
             size = (value_type.size_bound if isinstance(value_type, (_RecordType, _SumType))
                     else 8 * value_type[1] if isinstance(value_type, tuple)

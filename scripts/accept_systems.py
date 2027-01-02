@@ -567,7 +567,27 @@ say outputs[2]+outputs[3]
     binary=root/("channel-group"+suffix)
     run(rivet,"build",source,"-o",binary)
     run(binary,expected=["100","100","19900"])
+    # Owned direct child handle from the freshly installed compiler.
+    child_source=root/"owned-child.rvt"
+    child_source.write_text("exit_status(42)\n",encoding="utf-8")
+    child=root/("owned child"+suffix)
+    run(rivet,"build",child_source,"-o",child)
+    source=root/"owned-process.rvt"
+    source.write_text("""let path=arg_bytes(0)
+let args:Vec[bytes]=vec()
+let h=process_handle()
+let code=-1
+say process_start(&mut h,&path,&args)==ProcessState.Ok
+say process_is_open(&h)
+say process_wait(&mut h,10000,&mut code)==ProcessState.Ok
+say code
+say process_is_open(&h)
+say process_poll(&mut h,&mut code)==ProcessState.Closed
+""",encoding="utf-8")
+    binary=root/("owned-process"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,child,expected=["true","true","true","42","false","true"])
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding and checked integer text conversion and direct child process execution and joined FIFO channels and multi-worker channel groups, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding and checked integer text conversion and direct child process execution and joined FIFO channels and multi-worker channel groups and owned child process handles, two foreign adapters.")

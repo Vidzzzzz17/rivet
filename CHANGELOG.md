@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a71 (development preview)
+## 1.2.0a72 (development preview)
+
+- Owned native child process handles with separate start, poll, bounded wait, terminate and deterministic direct-child cleanup.
+
+## 1.2.0a71
 
 - Scoped native channel groups of up to eight joined workers with deterministic result ordering and real multi-producer/multi-consumer FIFO contention.
 
