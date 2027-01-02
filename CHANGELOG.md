@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a69 (development preview)
+## 1.2.0a70 (development preview)
+
+- Native bounded i64 FIFO channels, scoped joined workers, recoverable send/receive timeouts and close/drain semantics, synchronized queue state and unique ownership.
+
+## 1.2.0a69
 
 - Bounded native direct child process execution with explicit argument vector, timeout and recoverable outcomes; no implicit shell or unrelated handle inheritance.
 
