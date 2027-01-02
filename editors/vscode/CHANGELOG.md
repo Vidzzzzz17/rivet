@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Highlight native FilePositionStatus for checked file seeking and logical offsets.
+
 ## 0.1.4
 
 - Highlight the native DirStatus type introduced in Rivet Alpha 58.

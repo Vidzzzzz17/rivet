@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a60 (development preview)
+## 1.2.0a61 (development preview)
+
+- Persistent native read handles support checked absolute 64-bit seeks and logical position queries with a separate recoverable status. Successful seek clears EOF; negative offsets, closed handles, write-mode streams and I/O errors are explicit. Actual random-access, sparse-file, ownership and installed-compiler fixtures cover the new API.
+
+## 1.2.0a60
 
 - Native Windows argument users receive wide CRT argv and convert each requested argument to strict UTF-8, preserving CRT boundaries and empty arguments without code-page fallback. POSIX retains raw bytes. The native build selects the wide entry point for supported Windows compiler targets; actual argument-byte fixtures and installed/shipped Unicode file-copy CLI checks cover quoting, zero arguments, malformed UTF-16 and exclusive output creation.
 
