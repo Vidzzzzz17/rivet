@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- Highlight RandomStatus for native operating-system entropy.
+
 ## 0.1.5
 
 - Highlight native FilePositionStatus for checked file seeking and logical offsets.

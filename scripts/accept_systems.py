@@ -322,7 +322,31 @@ say file_close(&mut h)==HandleStatus.Ok
     run(binary,expected=["true","true","true","DEF","true","6","true","true",
                          "4294967313","true","true","true","abc","true"])
     require(fixture.read_bytes()==b"abcDEFghi","read-only random access changed input")
+    # Execute the actual OS provider through the freshly installed compiler.
+    # No random material is printed; inspect exact lengths and a diversity smoke check.
+    source=root/"entropy.rvt"
+    source.write_text("""let a=bytes_from("prior")
+let b=buffer(0)
+say random_bytes(&mut a,65537)==RandomStatus.InvalidLimit
+say_utf8(&a)
+say random_bytes(&mut a,513)==RandomStatus.Ok
+say random_bytes(&mut b,513)==RandomStatus.Ok
+say len(a)
+say len(b)
+let different=false
+for i in 0..len(a)
+    if a[i]!=b[i]
+        different=true
+    end
+end
+say different
+say random_bytes(&mut a,0)==RandomStatus.Ok
+say len(a)
+""",encoding="utf-8")
+    binary=root/("entropy"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["true","prior","true","true","513","513","true","true","0"])
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy, two foreign adapters.")

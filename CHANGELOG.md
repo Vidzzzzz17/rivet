@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a61 (development preview)
+## 1.2.0a62 (development preview)
+
+- Bounded native operating-system random bytes: Windows BCryptGenRandom (system-preferred), Linux/macOS getentropy. Checked length and recoverable source failures, no predictable fallback, transactional output and existing borrow/effect constraints. Actual native bytes, injected partial-failure cleanup and installed compiler acceptance.
+
+## 1.2.0a61
 
 - Persistent native read handles support checked absolute 64-bit seeks and logical position queries with a separate recoverable status. Successful seek clears EOF; negative offsets, closed handles, write-mode streams and I/O errors are explicit. Actual random-access, sparse-file, ownership and installed-compiler fixtures cover the new API.
 
