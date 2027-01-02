@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Highlight the native EnvStatus type introduced in Rivet Alpha 56.
+
 ## 0.1.1
 
 - Highlight native handles and status types, Unicode definition names, and
