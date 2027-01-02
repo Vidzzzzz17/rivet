@@ -1,4 +1,5 @@
 """Bounded native directory listing with independent filesystem fixtures."""
+import errno
 import os
 from pathlib import Path
 import shutil
@@ -97,7 +98,15 @@ say len(out)
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/"folder").mkdir()
             raw=os.fsencode(root/"folder")+b"/bad\xffname"
-            with open(raw,"wb") as f:f.write(b"x")
+            try:
+                with open(raw,"wb") as f:f.write(b"x")
+            except OSError as exc:
+                # APFS and some other filesystems reject ill-formed UTF-8
+                # at creation, before Rivet is invoked. Keep testing native
+                # raw bytes wherever the actual filesystem admits them.
+                if exc.errno == errno.EILSEQ:
+                    self.skipTest("host filesystem rejects non-UTF-8 filenames")
+                raise
             code=BASE+'''say dir_list(&path,&mut out,64)==DirStatus.Ok
 say is_utf8(&out)
 let dest=bytes_from("listing.bin")

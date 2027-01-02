@@ -155,7 +155,8 @@ buffer of NUL-terminated names, in host enumeration order, excluding
 listed child entries. Dotfiles and directories are included. Empty
 directories yield zero bytes. To decode, scan for zero bytes; a filename
 can contain a newline. POSIX preserves native bytes (which may not be
-UTF-8); Windows encodes each UTF-16 name as strict UTF-8.
+UTF-8 on filesystems that allow arbitrary bytes; others reject such names
+at creation); Windows encodes each UTF-16 name as strict UTF-8.
 
 ```rivet
 let path=bytes_from(".")
