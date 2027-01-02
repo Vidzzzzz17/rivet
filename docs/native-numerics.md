@@ -204,3 +204,34 @@ Stores return 8 and do not grow or allocate the backing buffer, nor
 partially write on a failed range or float validation. Decoding never
 uses an unaligned typed pointer. These operations are for the native
 compiler and do not imply support in the managed VM or unchecked C ABI.
+
+## Native byte sequences (Alpha 65)
+
+Five native operations accept explicit shared byte-buffer or byte-slice
+borrows. They operate on arbitrary bytes, including embedded NULs and
+values above 127; they do not decode text or allocate copies.
+
+```rivet
+let data=bytes_from("Rivet systems")
+let prefix=bytes_from("Rivet")
+say bytes_starts_with(&data,&prefix)
+say bytes_equal(&prefix,view(&data,0,5))
+say bytes_compare(&data,&prefix)
+say bytes_find(&data,&prefix,0)
+say bytes_ends_with(&data,&prefix)
+```
+
+Equality and prefix/suffix return bool. Comparison returns -1, 0 or 1
+using unsigned lexicographic byte order (a proper prefix sorts before
+a longer sequence). Search returns the first matching byte index at or
+after start, or -1 if absent. Start must lie in the inclusive range
+0..len(data). An empty needle matches at start; needles over 65,536 bytes
+trap, even when no match is possible. Empty comparisons never dereference
+the underlying data. Search uses Knuth-Morris-Pratt, with worst-case
+O(haystack length + needle length) comparisons and at most 256 KiB of
+temporary prefix-table storage; an empty or single-byte needle needs no
+table. This is not a constant-time secret comparison.
+
+Shared loans remain live throughout the call, including start evaluation.
+These operations are native-only, permitted in ordinary native functions
+and bounded TCP handlers, not contracts, isolated workers or C ABI exports.
