@@ -75,7 +75,7 @@ class FileExecutionTests(unittest.TestCase):
             root = Path(tmp)
             result = self.run_fixture("let p=buffer(1)\nlet d=read_file(&p,1)\nsay len(d)\n", root, [])
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn(b"file path must be printable ASCII", result.stderr)
+            self.assertIn(b"invalid native file path", result.stderr)
 
     def test_empty_file_and_empty_argument(self):
         with tempfile.TemporaryDirectory() as tmp:

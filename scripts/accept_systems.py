@@ -245,7 +245,33 @@ say names[3]
     binary=root/("directory"+suffix)
     run(rivet,"build",source,"-o",binary)
     run(binary,expected=["true","prior","true","4","97","98","99","0"])
+    # Feed the exact listed name back to the installed compiler's native APIs.
+    folder=root/"資料🌍"
+    folder.mkdir()
+    (folder/"β😀.txt").write_bytes(b"native")
+    source=root/"path-encoding.rvt"
+    source.write_text("""let path=bytes_from("資料🌍")
+let names=buffer(0)
+say dir_list(&path,&mut names,128)==DirStatus.Ok
+let name=slice_bytes(&names,0,len(names)-1)
+let slash=bytes_from("/")
+append_bytes(&mut path,&slash)
+append_bytes(&mut path,&name)
+let size=-1
+say path_info(&path,&mut size)==PathStatus.RegularFile
+say size
+let data=buffer(0)
+say try_read_file(&path,&mut data,6)==FileStatus.Ok
+say_utf8(&data)
+let output=bytes_from("資料🌍/コピー😀")
+say copy_file_new(&path,&output,6)==FileStatus.Ok
+say try_write_file_new(&output,&data)==FileStatus.OutputCreate
+""",encoding="utf-8")
+    binary=root/("path-encoding"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["true","true","6","true","native","true","true"])
+    require((folder/"コピー😀").read_bytes()==b"native","native Unicode path roundtrip")
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata and directory listing, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing and Unicode path roundtrip, two foreign adapters.")

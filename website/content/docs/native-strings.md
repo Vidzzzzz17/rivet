@@ -58,7 +58,7 @@ ranges trap. Historical source data is preserved except for explicit writes
 to the chosen destination.
 
 String literals can also be converted to byte paths passed to the existing
-file API, whose printable ASCII path restriction still applies.
+file API, which accepts bounded native byte paths (strict UTF-8 on Windows).
 
 This is a native-only, statically backed string type; no dynamic string
 concatenation, interpolation, grapheme iteration, arbitrary bytes-to-string

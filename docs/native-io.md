@@ -26,8 +26,8 @@ end
 - `try_write_file_new(&path,&contents)` returns `FileStatus`. It exclusively
   creates a new file, never overwrites an existing destination. A failed write
   may leave a partial *new* file; there is no atomic rename or durability claim.
-- Allocation failure still traps. File paths retain the printable-ASCII
-  requirement and maximum 4096 bytes. OS permissions apply; Rivet is not a sandbox.
+- Allocation failure still traps. File paths use 1–4096 non-NUL bytes: POSIX native bytes
+  or strict UTF-8 on Windows (no ASCII controls). OS permissions apply; Rivet is not a sandbox.
 - Existing trapping `read_file` and `write_file_new`, and recoverable
   `copy_file_new`, retain their behavior.
 

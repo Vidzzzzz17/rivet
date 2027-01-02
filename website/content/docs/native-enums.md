@@ -82,7 +82,7 @@ how to handle it. Allocation failure and invalid ownership still trap.
 | FileStatus variant | Meaning | Example CLI exit code |
 | --- | --- | --- |
 | Ok | Complete binary copy | 0 |
-| InvalidPath | Not 1–4096 printable ASCII bytes | 3 |
+| InvalidPath | Invalid 1–4096-byte platform path | 3 |
 | InvalidLimit | Outside the supported length range | 4 |
 | InputOpen | Cannot open input | 5 |
 | ReadError | Read/close failed | 6 |
@@ -117,4 +117,4 @@ should match; repeating the copy to the existing path returns 8 without
 replacing it. Python and the compiler are required to build, not to run the
 resulting executable; platform C runtime libraries may still be required.
 Use disposable files. The API is not sandboxed and currently supports only
-ASCII paths and bounded in-memory copies.
+bounded paths and in-memory copies. POSIX accepts non-NUL native bytes; Windows accepts strict UTF-8 without ASCII controls.
