@@ -294,7 +294,35 @@ say copy_file_new(&a,&b,64)==FileStatus.Ok
     installed_target=folder/" नया installed.bin"
     run(binary,cli_source,installed_target,"",expected=["3","0","true"])
     require(installed_target.read_bytes()==cli_source.read_bytes(),"installed Unicode CLI copy")
+    # Independent data and positions from the installed native compiler.
+    fixture=root/"position-fixture.bin"
+    fixture.write_bytes(b"abcDEFghi")
+    source=root/"position.rvt"
+    source.write_text("""let path=bytes_from("position-fixture.bin")
+let h=file_handle()
+let p:i64=-1
+let data=buffer(0)
+say file_open_read(&path,&mut h)==HandleStatus.Ok
+say file_seek(&mut h,3)==FilePositionStatus.Ok
+say file_read(&mut h,&mut data,3)==HandleStatus.Ok
+say_utf8(&data)
+say file_tell(&mut h,&mut p)==FilePositionStatus.Ok
+say p
+say file_seek(&mut h,4294967313)==FilePositionStatus.Ok
+say file_tell(&mut h,&mut p)==FilePositionStatus.Ok
+say p
+say file_read(&mut h,&mut data,1)==HandleStatus.Eof
+say file_seek(&mut h,0)==FilePositionStatus.Ok
+say file_read(&mut h,&mut data,3)==HandleStatus.Ok
+say_utf8(&data)
+say file_close(&mut h)==HandleStatus.Ok
+""",encoding="utf-8")
+    binary=root/("position"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["true","true","true","DEF","true","6","true","true",
+                         "4294967313","true","true","true","abc","true"])
+    require(fixture.read_bytes()==b"abcDEFghi","read-only random access changed input")
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip and Unicode CLI copy, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads, two foreign adapters.")

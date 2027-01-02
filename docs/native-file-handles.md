@@ -32,7 +32,7 @@ end
 | `file_close(&mut file)` | Closes and clears the stream even if close reports an error. The same owner can then be reopened. |
 | `file_is_open(&file)` | Inspects open/closed state without I/O. |
 
-All operations except the constructor and open-state predicate return
+The original I/O operations (excluding the constructor and open-state predicate) return
 `HandleStatus`: `Ok`, `Closed`, `AlreadyOpen`, `InvalidPath`,
 `OpenError`, `InvalidLimit`, `WrongMode`, `ReadError`, `WriteError`,
 `CloseError`, or `Eof`. An already open handle is not silently replaced.
@@ -58,7 +58,7 @@ open/close balance during sanitizer tests.
 File handle I/O and construction are not allowed in contracts, isolated
 parallel workers, TCP handlers or scalar C-export libraries. The read-only
 open predicate is permitted in contracts. No raw `FILE*`, descriptors,
-seeking, nonblocking files, asynchronous I/O, native thread sharing, or
+nonblocking files, asynchronous I/O, native thread sharing, or
 filesystem sandbox is exposed. The byte limit controls memory, not wall-clock
 time; reads of OS special files may block. File access uses the process's
 normal OS permissions.
@@ -73,3 +73,37 @@ python -m rivet build examples/systems/stream_copy.rvt -o stream-copy
 The example copies in 64 KiB chunks, checks each status and reports the
 number of bytes copied. It refuses an existing destination. The native
 package includes this example; it is not an installer or an atomic copy tool.
+
+## Read-only random access (Alpha 61)
+
+```rivet
+let path = bytes_from("input.bin")
+let file = file_handle()
+if file_open_read(&path, &mut file) == HandleStatus.Ok
+    let offset: i64 = 0
+    if file_seek(&mut file, 128) == FilePositionStatus.Ok
+        say file_tell(&mut file, &mut offset) == FilePositionStatus.Ok
+        say offset
+        let chunk = buffer(0)
+        say file_read(&mut file, &mut chunk, 16) == HandleStatus.Ok
+    end
+    say file_close(&mut file) == HandleStatus.Ok
+end
+```
+
+- `file_seek(&mut file, offset)`: absolute nonnegative signed 64-bit byte
+  offset, including beyond EOF where the OS supports it. A successful seek
+  clears EOF; data is neither written nor allocated by seeking.
+- `file_tell(&mut file, &mut offset)`: returns the logical stream position
+  (including buffered reads), replacing the i64 output only on success.
+- Both return the independent `FilePositionStatus` enum: `Ok`, `Closed`,
+  `WrongMode`, `InvalidOffset`, `IoError`. Existing exhaustive
+  `HandleStatus` matches remain compatible. Negative offsets are rejected
+  before attempting an OS seek on an open read stream. Failed OS seeks do
+  not guarantee the stream position is unchanged.
+- Read mode only; no sparse output creation, append/update mode or truncate.
+  Windows uses the 64-bit CRT position functions, POSIX uses
+  `fseeko`/`ftello` with signed 64-bit offsets. Non-seekable streams and
+  host offset limits may report errors. A preexisting stream I/O error is
+  not cleared silently: close and reopen to recover. All existing borrow,
+  ownership and effect restrictions apply.
