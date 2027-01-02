@@ -227,7 +227,25 @@ say size
     binary=root/("metadata"+suffix)
     run(rivet,"build",source,"-o",binary)
     run(binary,expected=["true","8","true","8"])
+    fixture=root/"directory-fixture"
+    fixture.mkdir()
+    (fixture/"abc").write_bytes(b"not read")
+    source=root/"directory.rvt"
+    source.write_text("""let path=bytes_from("directory-fixture")
+let names=bytes_from("prior")
+say dir_list(&path,&mut names,3)==DirStatus.TooLarge
+say_utf8(&names)
+say dir_list(&path,&mut names,4)==DirStatus.Ok
+say len(names)
+say names[0]
+say names[1]
+say names[2]
+say names[3]
+""",encoding="utf-8")
+    binary=root/("directory"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["true","prior","true","4","97","98","99","0"])
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment and path metadata, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata and directory listing, two foreign adapters.")

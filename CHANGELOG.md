@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a57 (development preview)
+## 1.2.0a58 (development preview)
+
+- Bounded native nonrecursive directory listing with `dir_list(&path,&mut output,limit)`, typed recoverable status, unambiguous NUL-terminated basenames, native POSIX bytes / strict Windows UTF-8 conversion, and transactionally preserved output on failure. Independent filesystem fixtures, checked loans and effect restrictions, repeated failure/heap checks and installed compiler acceptance.
+
+## 1.2.0a57
 
 - Native read-only `path_info(&path,&mut size)` with typed file, directory, other, missing and recoverable error statuses. Checked 64-bit logical sizes, unchanged output except for regular files, no contents opened, POSIX and Windows metadata, effect guards, sparse-file and sanitizer tests, and installed compiler acceptance.
 
