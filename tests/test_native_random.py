@@ -41,7 +41,10 @@ class RandomChecks(unittest.TestCase):
         status="fn identity[T](s:T):T=s\nlet status=identity[RandomStatus](RandomStatus.Ok)\nmatch status\n"
         status+="".join("case RandomStatus."+v+"\nsay 1\n" for v in ("Ok","InvalidLimit","SourceError"))+"end\n"
         self.assertNotIn(MARKER,emit_c(status))
-        self.assertIn(MARKER,emit_c(BASE+"say random_bytes(&mut out,1)==RandomStatus.Ok\n"))
+        generated=emit_c(BASE+"say random_bytes(&mut out,1)==RandomStatus.Ok\n")
+        self.assertIn(MARKER,generated)
+        # Apple SDK declares getentropy in sys/random.h, just like glibc.
+        self.assertIn("#elif defined(__linux__) || defined(__APPLE__)\n#include <sys/random.h>",generated)
         self.assertNotIn(MARKER,emit_c("say 42\n"))
 
 @unittest.skipUnless(CC,"native C compiler required")
