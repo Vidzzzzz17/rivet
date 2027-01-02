@@ -168,3 +168,39 @@ memory operations are available in ordinary native functions and TCP
 handlers; they are not enabled in contracts, isolated workers or native
 scalar/slice C ABI exports in this alpha. Managed interpreter/VM support
 is not claimed.
+
+## Checked 64-bit binary fields (Alpha 64)
+
+The eight-byte counterparts extend the preceding native binary field API:
+
+| Native load | Native store |
+| --- | --- |
+| `load_i64_le(&data, offset)` | `store_i64_le(&mut data, offset, i64value)` |
+| `load_i64_be(&data, offset)` | `store_i64_be(&mut data, offset, i64value)` |
+| `load_f64_le(&data, offset)` | `store_f64_le(&mut data, offset, f64value)` |
+| `load_f64_be(&data, offset)` | `store_f64_be(&mut data, offset, f64value)` |
+
+```rivet
+let record = buffer(16)
+store_i64_be(&mut record, 0, -9223372036854775808)
+store_f64_le(&mut record, 8, -0.0)
+say load_i64_be(&record, 0)
+say load_f64_le(&record, 8)
+```
+
+Signed fields use the standard two's-complement i64 wire representation
+for all 64 bits, including the most negative value. Floating fields use
+IEEE 754 binary64 object encoding on hosts with compatible double and
+uint64_t representation; the native format assertion and representative
+runtime layout checks fail closed on unsupported hosts. Finite values
+including subnormals and negative zero are preserved exactly. Exponent
+bits indicating infinity or any NaN payload trap before interpreting
+them as a float. The checked native finite-value policy also applies to
+floating stores.
+
+Offsets, explicit byte borrows/views, type checking, bounds traps and
+effect restrictions are identical to the smaller field operations.
+Stores return 8 and do not grow or allocate the backing buffer, nor
+partially write on a failed range or float validation. Decoding never
+uses an unaligned typed pointer. These operations are for the native
+compiler and do not imply support in the managed VM or unchecked C ABI.

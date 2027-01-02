@@ -369,7 +369,31 @@ say write_file_new(&output,&data)
     require(fixture.read_bytes()==bytes.fromhex("a51234785634125a"),"binary fields changed input file")
     require((root/"binary-fields-output.bin").read_bytes()==bytes.fromhex("a53412123456785a"),
             "installed native binary encoding differs from independent oracle")
+    # Independent signed-minimum and negative-zero file fixture; convert
+    # byte order with the installed compiler and verify all eight-byte fields.
+    fixture=root/"wide-fields-input.bin"
+    fixture.write_bytes(bytes.fromhex("800000000000000000000000000000800000000000000001"))
+    source=root/"wide-fields.rvt"
+    source.write_text("""let input=bytes_from("wide-fields-input.bin")
+let output=bytes_from("wide-fields-output.bin")
+let data=read_file(&input,24)
+let n=load_i64_be(&data,0)
+let zero=load_f64_le(&data,8)
+let tiny=load_f64_be(view(&data,16,24),0)
+say n
+say store_i64_le(&mut data,0,n)
+say store_f64_be(&mut data,8,zero)
+say store_f64_le(view(&mut data,16,24),0,tiny)
+say write_file_new(&output,&data)
+""",encoding="utf-8")
+    binary=root/("wide-fields"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["-9223372036854775808","8","8","8","24"])
+    require(fixture.read_bytes()==bytes.fromhex("800000000000000000000000000000800000000000000001"),
+            "wide fields changed input file")
+    require((root/"wide-fields-output.bin").read_bytes()==bytes.fromhex("000000000000008080000000000000000100000000000000"),
+            "installed native signed/finite 64-bit encoding differs from independent oracle")
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields, two foreign adapters.")

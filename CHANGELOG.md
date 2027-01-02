@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a63 (development preview)
+## 1.2.0a64 (development preview)
+
+- Native binary field codecs now support signed i64 and finite f64 in both byte orders. Safe two's-complement decoding, binary64 representation checks, rejection of nonfinite wire payloads before reinterpretation, and exact negative-zero/subnormal roundtrips. Independent byte oracles, trap containment, and installed binary-file acceptance.
+
+## 1.2.0a63
 
 - Eight native binary field primitives for u16/u32, little- and big-endian, over checked byte buffers and borrowed byte spans. No allocation, unaligned typed access or host-endian dependency; bounds are checked before any store. Known-byte and randomized independent byte oracles, trap containment fixture and installed binary file roundtrip.
 
