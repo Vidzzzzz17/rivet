@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a70 (development preview)
+## 1.2.0a71 (development preview)
+
+- Scoped native channel groups of up to eight joined workers with deterministic result ordering and real multi-producer/multi-consumer FIFO contention.
+
+## 1.2.0a70
 
 - Native bounded i64 FIFO channels, scoped joined workers, recoverable send/receive timeouts and close/drain semantics, synchronized queue state and unique ownership.
 

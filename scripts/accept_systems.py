@@ -536,7 +536,38 @@ say value
     binary=root/("channel"+suffix)
     run(rivet,"build",source,"-o",binary)
     run(binary,expected=["2000","1999000","true","17"])
+    # Actual multi-worker channel group from the installed compiler.
+    source=root/"channel-group.rvt"
+    source.write_text("""fn worker(c:&ChannelI64,role:i64):i64
+    if role>=0
+        for i in 0..100
+            if channel_send(&c,role*100+i,5000)!=ChannelStatus.Ok
+                return -1
+            end
+        end
+        return 100
+    end
+    let total=0
+    let value=-1
+    for i in 0..100
+        if channel_receive(&c,5000,&mut value)!=ChannelStatus.Ok
+            return -1
+        end
+        total=total+value
+    end
+    return total
+end
+let c=channel_i64(4)
+let args=[0,1,-1,-2]
+let outputs=channel_group(&c,worker,view(&args,0,4))
+say outputs[0]
+say outputs[1]
+say outputs[2]+outputs[3]
+""",encoding="utf-8")
+    binary=root/("channel-group"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["100","100","19900"])
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding and checked integer text conversion and direct child process execution and joined FIFO channels, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding and checked integer text conversion and direct child process execution and joined FIFO channels and multi-worker channel groups, two foreign adapters.")
