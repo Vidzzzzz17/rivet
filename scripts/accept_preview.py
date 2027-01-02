@@ -161,9 +161,9 @@ def accept(package, cc=None):
         root = Path(tmp)
         isolated = root / "isolated"
         # Start a separate interpreter process to avoid importing the source tree.
-        def run(*args, code=0, contains=None, expected=None):
+        def run(*args, code=0, contains=None, expected=None, env_overrides=None):
             proc = subprocess.run([str(arg) for arg in args], cwd=root,
-                                  env=env, capture_output=True, text=True, timeout=180)
+                                  env={**env, **(env_overrides or {})}, capture_output=True, text=True, timeout=180)
             require(proc.returncode == code, f"{args[0]}: exit {proc.returncode}, expected {code}\n{proc.stdout}\n{proc.stderr}")
             if contains is not None:
                 require(contains in proc.stdout + proc.stderr, f"Missing diagnostic: {contains}")

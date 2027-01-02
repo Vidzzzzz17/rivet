@@ -45,7 +45,7 @@ test("canonical grammar equals extension grammar and .rvt registration",()=>{
   assert.equal(pkg.contributes.grammars[0].scopeName,"source.rivet");
 });
 test("native handles and status types receive type scope",()=>{
-  const types=["FileHandle","SocketHandle","ListenerHandle","AtomicI64","FileStatus","HandleStatus","SocketStatus","ListenerStatus","NetStatus","ResolveStatus","ServerStatus"];
+  const types=["FileHandle","SocketHandle","ListenerHandle","AtomicI64","FileStatus","HandleStatus","SocketStatus","ListenerStatus","NetStatus","ResolveStatus","ServerStatus","EnvStatus"];
   const lines=types.map(t=>`let value: ${t}`);
   scan(lines).forEach((tokens,i)=>scope(lines[i],tokens,types[i],"storage.type.rivet"));
 });

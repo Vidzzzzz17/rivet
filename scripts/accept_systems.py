@@ -201,7 +201,19 @@ say unix_time_ms()>0
     timing=root/("timing"+suffix)
     run(rivet,"build",source,"-o",timing)
     run(timing,expected=["true","true","0","true"])
+    source=root/"environment.rvt"
+    source.write_text("""let key=bytes_from("RIVET_PREVIEW_FIXTURE")
+let out=bytes_from("prior")
+say env_read(&key,&mut out,2)==EnvStatus.TooLarge
+say_utf8(&out)
+say env_read(&key,&mut out,8)==EnvStatus.Ok
+say_utf8(&out)
+""",encoding="utf-8")
+    binary=root/("environment"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["true","prior","true","verified"],
+        env_overrides={"RIVET_PREVIEW_FIXTURE":"verified"})
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing and environment, two foreign adapters.")

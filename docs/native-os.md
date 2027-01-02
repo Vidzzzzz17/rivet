@@ -84,3 +84,36 @@ OS clock failures and unrepresentable timestamps trap. These operations are
 forbidden in native contracts, restricted library exports, pure workers and
 the bounded scoped TCP handler call graph. Async timers, cancellation,
 calendar formatting and timezone conversion remain future work.
+
+## Bounded process environment reads (Alpha 56)
+
+`env_read(&name, &mut output, limit)` reads one explicitly named process
+environment variable, not the environment table. Names are 1–255 ASCII
+identifier characters (letters, underscore, then digits allowed); limit is
+an i64 from zero through 16 MiB. Returns `EnvStatus.Ok`, `Missing`,
+`InvalidName`, `InvalidLimit`, `TooLarge`, or `ReadError`. Absent or
+oversize values never replace the caller's original bytes. An existing
+empty value is a successful zero-length result. No truncation.
+
+```rivet
+let key=bytes_from("APP_MODE")
+let output=buffer(0)
+if env_read(&key,&mut output,64)==EnvStatus.Ok
+    say_utf8(&output)
+end
+```
+
+POSIX returns native environment bytes; Windows reads UTF-16 with the
+wide process API and strictly encodes UTF-8. Lookup case behavior follows
+the host OS. Invalid Windows UTF-16 returns ReadError. Windows scratch
+storage is bounded by both the requested size and the 32768 UTF-16 unit
+limit; allocation failure traps. POSIX callers must not concurrently
+mutate the process environment through trusted C code. No setter,
+enumeration, secret discovery, persistence or network transmission is
+provided. These effects are prohibited in contracts, pure workers,
+restricted C libraries and scoped TCP handlers. Values are untrusted
+configuration data; applications decide which names to read and whether
+to display or use them.
+
+Windows API references: [GetEnvironmentVariableW](https://learn.microsoft.com/windows/win32/api/processenv/nf-processenv-getenvironmentvariablew)
+and [WideCharToMultiByte](https://learn.microsoft.com/windows/win32/api/stringapiset/nf-stringapiset-widechartomultibyte).
