@@ -609,25 +609,68 @@ static size_t rv_binary_offset(int64_t offset,int64_t length,unsigned width,int 
         rv_fail("binary field out of bounds",line);
     return (size_t)offset;
 }
-static uint32_t rv_binary_load(const uint8_t *data,int64_t length,int64_t offset,
+static uint64_t rv_binary_load(const uint8_t *data,int64_t length,int64_t offset,
                                unsigned width,bool little,int line) {
     const uint8_t *p=data+rv_binary_offset(offset,length,width,line);
-    uint32_t value=0;
+    uint64_t value=0;
     for (unsigned i=0;i<width;++i) {
         unsigned index=little ? width-1-i : i;
-        value=(value<<8) | (uint32_t)p[index];
+        value=(value<<8) | (uint64_t)p[index];
     }
     return value;
 }
 static int64_t rv_binary_store(uint8_t *data,int64_t length,int64_t offset,
-                               unsigned width,bool little,uint32_t value,int line) {
+                               unsigned width,bool little,uint64_t value,int line) {
     uint8_t *p=data+rv_binary_offset(offset,length,width,line);
     for (unsigned i=0;i<width;++i) {
         unsigned index=little ? i : width-1-i;
-        p[index]=(uint8_t)(value & UINT32_C(255));
+        p[index]=(uint8_t)(value & UINT64_C(255));
         value>>=8;
     }
     return (int64_t)width;
+}
+/* Decode two's-complement i64 explicitly: never cast an out-of-range
+   unsigned integer to signed or negate INT64_MIN. */
+static int64_t rv_binary_i64(uint64_t bits) {
+    if (bits<=(uint64_t)INT64_MAX) return (int64_t)bits;
+    return -INT64_C(1)-(int64_t)(UINT64_MAX-bits);
+}
+/* Binary64 codecs require the standard IEEE bit representation with
+   the same byte order as uint64_t. Check representative sign, exponent,
+   fraction, minimum normal/subnormal and maximum finite object encodings
+   in addition to the prelude binary64 numeric format assertion. Reject
+   unsupported layouts, rather than treating arbitrary bytes as a double. */
+static void rv_binary64_layout(int line) {
+    const double values[]={1.0,-0.0,-1.5,DBL_MIN,DBL_MAX,0x1p-1074};
+    const uint64_t expected[]={
+        UINT64_C(0x3ff0000000000000),UINT64_C(0x8000000000000000),
+        UINT64_C(0xbff8000000000000),UINT64_C(0x0010000000000000),
+        UINT64_C(0x7fefffffffffffff),UINT64_C(0x0000000000000001)
+    };
+    for (size_t i=0;i<sizeof(values)/sizeof(values[0]);++i) {
+        uint64_t bits=0;
+        memcpy(&bits,&values[i],sizeof(bits));
+        if (bits!=expected[i]) rv_fail("unsupported binary64 field representation",line);
+    }
+}
+static double rv_binary_f64(uint64_t bits,int line) {
+    /* Reject infinity and all NaN payloads before constructing a double,
+       including signaling NaNs which may raise a floating exception. */
+    if ((bits & UINT64_C(0x7ff0000000000000))==UINT64_C(0x7ff0000000000000))
+        rv_fail("non-finite binary64 field",line);
+    rv_binary64_layout(line);
+    double value;
+    memcpy(&value,&bits,sizeof(value));
+    return rv_finite(value,line);
+}
+static uint64_t rv_binary_f64_bits(double value,int line) {
+    rv_binary64_layout(line);
+    value=rv_finite(value,line);
+    uint64_t bits=0;
+    memcpy(&bits,&value,sizeof(bits));
+    if ((bits & UINT64_C(0x7ff0000000000000))==UINT64_C(0x7ff0000000000000))
+        rv_fail("non-finite binary64 field",line);
+    return bits;
 }
 /* Copy only within initialized element ranges. The emitter supplies the
    identical concrete element width, and no element references can escape. */
@@ -2348,7 +2391,7 @@ _ENV_INTRINSICS = {"env_read"}
 _RANDOM_INTRINSICS = {"random_bytes"}
 _BINARY_INTRINSICS = {f"{operation}_{typ}_{order}"
                       for operation in ("load", "store")
-                      for typ in ("u16", "u32") for order in ("le", "be")}
+                      for typ in ("u16", "u32", "i64", "f64") for order in ("le", "be")}
 _PATH_INTRINSICS = {"path_info", "dir_list"}
 _TIME_INTRINSICS = {"monotonic_ms", "unix_time_ms", "sleep_ms"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
@@ -3697,12 +3740,13 @@ class _Emitter:
         return self.other_intrinsic(e, name)
 
     def binary_field(self,e,name):
-        operation,typ,order=name.split("_")
+        operation,kind,order=name.split("_")
+        typ="int" if kind=="i64" else kind
         writes=operation=="store"
         arity=3 if writes else 2
         if self.contract or len(e.args)!=arity:
             self.err(e,f"{name} expects {'&mut' if writes else '&'} byte buffer or view, i64 offset"
-                     + (f", {typ} value" if writes else "") + " outside contracts")
+                     + (f", {kind} value" if writes else "") + " outside contracts")
         target=e.args[0]
         loans=[]
         try:
@@ -3720,15 +3764,21 @@ class _Emitter:
                 length=f"({ptr})->len"
             # The borrow is held during offset and value evaluation.
             offset=self.need(e.args[1],self.expr(e.args[1]),"int")
-            width=2 if typ=="u16" else 4
+            width={"u16":2,"u32":4,"i64":8,"f64":8}[kind]
             little="true" if order=="le" else "false"
             line=e.span.line
             qualifier="" if writes else "const "
             args=f"({qualifier}uint8_t *)({data}), {length}, {offset}, {width}, {little}"
             if writes:
                 value=self.need(e.args[2],self.expr(e.args[2]),typ)
-                return self.temp("int",f"rv_binary_store({args}, (uint32_t)({value}), {line})")
-            return self.temp(typ,f"({self.ctype(typ)})rv_binary_load({args}, {line})")
+                bits=f"rv_binary_f64_bits({value},{line})" if kind=="f64" else f"(uint64_t)({value})"
+                return self.temp("int",f"rv_binary_store({args}, {bits}, {line})")
+            loaded=f"rv_binary_load({args}, {line})"
+            if kind=="i64":
+                return self.temp(typ,f"rv_binary_i64({loaded})")
+            if kind=="f64":
+                return self.temp(typ,f"rv_binary_f64({loaded},{line})")
+            return self.temp(typ,f"({self.ctype(typ)}){loaded}")
         finally:
             for loan in reversed(loans):
                 self.release_loan(loan)
