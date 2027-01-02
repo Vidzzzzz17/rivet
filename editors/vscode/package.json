@@ -2,7 +2,7 @@
   "name": "rivet-language",
   "displayName": "Rivet Language",
   "description": "Local Rivet syntax highlighting, diagnostics and document symbols.",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "publisher": "substrate-rivet",
   "license": "Apache-2.0",
   "engines": {

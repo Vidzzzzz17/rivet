@@ -113,7 +113,7 @@
       "patterns": [
         {
           "name": "storage.type.rivet",
-          "match": "\\b(i64|i16|i32|u8|u16|u32|f64|bool|bytes|str|Vec|Slice|Signed|Unsigned|Integer|Number|Scalar|Self|FileHandle|SocketHandle|ListenerHandle|AtomicI64|ChannelI64|ChannelStatus|FileStatus|HandleStatus|FilePositionStatus|SocketStatus|ListenerStatus|NetStatus|ResolveStatus|ServerStatus|EnvStatus|RandomStatus|Utf8Status|IntParseStatus|ProcessStatus|PathStatus|DirStatus)\\b"
+          "match": "\\b(i64|i16|i32|u8|u16|u32|f64|bool|bytes|str|Vec|Slice|Signed|Unsigned|Integer|Number|Scalar|Self|FileHandle|SocketHandle|ListenerHandle|AtomicI64|ChannelI64|ChannelStatus|FileStatus|HandleStatus|FilePositionStatus|SocketStatus|ListenerStatus|NetStatus|ResolveStatus|ServerStatus|EnvStatus|RandomStatus|Utf8Status|IntParseStatus|ProcessStatus|ProcessHandle|ProcessState|PathStatus|DirStatus)\\b"
         }
       ]
     },

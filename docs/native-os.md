@@ -327,3 +327,51 @@ process execution is excluded from contracts, parallel workers,
 TCP handlers and C ABI exports.
 
 Platform references: [CreateProcessW](https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw), [glibc 2.34 close-from spawn action](https://sourceware.org/pipermail/glibc-cvs/2021q3/073654.html).
+
+## Owned child process handles (Alpha 72)
+
+Unlike the synchronous `process_run`, an owned process handle can start
+a direct child, return to Rivet, and later poll or wait for its completion.
+
+```rivet
+let executable=arg_bytes(0)
+let arguments:Vec[bytes]=vec()
+let child=process_handle()
+let code=-1
+if process_start(&mut child,&executable,&arguments)==ProcessState.Ok
+    let status=process_wait(&mut child,100,&mut code)
+    if status==ProcessState.Timeout
+        process_terminate(&mut child)
+    end
+end
+```
+
+- `process_handle()` constructs a closed, uniquely owned descriptor.
+- `process_start(&mut child,&path,&arguments)`: returns Ok on a successful
+  direct launch, AlreadyOpen if already holding a child, or an explicit
+  validation/spawn/control status without starting an unrelated process.
+- `process_poll(&mut child,&mut code)`: returns Running if not yet finished.
+- `process_wait(&mut child,timeout_ms,&mut code)`: timeout 0 is a poll;
+  positive 1–60,000 ms waits, returning Timeout if still running. Unlike
+  `process_run`, timeout does not terminate the child. Ok writes the
+  observed OS exit code and closes the handle. POSIX Signaled reaps and
+  closes without writing an exit code. Other non-Ok outcomes leave code
+  unchanged.
+- `process_is_open(&child)`: whether the descriptor still owns a child;
+  this is not a liveness probe and an exited but unreaped child is open.
+- `process_terminate(&mut child)`: confirms direct-child termination
+  and reaping/closure, returning Ok or a control error; Closed if empty.
+  If an outside reaper has invalidated a PID, the descriptor is cleared
+  and no signal is sent to a potentially reused PID.
+
+Moving transfers the descriptor; dropping an open one attempts termination
+and cleanup, trapping if ownership cannot be safely resolved. No detached
+processes or untracked child handles are provided. A timed wait can exceed
+its nominal budget because of OS scheduling; termination and reaping are
+not hard real-time. These operations share the direct, bounded, no-shell
+launch rules, privilege and environment limitations of `process_run`.
+Children's descendants are not managed, no output capture or sandbox
+is implied, and external C code must not reap a Rivet-owned child.
+Handle operations are excluded from contracts, isolated workers,
+TCP handlers and C ABI exports. A handle cannot be embedded in a
+vector, record or enum.
