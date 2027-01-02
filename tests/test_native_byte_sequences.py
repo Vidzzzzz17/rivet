@@ -47,9 +47,11 @@ say tcp_serve(&host,1234,handler,1,2,2,100)==ServerStatus.Ok
 
 @unittest.skipUnless(CC,"native C compiler required")
 class ByteSequenceExecution(unittest.TestCase):
-    def execute(self,source,sanitized=False):
+    def execute(self,source,sanitized=False,fixture=None):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);exe=root/("bytes.exe" if os.name=="nt" else "bytes")
+            if fixture is not None:
+                (root/"corpus.bin").write_bytes(fixture)
             if sanitized:
                 c=root/"bytes.c";c.write_text(emit_c(source),encoding="utf-8")
                 subprocess.run([CC,"-std=c11","-O2","-DRIVET_TRACK_HEAP",
@@ -57,7 +59,7 @@ class ByteSequenceExecution(unittest.TestCase):
                                 str(c),"-o",str(exe)],check=True,timeout=90)
             else:
                 build_native(source,exe,compiler=CC,opt_level="3")
-            return subprocess.run([str(exe)],capture_output=True,timeout=15)
+            return subprocess.run([str(exe)],cwd=root,capture_output=True,timeout=15)
 
     def test_independent_oracle_random_binary_spans(self):
         rng=random.Random(65)
@@ -72,19 +74,36 @@ class ByteSequenceExecution(unittest.TestCase):
             else:
                 b=bytes(rng.randrange(256) for _ in range(rng.randrange(0,12)))
             cases.append((a,b))
-        src=["let a=buffer(0)","let b=buffer(0)"];expected=[]
+        # Feed independent binary cases as runtime data rather than generating
+        # thousands of unrolled statements for an optimizer to process.
+        corpus=bytearray();expected=[]
         def boolean(x): return "true" if x else "false"
         for a,b in cases:
-            for name,data in (("a",a),("b",b)):
-                src.append(f"resize(&mut {name},{len(data)+2})")
-                src.extend(f"{name}[{i+1}]=u8({x})" for i,x in enumerate(data))
-            av=f"view(&a,1,{len(a)+1})";bv=f"view(&b,1,{len(b)+1})"
-            for name,result in (("equal",boolean(a==b)),("compare",str((a>b)-(a<b))),
-                                ("starts_with",boolean(a.startswith(b))),("ends_with",boolean(a.endswith(b)))):
-                src.append(f"say bytes_{name}({av},{bv})");expected.append(result)
             for start in sorted({0,len(a),rng.randrange(len(a)+1)}):
-                src.append(f"say bytes_find({av},{bv},{start})");expected.append(str(a.find(b,start)))
-        p=self.execute("\n".join(src)+"\n",sys.platform.startswith("linux"))
+                corpus.extend(bytes((len(a),len(b),start)))
+                corpus.extend(a)
+                corpus.extend(b)
+                expected.extend([boolean(a==b),str((a>b)-(a<b)),
+                                 boolean(a.startswith(b)),boolean(a.endswith(b)),
+                                 str(a.find(b,start))])
+        source="""let path=bytes_from("corpus.bin")
+let data=read_file(&path,65536)
+let pos=0
+while pos<len(data)
+    let an=i64(data[pos])
+    let bn=i64(data[pos+1])
+    let start=i64(data[pos+2])
+    let a=view(&data,pos+3,pos+3+an)
+    let b=view(&data,pos+3+an,pos+3+an+bn)
+    say bytes_equal(&a,&b)
+    say bytes_compare(&a,&b)
+    say bytes_starts_with(&a,&b)
+    say bytes_ends_with(&a,&b)
+    say bytes_find(&a,&b,start)
+    pos=pos+3+an+bn
+end
+"""
+        p=self.execute(source,sys.platform.startswith("linux"),fixture=bytes(corpus))
         self.assertEqual(p.returncode,0,p.stderr)
         self.assertEqual(p.stdout.decode().splitlines(),expected)
 
