@@ -2,7 +2,11 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a59 (development preview)
+## 1.2.0a60 (development preview)
+
+- Native Windows argument users receive wide CRT argv and convert each requested argument to strict UTF-8, preserving CRT boundaries and empty arguments without code-page fallback. POSIX retains raw bytes. The native build selects the wide entry point for supported Windows compiler targets; actual argument-byte fixtures and installed/shipped Unicode file-copy CLI checks cover quoting, zero arguments, malformed UTF-16 and exclusive output creation.
+
+## 1.2.0a59
 
 - Shared bounded native path handling for directory listing, metadata, trapping and recoverable reads, exclusive writes/copies, and persistent file handles. Windows strictly converts UTF-8 to UTF-16; POSIX preserves all non-NUL bytes. Actual list-to-read and copy fixtures cover Unicode, raw POSIX bytes where supported, malformed Windows input, embedded NUL, size bounds and preservation of existing files.
 

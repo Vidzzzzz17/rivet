@@ -677,19 +677,41 @@ static int64_t rv_say_utf8(const rv_buffer *value, int l) {
     rv_say_str((rv_str){value->data, value->len}, l);
     return value->len;
 }
+/* The native entry uses the CRT's ordinary argument parser. On Windows,
+   take its wide argv directly, not a lossy ANSI-code-page reconstruction.
+   Each read creates an independent owned, bounded UTF-8 byte buffer. */
+#if defined(_WIN32) && defined(RIVET_ARGS)
+typedef wchar_t rv_arg_char;
+#else
+typedef char rv_arg_char;
+#endif
 static int rv_argc;
-static char **rv_argv;
-static const char *rv_argument(int64_t index, int l) {
+static rv_arg_char **rv_argv;
+static const rv_arg_char *rv_argument(int64_t index, int l) {
     if (index < 0 || index >= (int64_t)rv_argc - 1)
         rv_fail("argument index out of bounds", l);
     return rv_argv[(size_t)index + 1];
 }
 static rv_buffer rv_arg_bytes(int64_t index, int l) {
-    const char *argument = rv_argument(index, l);
+    const rv_arg_char *argument = rv_argument(index, l);
+#if defined(_WIN32) && defined(RIVET_ARGS)
+    size_t units = wcslen(argument);
+    if (units > 16777216) rv_fail("argument length out of range", l);
+    if (!units) return rv_allocate(0, l);
+    int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+              argument, (int)units, NULL, 0, NULL, NULL);
+    if (size <= 0) rv_fail("invalid UTF-16 command-line argument", l);
+    if (size > 16777216) rv_fail("argument length out of range", l);
+    rv_buffer value = rv_allocate(size, l);
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+              argument, (int)units, (char *)value.data, size, NULL, NULL) != size)
+        rv_fail("invalid UTF-16 command-line argument", l);
+#else
     size_t size = strlen(argument);
     if (size > 16777216) rv_fail("argument length out of range", l);
     rv_buffer value = rv_allocate((int64_t)size, l);
-    memcpy(value.data, argument, size);
+    if (size) memcpy(value.data, argument, size);
+#endif
     return value;
 }
 typedef enum {
@@ -2414,6 +2436,7 @@ class _Emitter:
         self.uses_env = False
         self.uses_path_info = False
         self.uses_dir = False
+        self.uses_args = False
         self.uses_math = False
         self.loop = 0
         self.in_function = False
@@ -3029,6 +3052,8 @@ class _Emitter:
                 self.err(e, f"{name}() expects exactly one i64 argument")
             size = self.need(e, self.expr(e.args[0]), "int")
             value = self.fresh()
+            if name == "arg_bytes":
+                self.uses_args = True
             helper = "rv_allocate" if name == "buffer" else "rv_arg_bytes"
             self.emit(f"rv_buffer {value} = {helper}({size}, {e.span.line});")
             return "buffer", value
@@ -3902,6 +3927,7 @@ class _Emitter:
             if name == "arg_count":
                 if e.args:
                     self.err(e, "arg_count() takes no arguments")
+                self.uses_args = True
                 return self.temp("int", "rv_argc > 0 ? (int64_t)rv_argc - 1 : 0")
             if len(e.args) != 2:
                 self.err(e, "write_file_new requires &path and &data")
@@ -4921,7 +4947,11 @@ class _Emitter:
         if library_exports is not None:
             self.emit_abi(library_exports)
         else:
+            self.emit("#if defined(_WIN32) && defined(RIVET_ARGS)")
+            self.emit("int wmain(int argc, wchar_t **argv) {")
+            self.emit("#else")
             self.emit("int main(int argc, char **argv) {")
+            self.emit("#endif")
             self.emit("    rv_argc = argc; rv_argv = argv;")
             mode_line = len(self.lines)
             self.emit("    rv_binary_stdio(false, false);")
@@ -4935,7 +4965,7 @@ class _Emitter:
             f"typedef struct {{ {_TYPES[item]} data[{length}]; }} rv_array_{item}_{length};"
             for item, length in sorted(self.array_types)
         )
-        features = ("#define RIVET_THREADS 1\n" if self.uses_threads else "") + ("#define RIVET_NET 1\n" if self.uses_net else "") + ("#define RIVET_TIME 1\n" if self.uses_time else "") + ("#define RIVET_ENV 1\n" if self.uses_env else "") + ("#define RIVET_PATH_INFO 1\n" if self.uses_path_info else "") + ("#define RIVET_DIR 1\n" if self.uses_dir else "") + ("#define RIVET_LIBRARY 1\n" if library_exports is not None else "") + ("#define RIVET_MATH 1\n" if self.uses_math else "") + ("#define RIVET_FOREIGN 1\n" if self.foreign_functions else "")
+        features = ("#define RIVET_THREADS 1\n" if self.uses_threads else "") + ("#define RIVET_NET 1\n" if self.uses_net else "") + ("#define RIVET_TIME 1\n" if self.uses_time else "") + ("#define RIVET_ENV 1\n" if self.uses_env else "") + ("#define RIVET_PATH_INFO 1\n" if self.uses_path_info else "") + ("#define RIVET_DIR 1\n" if self.uses_dir else "") + ("#define RIVET_LIBRARY 1\n" if library_exports is not None else "") + ("#define RIVET_MATH 1\n" if self.uses_math else "") + ("#define RIVET_FOREIGN 1\n" if self.foreign_functions else "") + ("#define RIVET_ARGS 1\n" if self.uses_args and library_exports is None else "")
         return features + _PRELUDE + "\n" + arrays + "\n" + "\n".join(self.record_declarations) + "\n" + "\n".join(self.prototypes) + "\n" + "\n".join(self.lines) + "\n"
 
 
@@ -4969,6 +4999,23 @@ def _optimization_flags(opt_level, intrinsic_checks):
     if str(opt_level) not in ("0", "1", "2", "3", "s"):
         raise NativeError("Optimization level must be 0, 1, 2, 3 or s")
     return ["-O" + str(opt_level), "-ffp-contract=off"] + (["-DRIVET_INTRINSIC_CHECKS"] if intrinsic_checks else [])
+
+
+def _windows_argv_flags(cc, c_source):
+    """Select the wide CRT entry point only for Windows argument users."""
+    if os.name != "nt" or "#define RIVET_ARGS 1\n" not in c_source:
+        return []
+    try:
+        result = subprocess.run([cc, "-dumpmachine"], capture_output=True, text=True,
+                                timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise NativeError(f"Cannot determine Windows compiler target for wide arguments: {exc}") from exc
+    target = result.stdout.strip().lower()
+    if "windows-msvc" in target:
+        return ["-Xlinker", "/entry:wmainCRTStartup"]
+    if "mingw" in target or "windows-gnu" in target:
+        return ["-municode"]
+    raise NativeError(f"Unsupported Windows compiler target for wide arguments: {target[:120]}")
 
 
 def _reproducible_link_flags(cc):
@@ -5043,7 +5090,7 @@ def build_native(source: str, output: Path, *, filename: str = "<native>",
             thread_flags = ["-pthread"] if os.name != "nt" and c_source.startswith("#define RIVET_THREADS 1") else []
             net_flags = ["-lws2_32"] if os.name == "nt" and "#define RIVET_NET 1\n" in c_source else []
             math_flags = ["-lm"] if os.name != "nt" and ("#define RIVET_MATH 1\n" in c_source or linked_paths) else []
-            result = subprocess.run([cc, "-std=c11", *flags, *thread_flags, str(c_path), *linked_paths, "-o", str(binary), *net_flags, *math_flags, *_reproducible_link_flags(cc)],
+            result = subprocess.run([cc, "-std=c11", *flags, *thread_flags, *_windows_argv_flags(cc, c_source), str(c_path), *linked_paths, "-o", str(binary), *net_flags, *math_flags, *_reproducible_link_flags(cc)],
                                     capture_output=True, text=True, timeout=120, check=False,
                                     cwd=compile_cwd)
             if result.returncode != 0:

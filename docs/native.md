@@ -14,7 +14,9 @@ python -m rivet emit-c examples/native.rvt
 On Windows, use `-o example.exe` and run `.\example.exe`. With no `-o`, the
 default suffix is `.native` on Unix and `.exe` on Windows. The output path
 must not already exist. `--cc` chooses a locally installed GCC-compatible
-compiler. Rivet never downloads or silently installs one.
+compiler. Rivet never downloads or silently installs one. Manually compiling
+emitted C with `RIVET_ARGS` on Windows requires the wide CRT entry-point
+flags described in [native command-line arguments](native-os.md#native-unicode-command-line-arguments-alpha-60).
 
 ## Implemented native systems subset
 
@@ -67,6 +69,7 @@ compiler. Rivet never downloads or silently installs one.
   rejection. See [native modules](native-modules.md).
 - Native command-line bytes and checked binary file operations: `arg_count()`,
   `arg_bytes(index)`, `read_file(&path,limit)`, `write_file_new(&path,&data)`.
+  Windows uses strict UTF-8 from wide CRT arguments; POSIX retains raw bytes.
   See [native OS capabilities](native-os.md). Bounded native TCP clients and scoped callback-based listening servers are documented in [recoverable native I/O](native-io.md).
 - Binary standard streams: `read_byte()` returns i64 0..255 or -1 on EOF,
   `write_byte(u8)` writes one byte and returns i64 0. Windows binary mode is

@@ -65,6 +65,7 @@ compiler. Rivet never downloads or silently installs one.
   rejection. See [native modules](native-modules.md).
 - Native command-line bytes and checked binary file operations: `arg_count()`,
   `arg_bytes(index)`, `read_file(&path,limit)`, `write_file_new(&path,&data)`.
+  Windows uses strict UTF-8 from wide CRT arguments; POSIX retains raw bytes.
   See [native OS capabilities](native-os.md).
 - Binary standard streams: `read_byte()` returns i64 0..255 or -1 on EOF,
   `write_byte(u8)` writes one byte and returns i64 0. Windows binary mode is

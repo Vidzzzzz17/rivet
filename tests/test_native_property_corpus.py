@@ -9,7 +9,7 @@ import unittest
 
 from native_property_corpus import PRELUDE, corpus, digest, expected_line, wrap
 from rivet.errors import RivetError
-from rivet.native import build_native, emit_c
+from rivet.native import build_native, emit_c, _windows_argv_flags
 
 CC = next((name for name in ("clang", "gcc", "cc") if shutil.which(name)), None)
 CASES = tuple(corpus())
@@ -68,11 +68,12 @@ class NativeCorpusExecution(unittest.TestCase):
             build_native(source, executable, compiler=CC, opt_level="3", filename=name + ".rvt")
         else:
             c = root / (name + ".c")
-            c.write_text(emit_c(source, filename=name + ".rvt"), encoding="utf-8")
+            generated = emit_c(source, filename=name + ".rvt")
+            c.write_text(generated, encoding="utf-8")
             flags = ["-std=c11", "-O0", "-ffp-contract=off", "-DRIVET_TRACK_HEAP"]
             if sys.platform.startswith("linux"):
                 flags += ["-fsanitize=undefined,float-cast-overflow", "-fno-sanitize-recover=all"]
-            subprocess.run([CC, *flags, str(c), "-o", str(executable)], check=True,
+            subprocess.run([CC, *flags, *_windows_argv_flags(CC, generated), str(c), "-o", str(executable)], check=True,
                            capture_output=True, timeout=120)
         return executable
 

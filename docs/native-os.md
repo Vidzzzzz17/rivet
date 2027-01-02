@@ -24,9 +24,9 @@ path rather than overwriting it.
 All file paths use owned byte buffers (borrowed read-only at the call site),
 1..4096 bytes without embedded NUL. Since Alpha 59, POSIX preserves opaque
 path bytes and Windows requires strict UTF-8 (no ASCII control bytes),
-converted to UTF-16 for filesystem calls. Argument byte encoding still
-follows the platform C runtime; Windows command-line argument decoding
-is not guaranteed UTF-8. File data may contain arbitrary
+converted to UTF-16 for filesystem calls. Since Alpha 60, Windows arguments
+are strictly converted from wide CRT arguments to UTF-8, while POSIX
+retains the exact argument bytes. File data may contain arbitrary
 byte values, including NUL and 0xff. Reads beyond the declared limit fail
 rather than truncating, and reads of empty files work at a zero limit.
 Allocation, I/O and open failures trap with a source line. A write failure
@@ -219,7 +219,33 @@ invalid UTF-8 and ASCII control bytes are rejected. Exclusive output creation
 uses the wide CRT open with create/exclusive flags, never truncating existing
 paths. OS path-length limits, normalization, permissions, links and special
 files still apply. Not a filesystem sandbox, automatic long-path support,
-or universal filename encoding conversion. Windows narrow CRT argv decoding
-is unchanged; use explicit UTF-8 source strings or discovered native name
-buffers for Unicode paths. Read failures remain transactional; failed writes
+or universal filename encoding conversion. Since Alpha 60, native
+Windows argument reads use wide CRT arguments, so CLI file tools also
+accept Unicode paths. Read failures remain transactional; failed writes
 may leave partial newly created files.
+
+
+## Native Unicode command-line arguments (Alpha 60)
+
+Programs that use `arg_count()` or `arg_bytes(index)` compile on Windows
+with a wide CRT entry point, preserving the host CRT's argument boundaries,
+including empty arguments, whitespace, quotes and backslashes. The executable
+name is still excluded from the count and indexing. Each `arg_bytes` read
+creates an independent owned buffer of strict UTF-8 (no terminating NUL);
+ill-formed UTF-16 traps when the argument is read. POSIX retains raw bytes
+without decoding, so non-UTF-8 arguments remain possible. Each result is
+bounded to 16 MiB, subject to the platform's process argument limits.
+
+Use the native compiler as usual:
+
+```powershell
+rivet build examples/systems/copy_cli.rvt -o copy.exe
+.\copy.exe "資料 input.bin" "新しい output.bin"
+```
+
+For manually compiling emitted C using a Windows GNU/MinGW target, add
+`-municode` when the emitted source defines `RIVET_ARGS`; with Clang
+targeting MSVC pass `-Xlinker /entry:wmainCRTStartup`. Rivet's native build
+selects these flags from the compiler target. Programs not using argument
+intrinsics retain the ordinary entry point; libraries have no process entry.
+The OS and invoking shell still determine which arguments reach the process.
