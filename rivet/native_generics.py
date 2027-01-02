@@ -34,7 +34,7 @@ class _Specializer:
         self.program = program
         self.sources = sources
         self.reserved = reserved
-        self.types = {"i64", "u8", "bool", "f64", "bytes", "str", "FileStatus", "HandleStatus", "FilePositionStatus", "FileHandle", "SocketHandle", "SocketStatus", "ListenerHandle", "ListenerStatus", "AtomicI64", "NetStatus", "ResolveStatus", "EnvStatus", "RandomStatus", "Utf8Status", "PathStatus", "DirStatus", "i16", "u16", "i32", "u32"}
+        self.types = {"i64", "u8", "bool", "f64", "bytes", "str", "FileStatus", "HandleStatus", "FilePositionStatus", "FileHandle", "SocketHandle", "SocketStatus", "ListenerHandle", "ListenerStatus", "AtomicI64", "NetStatus", "ResolveStatus", "EnvStatus", "RandomStatus", "Utf8Status", "IntParseStatus", "PathStatus", "DirStatus", "i16", "u16", "i32", "u32"}
         self.templates = {}
         self.declared = set()
         self.instances = {}

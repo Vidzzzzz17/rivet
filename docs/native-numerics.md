@@ -298,3 +298,37 @@ outside the encoded range are preserved. Encoding does not validate
 the surrounding buffer; the caller can validate the whole span after
 writing. These native-only operations are excluded from contracts,
 isolated workers and native C ABI exports.
+
+## Native integer text conversion (Alpha 68)
+
+```rivet
+let text=bytes_from("-8000000000000000")
+let value=0
+let status=parse_i64(&text,16,&mut value)
+if status==IntParseStatus.Ok
+    let output=buffer(i64_text_width(value,10))
+    format_i64(&mut output,0,value,10)
+    say_utf8(&output)
+end
+```
+
+`parse_i64(&data,radix,&mut value)` accepts an entire borrowed byte
+buffer or span in radix 2 through 36, optionally preceded by one ASCII
+plus or minus. ASCII digits and letters of either case are accepted.
+Whitespace, separators, automatic radix prefixes, embedded NUL and
+non-ASCII characters are not accepted. A prefix such as `0x` has no
+special meaning. Leading zeros are valid; negative zero is zero.
+`IntParseStatus.Ok` updates the output; `InvalidBase`, `InvalidSyntax`,
+or `Overflow` leaves it unchanged. Invalid radix takes precedence, and
+a syntax error anywhere in the input takes precedence over overflow.
+The full signed 64-bit range, including -9223372036854775808, is supported.
+
+`i64_text_width(value,radix)` gives the exact width of canonical lowercase
+ASCII representation, including a minus when required. `format_i64(&mut
+data,offset,value,radix)` writes that representation and returns its
+width. It never writes a terminating NUL or changes the buffer length.
+Invalid radix or insufficient space traps before any byte is changed.
+No operation copies input bytes, uses locale-dependent conversion, or
+allocates heap storage. Formatting needs at most 65 stack bytes.
+Native-only APIs are available in ordinary functions and bounded TCP
+handlers, outside contracts, isolated workers and C ABI exports.

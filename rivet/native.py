@@ -876,6 +876,70 @@ static int64_t rv_say_utf8(const rv_buffer *value, int l) {
     rv_say_str((rv_str){value->data, value->len}, l);
     return value->len;
 }
+/* Strict ASCII integer conversion. No libc locale, unchecked signed
+   arithmetic, heap allocation or partial store. Parse scans the full
+   span, with syntax errors taking precedence over overflow. */
+typedef enum { RV_PARSE_INT_OK, RV_PARSE_INT_INVALID_BASE,
+               RV_PARSE_INT_INVALID_SYNTAX, RV_PARSE_INT_OVERFLOW } rv_int_parse_status;
+static unsigned rv_ascii_digit(uint8_t b) {
+    if (b>=0x30 && b<=0x39) return (unsigned)(b-0x30);
+    if (b>=0x41 && b<=0x5a) return (unsigned)(b-0x41)+10u;
+    if (b>=0x61 && b<=0x7a) return (unsigned)(b-0x61)+10u;
+    return 36u;
+}
+static rv_int_parse_status rv_parse_i64(const uint8_t *data,int64_t length,
+                                        int64_t radix,int64_t *output) {
+    if (radix<2 || radix>36) return RV_PARSE_INT_INVALID_BASE;
+    if (!length) return RV_PARSE_INT_INVALID_SYNTAX;
+    int64_t pos=0;
+    bool negative=data[0]==0x2d;
+    if (negative || data[0]==0x2b) ++pos;
+    if (pos==length) return RV_PARSE_INT_INVALID_SYNTAX;
+    uint64_t limit=(uint64_t)INT64_MAX+(negative ? UINT64_C(1) : UINT64_C(0));
+    uint64_t magnitude=0,base=(uint64_t)radix;
+    bool overflow=false;
+    for (;pos<length;++pos) {
+        unsigned digit=rv_ascii_digit(data[pos]);
+        if ((uint64_t)digit>=base) return RV_PARSE_INT_INVALID_SYNTAX;
+        if (!overflow) {
+            if (magnitude>(limit-(uint64_t)digit)/base) overflow=true;
+            else magnitude=magnitude*base+(uint64_t)digit;
+        }
+    }
+    if (overflow) return RV_PARSE_INT_OVERFLOW;
+    if (negative && magnitude==(uint64_t)INT64_MAX+UINT64_C(1)) *output=INT64_MIN;
+    else *output=negative ? -(int64_t)magnitude : (int64_t)magnitude;
+    return RV_PARSE_INT_OK;
+}
+/* Return the digits in reverse order in a fixed 65-byte stack buffer.
+   The largest representation is binary INT64_MIN: sign plus 64 digits. */
+static unsigned rv_i64_reverse(int64_t value,int64_t radix,uint8_t digits[65],int line) {
+    if (radix<2 || radix>36) rv_fail("integer text radix out of range",line);
+    uint64_t magnitude=value<0 ? (uint64_t)(-(value+1))+UINT64_C(1) : (uint64_t)value;
+    uint64_t base=(uint64_t)radix;
+    unsigned width=0;
+    do {
+        unsigned d=(unsigned)(magnitude%base);
+        digits[width++]=(uint8_t)(d<10 ? 0x30u+d : 0x61u+d-10u);
+        magnitude/=base;
+    } while (magnitude);
+    if (value<0) digits[width++]=0x2d;
+    return width;
+}
+static int64_t rv_i64_text_width(int64_t value,int64_t radix,int line) {
+    uint8_t digits[65];
+    return (int64_t)rv_i64_reverse(value,radix,digits,line);
+}
+static int64_t rv_format_i64(uint8_t *data,int64_t length,int64_t offset,
+                              int64_t value,int64_t radix,int line) {
+    uint8_t digits[65];
+    unsigned width=rv_i64_reverse(value,radix,digits,line);
+    if (offset<0 || offset>length || (int64_t)width>length-offset)
+        rv_fail("integer text store out of bounds",line);
+    for (unsigned i=0;i<width;++i)
+        data[(size_t)offset+i]=digits[width-1-i];
+    return (int64_t)width;
+}
 /* The native entry uses the CRT's ordinary argument parser. On Windows,
    take its wide argv directly, not a lossy ANSI-code-page reconstruction.
    Each read creates an independent owned, bounded UTF-8 byte buffer. */
@@ -2502,13 +2566,14 @@ _RANDOM_INTRINSICS = {"random_bytes"}
 _BINARY_INTRINSICS = {f"{operation}_{typ}_{order}"
                       for operation in ("load", "store")
                       for typ in ("u16", "u32", "i64", "f64") for order in ("le", "be")}
+_INT_TEXT_INTRINSICS = {"parse_i64", "i64_text_width", "format_i64"}
 _UTF8_INTRINSICS = {"utf8_validate", "utf8_count", "utf8_decode", "utf8_width", "utf8_store"}
 _BYTE_INTRINSICS = {"bytes_equal", "bytes_compare", "bytes_starts_with", "bytes_ends_with", "bytes_find"}
 _PATH_INTRINSICS = {"path_info", "dir_list"}
 _TIME_INTRINSICS = {"monotonic_ms", "unix_time_ms", "sleep_ms"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS | _TIME_INTRINSICS | _ENV_INTRINSICS | _RANDOM_INTRINSICS | _BINARY_INTRINSICS | _BYTE_INTRINSICS | _UTF8_INTRINSICS | _PATH_INTRINSICS
-_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FilePositionStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "EnvStatus", "RandomStatus", "Utf8Status", "PathStatus", "DirStatus", "Vec", "Slice"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS | _TIME_INTRINSICS | _ENV_INTRINSICS | _RANDOM_INTRINSICS | _BINARY_INTRINSICS | _BYTE_INTRINSICS | _UTF8_INTRINSICS | _INT_TEXT_INTRINSICS | _PATH_INTRINSICS
+_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FilePositionStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "EnvStatus", "RandomStatus", "Utf8Status", "IntParseStatus", "PathStatus", "DirStatus", "Vec", "Slice"}
 
 
 @dataclass(frozen=True)
@@ -2611,6 +2676,11 @@ _ENV_STATUS = _EnumType("EnvStatus", "rv_env_status", (
     ("Ok", "RV_ENV_OK"), ("Missing", "RV_ENV_MISSING"),
     ("InvalidName", "RV_ENV_INVALID_NAME"), ("InvalidLimit", "RV_ENV_INVALID_LIMIT"),
     ("TooLarge", "RV_ENV_TOO_LARGE"), ("ReadError", "RV_ENV_READ_ERROR"),
+))
+
+_INT_PARSE_STATUS = _EnumType("IntParseStatus", "rv_int_parse_status", (
+    ("Ok", "RV_PARSE_INT_OK"), ("InvalidBase", "RV_PARSE_INT_INVALID_BASE"),
+    ("InvalidSyntax", "RV_PARSE_INT_INVALID_SYNTAX"), ("Overflow", "RV_PARSE_INT_OVERFLOW"),
 ))
 
 _UTF8_STATUS = _EnumType("Utf8Status", "rv_utf8_status", (
@@ -2740,7 +2810,7 @@ class _Emitter:
         self.old = {}
         self.array_types = set()
         self.records = {}
-        self.enums = {'DirStatus': _DIR_STATUS, 'PathStatus': _PATH_STATUS, 'EnvStatus': _ENV_STATUS, 'RandomStatus': _RANDOM_STATUS, 'Utf8Status': _UTF8_STATUS, 'FileStatus': _FILE_STATUS, 'HandleStatus': _HANDLE_STATUS, 'FilePositionStatus': _POSITION_STATUS, 'SocketStatus': _SOCKET_STATUS, 'ListenerStatus': _LISTENER_STATUS, 'NetStatus': _NET_STATUS, 'ResolveStatus': _RESOLVE_STATUS, 'ServerStatus': _SERVER_STATUS}
+        self.enums = {'DirStatus': _DIR_STATUS, 'PathStatus': _PATH_STATUS, 'EnvStatus': _ENV_STATUS, 'RandomStatus': _RANDOM_STATUS, 'Utf8Status': _UTF8_STATUS, 'IntParseStatus': _INT_PARSE_STATUS, 'FileStatus': _FILE_STATUS, 'HandleStatus': _HANDLE_STATUS, 'FilePositionStatus': _POSITION_STATUS, 'SocketStatus': _SOCKET_STATUS, 'ListenerStatus': _LISTENER_STATUS, 'NetStatus': _NET_STATUS, 'ResolveStatus': _RESOLVE_STATUS, 'ServerStatus': _SERVER_STATUS}
         self.record_declarations = []
         self.typed_vector_helpers = {}
         self.return_type = None
@@ -3722,6 +3792,8 @@ class _Emitter:
         visit(target.contracts)
 
     def intrinsic(self, e, name):
+        if name in _INT_TEXT_INTRINSICS:
+            return self.integer_text(e,name)
         if name in ("utf8_width","utf8_store"):
             return self.utf8_encoding(e,name)
         if name in _UTF8_INTRINSICS:
@@ -3862,6 +3934,41 @@ class _Emitter:
         if name in ("push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
+
+    def integer_text(self,e,name):
+        writing=name=="format_i64"
+        parsing=name=="parse_i64"
+        arity=4 if writing else 3 if parsing else 2
+        if self.contract or len(e.args)!=arity:
+            self.err(e,f"{name} expects "
+                     + ("&mut byte buffer or view, i64 offset, i64 value, i64 radix" if writing else
+                        "& byte buffer or view, i64 radix, &mut i64 output" if parsing else "i64 value, i64 radix")
+                     + " outside contracts")
+        if not (writing or parsing):
+            value=self.need(e.args[0],self.expr(e.args[0]),"int")
+            radix=self.need(e.args[1],self.expr(e.args[1]),"int")
+            return self.temp("int",f"rv_i64_text_width({value},{radix},{e.span.line})")
+        target=e.args[0]
+        loans=[]
+        try:
+            if self.is_slice_call(target) or (isinstance(target,a.BorrowExpr)
+                    and isinstance(self.borrow_target_type(target),_SliceType)):
+                span=self.borrow_view_arg(target,_SliceType("byte",writing),loans)
+                data,length=f"{span}.data",f"{span}.len"
+            else:
+                ptr=self.borrow_arg(target,_RefType("buffer",writing),loans)
+                data,length=f"({ptr})->data",f"({ptr})->len"
+            if parsing:
+                radix=self.need(e.args[1],self.expr(e.args[1]),"int")
+                output=self.borrow_arg(e.args[2],_RefType("int",True),loans)
+                return self.temp(_INT_PARSE_STATUS,f"rv_parse_i64((const uint8_t *)({data}), {length}, {radix}, {output})")
+            offset=self.need(e.args[1],self.expr(e.args[1]),"int")
+            value=self.need(e.args[2],self.expr(e.args[2]),"int")
+            radix=self.need(e.args[3],self.expr(e.args[3]),"int")
+            return self.temp("int",f"rv_format_i64((uint8_t *)({data}), {length}, {offset}, {value}, {radix}, {e.span.line})")
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
 
     def utf8_encoding(self,e,name):
         writing=name=="utf8_store"
