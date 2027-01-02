@@ -213,7 +213,21 @@ say_utf8(&out)
     run(rivet,"build",source,"-o",binary)
     run(binary,expected=["true","prior","true","verified"],
         env_overrides={"RIVET_PREVIEW_FIXTURE":"verified"})
+    # Metadata of an explicit temporary fixture, no contents opened by Rivet.
+    (root/"metadata-fixture.bin").write_bytes(b"metadata")
+    source=root/"metadata.rvt"
+    source.write_text("""let path=bytes_from("metadata-fixture.bin")
+let size=-1
+say path_info(&path,&mut size)==PathStatus.RegularFile
+say size
+let absent=bytes_from("metadata-absent.bin")
+say path_info(&absent,&mut size)==PathStatus.Missing
+say size
+""",encoding="utf-8")
+    binary=root/("metadata"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["true","8","true","8"])
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing and environment, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment and path metadata, two foreign adapters.")

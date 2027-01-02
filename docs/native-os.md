@@ -117,3 +117,31 @@ to display or use them.
 
 Windows API references: [GetEnvironmentVariableW](https://learn.microsoft.com/windows/win32/api/processenv/nf-processenv-getenvironmentvariablew)
 and [WideCharToMultiByte](https://learn.microsoft.com/windows/win32/api/stringapiset/nf-stringapiset-widechartomultibyte).
+
+## Read-only path metadata (Alpha 57)
+
+`path_info(&path,&mut size)` accepts a borrowed bytes path (1–4096 printable
+ASCII bytes, matching native file I/O) and an exclusive i64 output borrow.
+It queries host metadata without opening or reading file contents.
+
+```rivet
+let path=bytes_from("report.txt")
+let size=0
+if path_info(&path,&mut size)==PathStatus.RegularFile
+    say size
+end
+```
+
+A regular file returns `PathStatus.RegularFile` and writes its logical size
+in bytes, including empty and sparse files. `Directory`, `Other`,
+`Missing`, `InvalidPath`, `MetadataError` and `Overflow` leave the
+output unchanged. POSIX uses lstat; Windows uses GetFileAttributesExW.
+An explicitly named final symlink/reparse point is classified as Other
+where the OS reports it as such (including dangling POSIX links). Parent
+components, trailing separators and OS path normalization are resolved
+by the host. This is a snapshot, not a capability or authorization check:
+paths can change immediately afterwards. No sandbox, link-safe file open,
+Unicode filename support, directory enumeration, or filesystem mutation
+is implied. Contracts, restricted C libraries, pure workers and scoped
+TCP handlers reject the effect. Metadata errors are recoverable, including
+unrepresentable sizes; no truncation or fallback to reading file contents.
