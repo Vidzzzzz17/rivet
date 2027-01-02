@@ -503,7 +503,40 @@ say code
     run(binary,child,expected=["true","37"])
     require((root/"process-output.txt").read_bytes()==b"literal ; & argument",
             "installed native process argv differs from independent bytes")
+    # Actual joined producer/consumer over native bounded FIFO.
+    source=root/"channel.rvt"
+    source.write_text("""fn producer(c:&ChannelI64,n:i64):i64
+    for i in 0..n
+        if channel_send(&c,i,5000)!=ChannelStatus.Ok
+            return -1
+        end
+    end
+    channel_close(&c)
+    return n
+end
+fn consumer(c:&ChannelI64,n:i64):i64
+    let total=0
+    let value=-1
+    for i in 0..n
+        if channel_receive(&c,5000,&mut value)!=ChannelStatus.Ok or value!=i
+            return -1
+        end
+        total=total+value
+    end
+    return total
+end
+let c=channel_i64(8)
+let pair=channel_pair(&c,producer,2000,consumer,2000)
+say pair[0]
+say pair[1]
+let value=17
+say channel_receive(&c,0,&mut value)==ChannelStatus.Closed
+say value
+""",encoding="utf-8")
+    binary=root/("channel"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["2000","1999000","true","17"])
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding and checked integer text conversion and direct child process execution, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding and checked integer text conversion and direct child process execution and joined FIFO channels, two foreign adapters.")

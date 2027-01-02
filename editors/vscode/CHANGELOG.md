@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10
+
+- Highlight ChannelI64 and ChannelStatus for scoped native FIFO messaging.
+
 ## 0.1.9
 
 - Highlight ProcessStatus for bounded direct child process execution.
