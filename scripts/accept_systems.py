@@ -412,7 +412,50 @@ say bytes_ends_with(&data,&pattern)
     run(rivet,"build",source,"-o",binary)
     run(binary,expected=["2","5","-1","true","-1","false","true"])
     require(fixture.read_bytes()==bytes.fromhex("00ff0080ff0080ff"),"byte search changed input file")
+    # Unicode fixture with independent byte and scalar expectations.
+    fixture=root/"utf8-input.bin"
+    fixture.write_bytes(bytes.fromhex("0041e0a4a8f09f8c8d"))
+    source=root/"utf8-search.rvt"
+    source.write_text("""let path=bytes_from("utf8-input.bin")
+let data=read_file(&path,9)
+say utf8_validate(&data)
+say utf8_count(&data)
+let cp=-1
+let next=-1
+let pos=0
+while pos<len(data)
+    say utf8_decode(&data,pos,&mut cp,&mut next)==Utf8Status.Ok
+    say cp
+    say next
+    pos=next
+end
+say utf8_decode(&data,pos,&mut cp,&mut next)==Utf8Status.End
+say cp
+say next
+""",encoding="utf-8")
+    binary=root/("utf8-search"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["true","4","true","0","1","true","65","2","true","2344","5",
+                         "true","127757","9","true","127757","9"])
+    require(fixture.read_bytes()==bytes.fromhex("0041e0a4a8f09f8c8d"),"UTF-8 decoding changed input file")
+    # Encode independent Unicode scalar values into an exact native file.
+    source=root/"utf8-encode.rvt"
+    source.write_text("""let data=buffer(9)
+let output=bytes_from("utf8-encoded.bin")
+say utf8_width(127757)
+say utf8_store(&mut data,0,0)
+say utf8_store(&mut data,1,65)
+say utf8_store(view(&mut data,2,5),0,2344)
+say utf8_store(view(&mut data,5,9),0,127757)
+say utf8_validate(&data)
+say write_file_new(&output,&data)
+""",encoding="utf-8")
+    binary=root/("utf8-encode"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,expected=["4","1","1","3","4","true","9"])
+    require((root/"utf8-encoded.bin").read_bytes()==bytes.fromhex("0041e0a4a8f09f8c8d"),
+            "installed Unicode scalar encoding differs from independent oracle")
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding, two foreign adapters.")

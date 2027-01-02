@@ -2,7 +2,15 @@
 
 Rivet is an experimental development preview. This is a condensed record of verified native milestones; for exact changes use [commit history](https://github.com/Vidzzzzz17/rivet/commits/main/), [CI runs](https://github.com/Vidzzzzz17/rivet/actions/workflows/ci.yml) and [completion plan](docs/completion-plan.md).
 
-## 1.2.0a65 (development preview)
+## 1.2.0a67 (development preview)
+
+- Checked native Unicode scalar encoding directly into borrowed byte destinations, with width calculation and no partial writes on failure.
+
+## 1.2.0a66
+
+- Strict native UTF-8 validation, scalar counting and recoverable byte-offset decoding using one checked decoder; works with borrowed byte spans, preserves outputs on error and retains previous UTF-8 validation.
+
+## 1.2.0a65
 
 - Native borrowed-byte equality, unsigned ordering, prefix/suffix and bounded linear substring search; no source copies, explicit offset semantics and independently checked binary results.
 

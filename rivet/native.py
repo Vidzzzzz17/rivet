@@ -787,30 +787,89 @@ static int64_t rv_append_bytes(rv_buffer *dest, const rv_buffer *source, int l) 
     if (source->len) memcpy(dest->data + old, source->data, (size_t)source->len);
     return dest->len;
 }
-static bool rv_is_utf8(const rv_buffer *value) {
-    int64_t i = 0;
-    while (i < value->len) {
-        uint8_t c = value->data[i++];
-        if (c < 0x80) continue;
-        int need;
-        uint8_t low = 0x80, high = 0xbf;
-        if (c >= 0xc2 && c <= 0xdf) need = 1;
-        else if (c >= 0xe0 && c <= 0xef) {
-            need = 2;
-            if (c == 0xe0) low = 0xa0;
-            if (c == 0xed) high = 0x9f;
-        } else if (c >= 0xf0 && c <= 0xf4) {
-            need = 3;
-            if (c == 0xf0) low = 0x90;
-            if (c == 0xf4) high = 0x8f;
-        } else return false;
-        if (value->len - i < need) return false;
-        if (value->data[i] < low || value->data[i] > high) return false;
-        ++i;
-        for (int k = 1; k < need; ++k)
-            if ((value->data[i++] & 0xc0u) != 0x80u) return false;
+/* Decode one Unicode scalar, strictly following UTF-8 byte boundaries.
+   Return zero for malformed/truncated input; never write output on error.
+   This operates on bytes, not graphemes or normalization forms. */
+static unsigned rv_utf8_step(const uint8_t *data,int64_t remaining,int64_t *scalar) {
+    if (remaining<=0) return 0;
+    uint8_t c=data[0];
+    if (c<0x80) {
+        *scalar=(int64_t)c;
+        return 1;
     }
-    return true;
+    unsigned width;
+    uint32_t value;
+    uint8_t low=0x80,high=0xbf;
+    if (c>=0xc2 && c<=0xdf) { width=2; value=c&0x1fu; }
+    else if (c>=0xe0 && c<=0xef) {
+        width=3; value=c&0x0fu;
+        if (c==0xe0) low=0xa0;
+        if (c==0xed) high=0x9f;
+    } else if (c>=0xf0 && c<=0xf4) {
+        width=4; value=c&0x07u;
+        if (c==0xf0) low=0x90;
+        if (c==0xf4) high=0x8f;
+    } else return 0;
+    if (remaining<(int64_t)width || data[1]<low || data[1]>high) return 0;
+    for (unsigned i=1;i<width;++i) {
+        uint8_t next=data[i];
+        if ((next&0xc0u)!=0x80u) return 0;
+        value=(value<<6)|(uint32_t)(next&0x3fu);
+    }
+    *scalar=(int64_t)value;
+    return width;
+}
+static int64_t rv_utf8_count(const uint8_t *data,int64_t length) {
+    int64_t pos=0,count=0,scalar;
+    while (pos<length) {
+        unsigned width=rv_utf8_step(data+(size_t)pos,length-pos,&scalar);
+        if (!width) return -1;
+        pos+=(int64_t)width;
+        ++count;
+    }
+    return count;
+}
+static bool rv_is_utf8(const rv_buffer *value) {
+    return rv_utf8_count(value->data,value->len)>=0;
+}
+typedef enum { RV_UTF8_OK, RV_UTF8_END, RV_UTF8_INVALID_OFFSET,
+               RV_UTF8_INVALID_ENCODING } rv_utf8_status;
+static rv_utf8_status rv_utf8_decode(const uint8_t *data,int64_t length,int64_t offset,
+                                    int64_t *scalar,int64_t *next) {
+    if (offset<0 || offset>length) return RV_UTF8_INVALID_OFFSET;
+    if (offset==length) return RV_UTF8_END;
+    int64_t value;
+    unsigned width=rv_utf8_step(data+(size_t)offset,length-offset,&value);
+    if (!width) return RV_UTF8_INVALID_ENCODING;
+    *scalar=value;
+    *next=offset+(int64_t)width;
+    return RV_UTF8_OK;
+}
+/* Encode exactly one scalar using a caller-owned byte destination.
+   Every invalid scalar or out-of-range write traps before any mutation. */
+static unsigned rv_utf8_width(int64_t scalar,int line) {
+    if (scalar<0 || scalar>INT64_C(0x10ffff) ||
+        (scalar>=INT64_C(0xd800) && scalar<=INT64_C(0xdfff)))
+        rv_fail("invalid Unicode scalar",line);
+    return scalar<0x80 ? 1u : scalar<0x800 ? 2u : scalar<0x10000 ? 3u : 4u;
+}
+static int64_t rv_utf8_store(uint8_t *data,int64_t length,int64_t offset,int64_t scalar,int line) {
+    unsigned width=rv_utf8_width(scalar,line);
+    if (offset<0 || offset>length || (int64_t)width>length-offset)
+        rv_fail("UTF-8 scalar store out of bounds",line);
+    uint32_t value=(uint32_t)scalar;
+    uint8_t encoded[4];
+    if (width==1) encoded[0]=(uint8_t)value;
+    else {
+        for (unsigned i=width-1;i>0;--i) {
+            encoded[i]=(uint8_t)(0x80u|(value&0x3fu));
+            value>>=6;
+        }
+        static const uint8_t lead[]={0,0,0xc0,0xe0,0xf0};
+        encoded[0]=(uint8_t)(lead[width]|value);
+    }
+    memcpy(data+(size_t)offset,encoded,width);
+    return (int64_t)width;
 }
 static int64_t rv_say_utf8(const rv_buffer *value, int l) {
     if (!rv_is_utf8(value)) rv_fail("invalid UTF-8 buffer", l);
@@ -2443,12 +2502,13 @@ _RANDOM_INTRINSICS = {"random_bytes"}
 _BINARY_INTRINSICS = {f"{operation}_{typ}_{order}"
                       for operation in ("load", "store")
                       for typ in ("u16", "u32", "i64", "f64") for order in ("le", "be")}
+_UTF8_INTRINSICS = {"utf8_validate", "utf8_count", "utf8_decode", "utf8_width", "utf8_store"}
 _BYTE_INTRINSICS = {"bytes_equal", "bytes_compare", "bytes_starts_with", "bytes_ends_with", "bytes_find"}
 _PATH_INTRINSICS = {"path_info", "dir_list"}
 _TIME_INTRINSICS = {"monotonic_ms", "unix_time_ms", "sleep_ms"}
 _INTRINSICS = {"i64", "u8", "f64", "len", "idiv", "bit_and", "bit_or", "bit_xor",
-               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS | _TIME_INTRINSICS | _ENV_INTRINSICS | _RANDOM_INTRINSICS | _BINARY_INTRINSICS | _BYTE_INTRINSICS | _PATH_INTRINSICS
-_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FilePositionStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "EnvStatus", "RandomStatus", "PathStatus", "DirStatus", "Vec", "Slice"}
+               "bit_not", "shl", "shr", "read_byte", "write_byte", "buffer", "move", "arg_count", "arg_bytes", "read_file", "write_file_new", "copy_file_new", "exit_status", "str_slice", "bytes_from", "slice_bytes", "copy_into", "parallel_pair", "parallel_map", "worker_lane", "resize", "append_bytes", "is_utf8", "say_utf8", "try_read_file", "try_write_file_new", "tcp_exchange", "udp_exchange", "tcp_serve", "resolve_host", "vec", "push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear", "sum_range", "fill_range", "copy_range", "copy_within", "view", "split_at", "borrow_ranges", "take_field", "replace_owned", "take_member", "restore_member"} | set(_WIDTHS) | set(_FLOAT_MATH) | _HANDLE_INTRINSICS | _SOCKET_INTRINSICS | _LISTENER_INTRINSICS | _ATOMIC_INTRINSICS | _TIME_INTRINSICS | _ENV_INTRINSICS | _RANDOM_INTRINSICS | _BINARY_INTRINSICS | _BYTE_INTRINSICS | _UTF8_INTRINSICS | _PATH_INTRINSICS
+_RESERVED = _INTRINSICS | {"old", "result", "mut", "enum", "match", "case", "FileStatus", "HandleStatus", "FilePositionStatus", "FileHandle", "SocketStatus", "SocketHandle", "ListenerStatus", "ListenerHandle", "AtomicI64", "NetStatus", "ResolveStatus", "ServerStatus", "EnvStatus", "RandomStatus", "Utf8Status", "PathStatus", "DirStatus", "Vec", "Slice"}
 
 
 @dataclass(frozen=True)
@@ -2551,6 +2611,12 @@ _ENV_STATUS = _EnumType("EnvStatus", "rv_env_status", (
     ("Ok", "RV_ENV_OK"), ("Missing", "RV_ENV_MISSING"),
     ("InvalidName", "RV_ENV_INVALID_NAME"), ("InvalidLimit", "RV_ENV_INVALID_LIMIT"),
     ("TooLarge", "RV_ENV_TOO_LARGE"), ("ReadError", "RV_ENV_READ_ERROR"),
+))
+
+_UTF8_STATUS = _EnumType("Utf8Status", "rv_utf8_status", (
+    ("Ok", "RV_UTF8_OK"), ("End", "RV_UTF8_END"),
+    ("InvalidOffset", "RV_UTF8_INVALID_OFFSET"),
+    ("InvalidEncoding", "RV_UTF8_INVALID_ENCODING"),
 ))
 
 _RANDOM_STATUS = _EnumType("RandomStatus", "rv_random_status", (
@@ -2674,7 +2740,7 @@ class _Emitter:
         self.old = {}
         self.array_types = set()
         self.records = {}
-        self.enums = {'DirStatus': _DIR_STATUS, 'PathStatus': _PATH_STATUS, 'EnvStatus': _ENV_STATUS, 'RandomStatus': _RANDOM_STATUS, 'FileStatus': _FILE_STATUS, 'HandleStatus': _HANDLE_STATUS, 'FilePositionStatus': _POSITION_STATUS, 'SocketStatus': _SOCKET_STATUS, 'ListenerStatus': _LISTENER_STATUS, 'NetStatus': _NET_STATUS, 'ResolveStatus': _RESOLVE_STATUS, 'ServerStatus': _SERVER_STATUS}
+        self.enums = {'DirStatus': _DIR_STATUS, 'PathStatus': _PATH_STATUS, 'EnvStatus': _ENV_STATUS, 'RandomStatus': _RANDOM_STATUS, 'Utf8Status': _UTF8_STATUS, 'FileStatus': _FILE_STATUS, 'HandleStatus': _HANDLE_STATUS, 'FilePositionStatus': _POSITION_STATUS, 'SocketStatus': _SOCKET_STATUS, 'ListenerStatus': _LISTENER_STATUS, 'NetStatus': _NET_STATUS, 'ResolveStatus': _RESOLVE_STATUS, 'ServerStatus': _SERVER_STATUS}
         self.record_declarations = []
         self.typed_vector_helpers = {}
         self.return_type = None
@@ -3656,6 +3722,10 @@ class _Emitter:
         visit(target.contracts)
 
     def intrinsic(self, e, name):
+        if name in ("utf8_width","utf8_store"):
+            return self.utf8_encoding(e,name)
+        if name in _UTF8_INTRINSICS:
+            return self.utf8_sequence(e,name)
         if name in _BYTE_INTRINSICS:
             return self.byte_sequence(e,name)
         if name in _BINARY_INTRINSICS:
@@ -3792,6 +3862,61 @@ class _Emitter:
         if name in ("push", "pop", "insert_at", "remove_at", "swap_remove", "reserve", "capacity", "clear"):
             return self.vector_operation(e, name)
         return self.other_intrinsic(e, name)
+
+    def utf8_encoding(self,e,name):
+        writing=name=="utf8_store"
+        if self.contract or len(e.args)!=(3 if writing else 1):
+            self.err(e,f"{name} expects " + ("&mut byte buffer or view, i64 offset, " if writing else "")
+                     + "i64 Unicode scalar outside contracts")
+        if not writing:
+            scalar=self.need(e.args[0],self.expr(e.args[0]),"int")
+            return self.temp("int",f"(int64_t)rv_utf8_width({scalar},{e.span.line})")
+        target=e.args[0]
+        loans=[]
+        try:
+            if self.is_slice_call(target) or (isinstance(target,a.BorrowExpr)
+                    and isinstance(self.borrow_target_type(target),_SliceType)):
+                span=self.borrow_view_arg(target,_SliceType("byte",True),loans)
+                data,length=f"{span}.data",f"{span}.len"
+            else:
+                ptr=self.borrow_arg(target,_RefType("buffer",True),loans)
+                data,length=f"({ptr})->data",f"({ptr})->len"
+            offset=self.need(e.args[1],self.expr(e.args[1]),"int")
+            scalar=self.need(e.args[2],self.expr(e.args[2]),"int")
+            return self.temp("int",f"rv_utf8_store((uint8_t *)({data}), {length}, {offset}, {scalar}, {e.span.line})")
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
+
+    def utf8_sequence(self,e,name):
+        decoding=name=="utf8_decode"
+        if self.contract or len(e.args)!=(4 if decoding else 1):
+            self.err(e,f"{name} expects a shared byte buffer or view"
+                     + (", i64 offset, &mut i64 scalar and next" if decoding else "")
+                     + " outside contracts")
+        target=e.args[0]
+        loans=[]
+        try:
+            if self.is_slice_call(target) or (isinstance(target,a.BorrowExpr)
+                    and isinstance(self.borrow_target_type(target),_SliceType)):
+                span=self.borrow_view_arg(target,_SliceType("byte",False),loans)
+                data,length=f"{span}.data",f"{span}.len"
+            else:
+                ptr=self.borrow_arg(target,_RefType("buffer",False),loans)
+                data,length=f"({ptr})->data",f"({ptr})->len"
+            args=f"(const uint8_t *)({data}), {length}"
+            if decoding:
+                offset=self.need(e.args[1],self.expr(e.args[1]),"int")
+                scalar=self.borrow_arg(e.args[2],_RefType("int",True),loans)
+                next_pos=self.borrow_arg(e.args[3],_RefType("int",True),loans)
+                return self.temp(_UTF8_STATUS,f"rv_utf8_decode({args}, {offset}, {scalar}, {next_pos})")
+            count=f"rv_utf8_count({args})"
+            if name=="utf8_validate":
+                return self.temp("bool",f"{count}>=0")
+            return self.temp("int",count)
+        finally:
+            for loan in reversed(loans):
+                self.release_loan(loan)
 
     def byte_sequence(self,e,name):
         searching=name=="bytes_find"

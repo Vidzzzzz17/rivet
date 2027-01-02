@@ -235,3 +235,66 @@ table. This is not a constant-time secret comparison.
 Shared loans remain live throughout the call, including start evaluation.
 These operations are native-only, permitted in ordinary native functions
 and bounded TCP handlers, not contracts, isolated workers or C ABI exports.
+
+## Native UTF-8 scalar decoding (Alpha 66)
+
+`utf8_validate(&data)` checks the full borrowed byte buffer or span.
+`utf8_count(&data)` returns the number of Unicode scalar values, or -1 on
+malformed UTF-8. Neither operation allocates or modifies input. The older
+`is_utf8(&buffer)` and `say_utf8(&buffer)` use the same strict decoder.
+
+```rivet
+let text=bytes_from("नमस्ते 🌍")
+let offset=0
+let scalar=0
+let next=0
+while offset<len(text)
+    let status=utf8_decode(&text,offset,&mut scalar,&mut next)
+    if status!=Utf8Status.Ok
+        break
+    end
+    say scalar
+    offset=next
+end
+```
+
+`utf8_decode` uses an explicit byte offset relative to the borrowed input
+(not a scalar index). It returns `Utf8Status.Ok` with the scalar value and
+next byte offset, `End` at length, `InvalidOffset` outside 0..length,
+or `InvalidEncoding` for malformed or truncated sequences at the requested
+offset. On every non-Ok outcome both outputs are unchanged. The output
+loans must be distinct and exclusive. It rejects overlong forms, surrogate
+values, continuation-start bytes, and scalars above U+10FFFF; valid NUL,
+noncharacters and supplementary-plane scalars are accepted. A local
+decode does not validate preceding or following bytes. Whole-input
+validation and counting are linear; individual decoding examines at most
+four bytes. These are scalar operations, not normalization, case folding,
+grapheme segmentation or locale collation.
+
+New APIs are native-only, outside contracts, isolated workers and C ABI
+exports. Bounded TCP handlers can use them; preexisting `is_utf8` contract
+behavior is retained.
+
+## Native UTF-8 scalar encoding (Alpha 67)
+
+`utf8_width(scalar)` returns the required UTF-8 width (1–4 bytes).
+`utf8_store(&mut data,offset,scalar)` encodes a Unicode scalar into the
+borrowed byte buffer or writable byte span and returns the number of bytes
+written. Scalars must be in 0..U+10FFFF, excluding U+D800..U+DFFF.
+An invalid scalar or insufficient destination capacity traps before any
+mutation, including negative or out-of-range offsets. Unlike append,
+store never changes buffer length or allocates.
+
+```rivet
+let globe=127757
+let data=buffer(utf8_width(globe))
+say utf8_store(&mut data,0,globe)
+say utf8_validate(&data)
+say_utf8(&data)
+```
+
+The caller controls exactly where the encoded bytes go. Existing bytes
+outside the encoded range are preserved. Encoding does not validate
+the surrounding buffer; the caller can validate the whole span after
+writing. These native-only operations are excluded from contracts,
+isolated workers and native C ABI exports.
