@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Highlight the native PathStatus type introduced in Rivet Alpha 57.
+
 ## 0.1.2
 
 - Highlight the native EnvStatus type introduced in Rivet Alpha 56.
