@@ -282,3 +282,48 @@ secret-memory zeroization, key custody, cryptographic protocol or independent
 cryptographic certification. It is an explicit OS effect, not allowed in
 contracts, isolated workers, TCP handlers or scalar C ABI exports. Active
 incompatible loans prevent output replacement.
+
+## Native child processes (Alpha 69)
+
+```rivet
+let executable=arg_bytes(0)
+let arguments:Vec[bytes]=vec()
+let argument=bytes_from("a literal argument")
+push(&mut arguments,move(argument))
+let exit_code=-1
+let status=process_run(&executable,&arguments,5000,&mut exit_code)
+if status==ProcessStatus.Ok
+    say exit_code
+end
+```
+
+`process_run(&path,&arguments,timeout_ms,&mut exit_code)` runs one
+explicit executable, waits and reports `ProcessStatus`. It does not use
+a shell or search PATH. The absolute path is a POSIX path beginning with
+slash, or a drive-rooted Windows path ending in .exe. Up to 32 extra
+arguments of at most 512 bytes each may be supplied. Embedded NULs are
+invalid. Windows argument encoding is strict UTF-8, converted to UTF-16
+and quoted for the standard C runtime argv convention. POSIX arguments
+are opaque bytes. Arguments are never treated as shell expressions.
+
+On normal exit, `Ok` updates the exit code. `InvalidPath`, `InvalidArgs`,
+`InvalidTimeout`, `SpawnError`, `Timeout`, `Signaled`, `ControlError`
+or `Unsupported` leave the output unchanged. Timeout is 1–60,000 ms;
+termination and reaping concern the direct child, not descendants. The
+OS launch/cleanup operations are not hard real-time guarantees, and a
+control error may indicate that termination could not be confirmed.
+Exit codes are OS-specific (POSIX 0–255, Windows DWORD).
+
+The child inherits environment and working directory. POSIX stdio is
+redirected to /dev/null and other descriptors are closed using glibc
+2.34+ close-from actions or macOS close-on-exec-default spawn attributes.
+Windows uses CreateProcessW with handle inheritance disabled and no
+new console window. Output capture and custom environment, working
+directory, async handles, process-tree containment and sandboxing are
+not provided. Use only a trusted executable; the child runs with the
+caller's OS privileges. Unsupported POSIX configurations fail closed
+rather than spawning with unintended descriptor inheritance. Direct
+process execution is excluded from contracts, parallel workers,
+TCP handlers and C ABI exports.
+
+Platform references: [CreateProcessW](https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw), [glibc 2.34 close-from spawn action](https://sourceware.org/pipermail/glibc-cvs/2021q3/073654.html).

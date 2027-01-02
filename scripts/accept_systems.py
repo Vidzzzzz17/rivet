@@ -479,7 +479,31 @@ say_utf8(&dec)
     require((root/"integer-output.txt").read_bytes()==b"-1"+b"0"*63,
             "installed integer text encoding differs from independent oracle")
     require(fixture.read_bytes()==b"-8000000000000000","integer parsing changed input")
+    # Real direct child launch from the freshly installed compiler.
+    # No shell, literal argument containing spaces and metacharacters.
+    child_source=root/"process-child.rvt"
+    child_source.write_text("""let path=bytes_from("process-output.txt")
+let data=arg_bytes(0)
+write_file_new(&path,&data)
+exit_status(37)
+""",encoding="utf-8")
+    child=root/("process child"+suffix)
+    run(rivet,"build",child_source,"-o",child)
+    source=root/"process-parent.rvt"
+    source.write_text("""let path=arg_bytes(0)
+let args:Vec[bytes]=vec()
+let data=bytes_from("literal ; & argument")
+push(&mut args,move(data))
+let code=-1
+say process_run(&path,&args,10000,&mut code)==ProcessStatus.Ok
+say code
+""",encoding="utf-8")
+    binary=root/("process-parent"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    run(binary,child,expected=["true","37"])
+    require((root/"process-output.txt").read_bytes()==b"literal ; & argument",
+            "installed native process argv differs from independent bytes")
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding and checked integer text conversion, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip, Unicode CLI copy and 64-bit random-access file reads and native OS entropy and checked binary fields and signed/finite 64-bit fields and binary substring search and Unicode scalar decoding and encoding and checked integer text conversion and direct child process execution, two foreign adapters.")
