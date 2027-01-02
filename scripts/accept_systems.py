@@ -271,7 +271,30 @@ say try_write_file_new(&output,&data)==FileStatus.OutputCreate
     run(rivet,"build",source,"-o",binary)
     run(binary,expected=["true","true","6","true","native","true","true"])
     require((folder/"コピー😀").read_bytes()==b"native","native Unicode path roundtrip")
+    # Both the shipped executable and the newly installed compiler must
+    # accept Unicode filenames supplied as real subprocess arguments.
+    cli_source=folder/"β😀 input.bin"
+    cli_source.write_bytes(b"\x00\xffnative")
+    cli_target=folder/"नया copy.bin"
+    run(asset("copy-cli"),cli_source,cli_target,expected=["0"])
+    require(cli_target.read_bytes()==cli_source.read_bytes(),"shipped Unicode CLI copy")
+    cli_target.write_bytes(b"preserve")
+    run(asset("copy-cli"),cli_source,cli_target,code=8,expected=["8"])
+    require(cli_target.read_bytes()==b"preserve","exclusive Unicode CLI output")
+    source=root/"unicode-argv.rvt"
+    source.write_text("""say arg_count()
+let a=arg_bytes(0)
+let b=arg_bytes(1)
+let empty=arg_bytes(2)
+say len(empty)
+say copy_file_new(&a,&b,64)==FileStatus.Ok
+""",encoding="utf-8")
+    binary=root/("unicode-argv"+suffix)
+    run(rivet,"build",source,"-o",binary)
+    installed_target=folder/" नया installed.bin"
+    run(binary,cli_source,installed_target,"",expected=["3","0","true"])
+    require(installed_target.read_bytes()==cli_source.read_bytes(),"installed Unicode CLI copy")
     run(asset("foreign-scalar"),expected=["42","5","true","7"])
     run(asset("foreign-bytes"),expected=["2","42","0","21","21","0"])
     print(f"PASS: three real file utilities copied {copied} bytes each; exclusive outputs; "
-          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing and Unicode path roundtrip, two foreign adapters.")
+          "shipping and freshly installed compiler C ABI, both TCP loopback clients, UDP loopback client, installed native timing, environment, path metadata, directory listing, Unicode path roundtrip and Unicode CLI copy, two foreign adapters.")
