@@ -121,3 +121,50 @@ binary64 result, compared against C and Rust when installed):
 ```sh
 python -m benchmarks.math_recurrence --iterations 2000000 --runs 5
 ```
+
+## Checked binary integer encoding (Alpha 63)
+
+Native file formats and network protocols can decode and encode unsigned
+16- and 32-bit fields without making intermediate buffers or relying on a
+machine's byte order.
+
+```rivet
+let packet = buffer(6)
+store_u16_be(&mut packet, 0, u16(4660))
+store_u32_le(&mut packet, 2, u32(305419896))
+say load_u16_be(&packet, 0)
+say load_u32_le(&packet, 2)
+```
+
+| Native load (returns typed value) | Native store (returns bytes written as i64) |
+| --- | --- |
+| `load_u16_le(&data, offset)` | `store_u16_le(&mut data, offset, u16(value))` |
+| `load_u16_be(&data, offset)` | `store_u16_be(&mut data, offset, u16(value))` |
+| `load_u32_le(&data, offset)` | `store_u32_le(&mut data, offset, u32(value))` |
+| `load_u32_be(&data, offset)` | `store_u32_be(&mut data, offset, u32(value))` |
+
+The signed i64 offset is measured in bytes from the start of the supplied
+buffer or view, not the original allocation. The native runtime checks the
+entire field before accessing any bytes; negative, oversized, empty or
+out-of-bounds ranges trap with a source line. A rejected store does not
+partially write a field. Unaligned byte offsets are valid. There is no
+allocation, implicit numeric narrowing, growth or host-endian dependency.
+
+```rivet
+let bytes = buffer(8)
+if true
+    let part = view(&mut bytes, 2, 6)
+    store_u32_be(&mut part, 0, u32(4294967295))
+    say load_u32_be(&part, 0)
+end
+say load_u32_be(&bytes, 2)
+```
+
+Accepts explicit shared/exclusive `bytes` borrows, named byte slice
+reborrows, or temporary byte views (including fixed u8 arrays and Vec[u8]
+via view). Loans are held while evaluating later arguments. Existing
+aliasing and lifetime restrictions apply. These deterministic bounded
+memory operations are available in ordinary native functions and TCP
+handlers; they are not enabled in contracts, isolated workers or native
+scalar/slice C ABI exports in this alpha. Managed interpreter/VM support
+is not claimed.
